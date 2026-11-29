@@ -45,8 +45,9 @@ function [Result, ResultRS] = fitFastMotion(VecJD, MatRA, MatDec, Args)
     %                   from the initial matrix. This can be used to select
     %                   other properties. E.g., MatMag(R.Ind).
     %            .Npt - Number of points in solution.
-    %            .NuniqueJD - Number of unique JD points in solution.
-    %                   if NuniqueJD<Npt, then there may be a problem.
+    %            .NuniqueJD - Number of unique JD points in the solution.
+    %                   Solutions with more than one detection in an epoch
+    %                   are not returned, so NuniqueJD equals Npt.
     %            .RMS - RMS [arcsec] of the great-circle residuals,
     %                   sqrt(mean(d.^2)). d is celestial.coo.sphere_dist_fast,
     %                   so the cos(Dec) factor is included.
