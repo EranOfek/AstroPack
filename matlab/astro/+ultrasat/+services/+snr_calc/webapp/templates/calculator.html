@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% macro number_input(name, step) %}
+{% set f = fields[name] %}
+<label class="field" title="{{ f.hint }}">
+  <span class="label">{{ f.label }}</span>
+  <span class="control">
+    <input type="number" name="{{ name }}" min="{{ f.min }}" max="{{ f.max }}" step="{{ step }}"
+           value="{{ f.default }}" required inputmode="decimal">
+    {% if f.unit %}<span class="unit">{{ f.unit }}</span>{% endif %}
+  </span>
+  <span class="range">{{ f.min }} to {{ f.max }}</span>
+</label>
+{% endmacro %}
+
+{% block topbar %}
+<a class="btn" href="/help">Help</a>
+{% endblock %}
+
+{% block content %}
+<main class="layout">
+  <form id="snrForm" class="inputs" novalidate>
+    <fieldset class="card">
+      <legend>Observation</legend>
+      {{ number_input("ExpTime", "any") }}
+      {{ number_input("NumImages", "1") }}
+      {% set r = fields.R %}
+      <label class="field" title="{{ r.hint }}">
+        <span class="label">{{ r.label }}</span>
+        <span class="control">
+          <select name="R">
+            {% for value in r["values"] %}
+            <option value="{{ loop.index }}" data-deg="{{ value }}"{% if loop.index == r.default %} selected{% endif %}>{{ value }}</option>
+            {% endfor %}
+          </select>
+          <span class="unit">{{ r.unit }}</span>
+        </span>
+      </label>
+      <div class="fov">
+        <svg viewBox="0 0 100 100" role="img" aria-label="Position in the field of view">
+          <circle class="fov-edge" cx="50" cy="50" r="46"/>
+          <circle class="fov-grid" cx="50" cy="50" r="23"/>
+          <path class="fov-grid" d="M4 50H96M50 4V96"/>
+          <circle id="fovRing" class="fov-ring" cx="50" cy="50" r="0"/>
+          <circle id="fovDot" class="fov-dot" cx="50" cy="50" r="4"/>
+        </svg>
+        <span>Position in the field of view</span>
+      </div>
+    </fieldset>
+
+    <fieldset class="card">
+      <legend>Source</legend>
+      <div class="segmented" role="radiogroup" aria-label="Source type">
+        <label><input type="radio" name="Source" value="PicklesModels" checked><span>Stellar spectrum</span></label>
+        <label><input type="radio" name="Source" value="BlackBody"><span>Black body</span></label>
+      </div>
+      {% for name, source in [("PicklesModels", "PicklesModels"), ("BlackBodyTemperature", "BlackBody")] %}
+      {% set f = fields[name] %}
+      <label class="field" title="{{ f.hint }}" data-source="{{ source }}">
+        <span class="label">{{ f.label }}</span>
+        <span class="control">
+          <select name="{{ name }}">
+            {% for value in f["values"] %}
+            <option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ value }}</option>
+            {% endfor %}
+          </select>
+          {% if f.unit %}<span class="unit">{{ f.unit }}</span>{% endif %}
+        </span>
+      </label>
+      {% endfor %}
+      {{ number_input("SnrMagnitude", "any") }}
+      {{ number_input("LimitingMagnitude", "any") }}
+    </fieldset>
+  </form>
+
+  <section class="card results" aria-live="polite">
+    <h2>Results</h2>
+    <div class="kpi" id="kpiSnr">
+      <span class="kpi-label">SNR</span>
+      <output id="resultSnr">&ndash;</output>
+      <span class="kpi-note" id="noteSnr">at the source magnitude</span>
+    </div>
+    <div class="kpi" id="kpiLim">
+      <span class="kpi-label">Limiting magnitude</span>
+      <output id="resultLim">&ndash;</output>
+      <span class="kpi-note" id="noteLim">at the detection SNR</span>
+    </div>
+    <p class="status" id="status">Set the parameters and press Calculate.</p>
+    <div class="actions">
+      <button type="submit" class="btn primary" form="snrForm" id="calculate">Calculate</button>
+      <button type="reset" class="btn" form="snrForm">Reset</button>
+    </div>
+  </section>
+</main>
+<noscript><p class="status error">This calculator needs JavaScript.</p></noscript>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/app.js?v={{ version }}"></script>
+{% endblock %}

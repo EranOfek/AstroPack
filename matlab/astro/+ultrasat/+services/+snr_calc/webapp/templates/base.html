@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ ui.default_theme or 'dark' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ ui.title }}{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js?v={{ version }}"></script>
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+</head>
+<body>
+  <header class="topbar">
+    <img class="logo" src="/static/ultrasat.png" alt="" width="40" height="37">
+    <h1>{{ ui.title }}</h1>
+    <span class="space"></span>
+    {% block topbar %}{% endblock %}
+    <button type="button" class="btn icon" id="themeToggle" title="Switch between dark and light theme" aria-label="Switch between dark and light theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2v16a8 8 0 0 1 0-16Z"/></svg>
+    </button>
+    {% if ui.project_url %}
+    <a class="btn project" href="{{ ui.project_url }}" target="_blank" rel="noopener">ULTRASAT</a>
+    {% endif %}
+  </header>
+
+  {% block content %}{% endblock %}
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

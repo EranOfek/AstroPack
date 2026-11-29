@@ -1,5 +1,10 @@
 {
-  "action": "slew",
-  "from": { "ra": 10.0, "dec": -20.0, "roll": 0.0 },
-  "to":   { "ra": 12.5, "dec": -21.2, "roll": 5.0 }
+  "action": "snr",
+  "ExpTime": 300,
+  "NumImages": 3,
+  "R": 1,
+  "Source": "PicklesModels",
+  "PicklesModels": "A 0.0 V",
+  "SnrMagnitude": 22,
+  "LimitingMagnitude": 5
 }

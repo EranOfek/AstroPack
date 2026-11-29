@@ -1,0 +1,10 @@
+{
+  "action": "snr",
+  "ExpTime": 300,
+  "NumImages": 3,
+  "R": 25,
+  "Source": "BlackBody",
+  "BlackBodyTemperature": "20000",
+  "SnrMagnitude": 22,
+  "LimitingMagnitude": 5
+}

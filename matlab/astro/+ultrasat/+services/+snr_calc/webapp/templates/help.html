@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}Help - {{ ui.title }}{% endblock %}
+
+{% block topbar %}
+<a class="btn primary" href="/">Calculator</a>
+{% endblock %}
+
+{% block content %}
+<main class="help card">
+  <p>
+    Expected signal-to-noise ratio (SNR) and limiting magnitude of a point source observed
+    by ULTRASAT, computed by the ULTRASAT performance model.
+  </p>
+
+  <h2>How to use</h2>
+  <ol>
+    <li>Set the observation parameters.</li>
+    <li>Choose the source: a Pickles stellar spectrum or a black body.</li>
+    <li>Press <strong>Calculate</strong>. <strong>Reset</strong> restores the default values.</li>
+  </ol>
+
+  <h2>Results</h2>
+  <ul>
+    <li><strong>SNR</strong>: signal-to-noise ratio of a source with the given AB magnitude.</li>
+    <li><strong>Limiting magnitude</strong>: faintest AB magnitude that reaches the detection SNR.</li>
+  </ul>
+
+  <h2>Inputs</h2>
+  <table>
+    <thead><tr><th>Field</th><th>Meaning</th><th>Allowed values</th><th>Default</th></tr></thead>
+    <tbody>
+      {% for name, f in fields.items() %}
+      <tr>
+        <td>{{ f.label }}{% if f.unit %} [{{ f.unit }}]{% endif %}</td>
+        <td>{{ f.hint }}</td>
+        {% if name == "R" %}
+        <td>{{ f["values"]|length }} steps, {{ f["values"]|first }} to {{ f["values"]|last }}</td>
+        <td>{{ f["values"][f.default - 1] }}</td>
+        {% elif "values" in f %}
+        <td>{{ f["values"]|length }} choices, {{ f["values"]|first }} to {{ f["values"]|last }}</td>
+        <td>{{ f.default }}</td>
+        {% else %}
+        <td>{{ f.min }} to {{ f.max }}</td>
+        <td>{{ f.default }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if ui.project_url %}
+  <p>Project site: <a href="{{ ui.project_url }}" target="_blank" rel="noopener">{{ ui.project_url }}</a></p>
+  {% endif %}
+</main>
+{% endblock %}

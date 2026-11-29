@@ -1,0 +1,75 @@
+# ***************************************************************************
+# ULTRASAT SNR Calculator - user interface settings
+# Converted from snr_gui.ini
+#
+# Lookup order: $SNR_CALC_CONFIG_DIR, $SOC_PATH/config, this folder.
+# The same limits and lists are used to validate API requests.
+# ***************************************************************************
+
+[ui]
+title = "ULTRASAT SNR Calculator"
+default_theme = "dark"       # "dark" or "light"; the user's choice is remembered
+project_url = "https://www.weizmann.ac.il/ultrasat"
+
+[fields.ExpTime]
+label = "Exposure time"
+unit = "s"
+hint = "Exposure time of a single image"
+min = 5
+max = 9000
+default = 300
+
+[fields.NumImages]
+label = "Number of images"
+hint = "Number of co-added images; more images improve the SNR"
+min = 1
+max = 999
+default = 3
+
+# The request value R is the 1-based position in this list
+[fields.R]
+label = "Distance from FOV center"
+unit = "deg"
+hint = "Radial distance from the center of the field of view"
+default = 1
+values = [
+    "0.00", "0.42", "0.84", "1.27", "1.69", "2.11", "2.53", "2.95", "3.38",
+    "3.80", "4.22", "4.64", "5.06", "5.49", "5.91", "6.33", "6.75", "7.17",
+    "7.60", "8.02", "8.44", "8.86", "9.28", "9.71", "10.13",
+]
+
+[fields.PicklesModels]
+label = "Pickles stellar model"
+hint = "Spectral type of a Pickles stellar spectrum"
+default = "A 0.0 V"
+values = [
+    "A 0.0 V", "A 2.0 V", "A 3.0 V", "A 5.0 V", "A 7.0 V",
+    "B 0.0 V", "B 1.0 V", "B 3.0 V", "B 5.5 V", "B 8.0 V", "B 9.0 V",
+    "F 0.0 V", "F 2.0 V", "F 5.0 V", "F 6.0 V", "F 8.0 V",
+    "G 0.0 V", "G 2.0 V", "G 5.0 V", "G 8.0 V",
+    "K 0.0 V", "K 2.0 V", "K 3.0 V", "K 4.0 V", "K 5.0 V", "K 7.0 V",
+    "M 0.0 V", "M 1.0 V", "M 2.0 V", "M 3.0 V", "M 4.0 V", "M 5.0 V", "M 6.0 V",
+    "O 5.0 V", "O 9.0 V",
+]
+
+[fields.BlackBodyTemperature]
+label = "Black body temperature"
+unit = "K"
+hint = "Temperature of a black-body spectrum"
+default = "2000"
+values = ["2000", "4000", "6000", "8000", "10000", "20000", "30000", "40000"]
+
+[fields.SnrMagnitude]
+label = "Source magnitude"
+unit = "AB"
+hint = "ULTRASAT AB magnitude of the source, used to compute the SNR"
+min = 1
+max = 30
+default = 22
+
+[fields.LimitingMagnitude]
+label = "SNR for detection"
+hint = "Detection threshold, used to compute the limiting magnitude"
+min = 1
+max = 9999
+default = 5
