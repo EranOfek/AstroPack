@@ -9,4 +9,5 @@
 % pipeline.generic.singleRaw2proc - Basic processing of a single raw image into a processed image
 %      pipeline.generic.unitTest - Package Unit-Test
 %    pipeline.generic.prepSubImage - Prepare a New or Ref image for image subtraction: Back/Var, PSF, PSF photometry and calibration.
+%    pipeline.generic.makeDiffPairs - Make the (New, Ref) image pairs for image subtraction, one AstroZOGY per pair.
  help pipeline.generic.allFunList
