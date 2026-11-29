@@ -1,0 +1,40 @@
+# ***************************************************************************
+# ULTRASAT SNR Calculator - web application container
+#
+#   docker compose --env-file /etc/ultrasat/snr_calc.env up -d --build
+#
+# Variables (from the env file):
+#   SOC_PATH        host folder shared with the MATLAB worker (required)
+#   SNR_UID/SNR_GID user and group of the MATLAB worker (required)
+#   SNR_PORT        host port, default 8077
+#
+# The load balancer sends traffic to SNR_PORT, health check path /health
+# ***************************************************************************
+name: snr-calc
+
+services:
+  web:
+    build: .
+    image: ultrasat/snr-calc-web:latest
+    container_name: snr-calc-web
+    restart: unless-stopped
+    user: "${SNR_UID:?set SNR_UID}:${SNR_GID:?set SNR_GID}"
+    ports:
+      - "${SNR_PORT:-8077}:8077"
+    environment:
+      SOC_PATH: /soc
+    volumes:
+      # Only the folders the web application needs
+      - "${SOC_PATH:?set SOC_PATH}/runtime/exchange/snr_calc:/soc/runtime/exchange/snr_calc"
+      - "${SOC_PATH}/log/snr_calc_web:/soc/log/snr_calc_web"
+      - "${SOC_PATH}/config:/soc/config:ro"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

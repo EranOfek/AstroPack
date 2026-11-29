@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.common.JsonFileIpc.m
 % Author      : Chen Tishler
 % Created     : 02/11/2021
-% Modified    : 17/05/2026
+% Modified    : 29/11/2026
 % Description : JSON file IPC class
 %==========================================================================
 
@@ -41,7 +41,7 @@ classdef JsonFileIpc < Component
 
         % Runtime data
         StartTime = []              % Time at which the JsonFileIpc instance started        
-        AlreadyProcessedFiles = []  % List of already processed input files to ignore, used if move/delete failed        
+        AlreadyProcessedFiles = strings(1,0)  % List of already processed input files to ignore, used if move/delete failed        
         LastCleanTime = tic();      % Timer to track the last clean-up operation in the archive folder
         LastWatchdogTime = tic();   % Timer to track the last clean-up operation in the archive folder        
     end
@@ -236,7 +236,8 @@ classdef JsonFileIpc < Component
                 TmpFileName = fullfile(filepath, [name, '.out.json.tmp']);
                 OutputFileName = fullfile(filepath, [name, '.out.json']);
                 fid = fopen(TmpFileName, 'wt');
-                fprintf(fid, OutputText);
+                % Use a '%s' format, so that percent signs and backslashes in the JSON are written literally
+                fprintf(fid, '%s', OutputText);
                 fclose(fid);
                 movefile(TmpFileName, OutputFileName);
                 

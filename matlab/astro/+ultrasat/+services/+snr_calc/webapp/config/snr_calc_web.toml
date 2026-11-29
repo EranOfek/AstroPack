@@ -1,0 +1,28 @@
+# ***************************************************************************
+# ULTRASAT SNR Calculator - web server settings
+# Replaces soc_snr_unigui.ini
+#
+# Lookup order: $SNR_CALC_CONFIG_DIR, $SOC_PATH/config, this folder.
+# No passwords or secrets belong here.
+# ***************************************************************************
+
+[server]
+host = "0.0.0.0"
+port = 8077                  # same port as the old UniGUI server
+# Domains allowed to show the page in an iframe, e.g.
+#   ["'self'", "https://www.weizmann.ac.il"]
+# Empty: no restriction.
+frame_ancestors = []
+enable_api_docs = false      # Swagger UI at /docs (loads files from a CDN)
+
+[matlab]
+timeout_sec = 30             # wait for the MATLAB reply
+poll_interval_sec = 0.05
+max_pending = 20             # more waiting requests get "busy"
+watchdog_stale_sec = 60      # /health/matlab fails when the watchdog is older
+keep_orphan_replies_sec = 3600
+
+[logging]
+level = "INFO"
+max_bytes = 10000000
+backup_count = 10
