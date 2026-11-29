@@ -54,6 +54,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %                     changed: each source is injected at its position minus the offset of
     %                     its PSF's center, which the output catalog keeps as PSF_DX, PSF_DY [pix].
     %       'PSFCenterWindow' - sigma of the 'core' window [pix]. Default is 1.5.
+    %       'PSFUncertainLevel' - a source gets PSF_FLAG when more than this share of its counts
+    %                     comes from uncertain lab PSFs (see the Output). Default is 0.01.
     %       'RA0'       - the RA,  deg of the camera aimpoint 
     %       'Dec0'      - the Dec, deg of the camera aimpoint 
     %       'WCSFile'   - if not empty, the image WCS is read from this file
@@ -213,6 +215,14 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %            stars where the grid has no models (hot, high-gravity stars) keep their Teff and
     %            get the highest log(g) with models at that Teff, both with a warning;
     %            sources whose flux is not finite (no valid spectrum) are dropped, with a warning.
+    %            Uncertain PSFs (issue #1486): ELOP's lab PSFs wider than their 1024-sample box
+    %            were folded back into it; the PSF DB uses de-folded stamps instead, but beyond
+    %            ~7.9 deg, in the red, the light outside the box is not fixed by ELOP's files.
+    %            With a PSF DB that holds a Status map, the catalog column PSF_UNC is the share
+    %            of the source's counts that comes from such PSFs (or from folded PSFs kept as
+    %            delivered), and PSF_FLAG is 1 (uncertain), 2 (folded) or 3 (both) where that
+    %            share is above PSFUncertainLevel, 0 otherwise; the header has PSFLIB, PSFSTAT,
+    %            PSFNUNC, PSFFUNC, PSFRUNC and a COMMENT line. Without a Status map, PSF_UNC = NaN.
     %          - an AstroPSF holding the PSF stamp of every source (also attached to the image
     %            as usimImage.PSFData): DataPSF is [Ny Nx NumSrc] in the image orientation, at
     %            1/ImRes of a pixel (Scale = ImRes), with the source number (the row of CatData)
@@ -328,6 +338,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
 
         Args.PSFCenter       = 'none';       % the point of the final PSF on the catalog position: 'centroid', 'core' or 'none'
         Args.PSFCenterWindow = 1.5;          % sigma of the 'core' window [pix]
+        Args.PSFUncertainLevel = 0.01;       % PSF_FLAG: the share of a source's counts from uncertain lab PSFs (issue #1486)
                                              
         Args.RotAng          = 0;            % the PSF rotation angle relative to the axis of the raw PSF database (deg)
                                              % may be a vector with individual angle for each of the sources
@@ -643,8 +654,15 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
                                 if Args.Verbosity > 0, fprintf('Reading PSF database.. '); end
 
     PSF_db = sprintf('%s%s%g%s',I.getDataDir('ULTRASAT_PSF'),'/ULTRASATlabPSF',Args.ImRes,'.mat');
-    ReadDB = struct2cell ( io.files.load1(PSF_db) ); % PSF data at the chosen spatial resolution
-    PSFdata = ReadDB{2}; 
+    PSFdb   = io.files.load1(PSF_db);
+    ReadDB  = struct2cell ( PSFdb ); % PSF data at the chosen spatial resolution
+    PSFdata = ReadDB{2};
+    if isfield(PSFdb, 'Status')     % [91 x 25] status of the lab PSFs (issue #1486)
+        PSFStatus = PSFdb.Status;
+    else
+        PSFStatus = [];
+    end
+    clear PSFdb ReadDB
 
      if size(PSFdata,4) ~= Nrad 
          error('PSF array size mismatch, exiting..');
@@ -831,6 +849,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     Dropped  = false(NumSrc,1);  % sources with a non-finite flux, removed after the chunk loop
     KeepPSF  = NumSrc < Args.MaxPSFNum;   % record the individual PSF stamps
     PSFShift = zeros(NumSrc,2);  % filled in by injectArtSrc unless Args.PSFCenter is 'none'
+    PSFShare = zeros(NumSrc,2);  % share of the counts from uncertain / folded lab PSFs (issue #1486)
+    SrcRad   = zeros(NumSrc,1);  % field radius of the sources [deg]
     if Args.MeasurePSF
         PSFWidths = NaN(NumSrc,3);  % [field radius (deg), R50 (pix), FWHM (pix)]
     end
@@ -1039,7 +1059,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         SpecCts = SpecObs .* TotT .* DeltaLambda .* SAper ./ ( H*C ./(1e-8 .* Wave) );
         % the wavelength integrated source fluxes [ counts / s ]:
         CatFlux(Range) = sum(SpecCts,2);
-        
+        PSFShare(Range,:) = psfStatusShare(SpecCts, Wave, WavePSF, RadTab, Rad, PSFStatus);
+        SrcRad(Range)     = RadSrc;
+
                                 if Args.Verbosity > 0, fprintf('Source spectra convolved with the throughput\n'); end
 
         %%%%%%%%%%%%%%%%%%%%%  integrate the throughput-convolved source spectra 
@@ -1131,6 +1153,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
             PSFWidths = PSFWidths(Keep,:);
         end
         PSFShift = PSFShift(Keep,:);
+        PSFShare = PSFShare(Keep,:);
+        SrcRad   = SrcRad(Keep);
         if KeepPSF && exist('PSF','var')
             PSF = PSF(:,:,find(Keep));   % NB: PSF may be shorter than Keep if the last sources were dropped
         end
@@ -1194,6 +1218,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         CatFlux  = zeros(NumExt,1);
         MagU     = NaN(NumExt,1);
         CrudeSNR = NaN(NumExt,1);
+        PSFShare = zeros(NumExt,2);  % share of the counts from uncertain / folded lab PSFs (issue #1486)
+        SrcRad   = zeros(NumExt,1);  % field radius of the objects [deg]
         ConvStampCell = cell(1,NumExt);
         if strcmpi(Args.ExtSpecType,'phoenix') && ~isa(Args.ExtSpec,'AstroSpec')
             Phoenix = io.files.load2(Args.Phoenix);   % the Phoenix spectral grid, read once for all the objects
@@ -1300,6 +1326,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
 
             SpecCts = SpecObs .* TotT .* DeltaLambda .* SAper ./ ( H*C ./(1e-8 .* Wave) ); % [ counts /s /bin ]
             CatFlux(Iext) = sum(SpecCts, 2);                                               % [ counts /s ]
+            PSFShare(Iext,:) = psfStatusShare(SpecCts, Wave, WavePSF, RadTab, Rad, PSFStatus);
+            SrcRad(Iext)     = RadSrc;
             if ~isfinite(CatFlux(Iext))
                 warning('ultrasat:usim:NonFiniteFlux', ...
                     'Extended object #%d has a non-finite flux (e.g. no valid spectrum), skipping it..', Iext);
@@ -1439,6 +1467,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         ConvStampCell = ConvStampCell(InFOVExt);
         WPSFRotCell   = WPSFRotCell(InFOVExt);
         PSFShift      = PSFShift(InFOVExt,:);
+        PSFShare      = PSFShare(InFOVExt,:);
+        SrcRad        = SrcRad(InFOVExt);
 
         NumSrc  = numel(CatX);
         KeepPSF = NumSrc < Args.MaxPSFNum;
@@ -1474,6 +1504,14 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         PSFShift = zeros(numel(CatX),2);
     end
 
+    % uncertain lab PSFs (issue #1486): PSF_UNC is the share of the counts from uncertain or
+    % folded PSFs, PSF_FLAG = 1 (uncertain), 2 (folded), 3 (both) above PSFUncertainLevel
+    PSFFlag = double(PSFShare(:,1) > Args.PSFUncertainLevel) + 2 .* double(PSFShare(:,2) > Args.PSFUncertainLevel);
+    PSFUnc  = sum(PSFShare, 2);
+    if isempty(PSFStatus)
+        PSFUnc(:) = NaN;
+    end
+
     % PSF width diagnostics (Args.MeasurePSF), in arcsec
     if ~isempty(PSFWidths)
         PixSizeArcsec = PixSizeDeg .* 3600;
@@ -1494,9 +1532,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         if Args.Verbosity > 0
             fprintf('SNROnly = true: returning CrudeSNR only, usimImage.Image is empty, no files written..\n');
         end
-        Cat = [CatX CatY CatFlux InMag MagU CrudeSNR RA DEC PSFShift];
+        Cat = [CatX CatY CatFlux InMag MagU CrudeSNR RA DEC PSFShift PSFUnc PSFFlag];
         OutCat = AstroCatalog({Cat},'ColNames',{'X', 'Y', 'Counts/s', 'InMAG', 'MagU', 'SNR', 'RA','Dec', ...
-                                                'PSF_DX', 'PSF_DY'}, 'HDU', 1);
+                                                'PSF_DX', 'PSF_DY', 'PSF_UNC', 'PSF_FLAG'}, 'HDU', 1);
         usimImage = AstroImage();
         usimImage.Image = [];
         usimImage.CatData = OutCat;
@@ -1666,10 +1704,10 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     
     % compile a catalog table; PSF_DX, PSF_DY: the offset of each source's PSF center from its
     % stamp center [pix] (Args.PSFCenter), the source being injected at X - PSF_DX, Y - PSF_DY
-    Cat = [CatX CatY CatFlux InMag MagU CrudeSNR RA DEC PSFShift];
+    Cat = [CatX CatY CatFlux InMag MagU CrudeSNR RA DEC PSFShift PSFUnc PSFFlag];
     
     OutCat = AstroCatalog({Cat},'ColNames',{'X', 'Y', 'Counts/s', 'InMAG', 'MagU', 'SNR', 'RA','Dec', ...
-                                            'PSF_DX', 'PSF_DY'}, 'HDU', 1);
+                                            'PSF_DX', 'PSF_DY', 'PSF_UNC', 'PSF_FLAG'}, 'HDU', 1);
         
     % make an AstroImage (note, the images are to be transposed!)
     usimImage = AstroImage( {ImageSrcNoise'} ,'Back', {BackMean'}, 'Var', {ImageVar'});
@@ -1775,6 +1813,22 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     if strcmp(Args.PSFCenter, 'core')
         SimRows(end+1,:) = {'PSFCWIN', Args.PSFCenterWindow, 'sigma of the PSF core window [pix]'};
     end
+    % the lab PSF DB and the sources with uncertain PSFs (issue #1486)
+    [~, PSFLibName, PSFLibExt] = fileparts(PSF_db);
+    NUnc = nnz(PSFFlag > 0);
+    SimRows = [SimRows; { ...
+        'PSFLIB',  [PSFLibName PSFLibExt],                'lab PSF DB file'; ...
+        'PSFSTAT', ternaryStr(isempty(PSFStatus),'none','map'), 'PSF DB status map of uncertain PSFs (#1486)'; ...
+        'PSFNUNC', NUnc,                                  'sources with PSF_FLAG > 0'; ...
+        'PSFFUNC', NUnc ./ max(numel(PSFFlag),1),         'share of the sources with PSF_FLAG > 0'}];
+    if NUnc > 0
+        RUnc = min(SrcRad(PSFFlag > 0));
+        SimRows(end+1,:) = {'PSFRUNC', RUnc, 'smallest field radius of a source with PSF_FLAG > 0 [deg]'};
+        PSFNote = {'COMMENT', sprintf('%.2g%% of the sources use uncertain PSFs (field radius > %.1f deg)', ...
+                              100 .* NUnc ./ numel(PSFFlag), floor(10 .* RUnc) ./ 10), ''};
+    else
+        PSFNote = cell(0,3);
+    end
     if ~isempty(ZodiMagV)
         SimRows(end+1,:) = {'ZODIMAGV', ZodiMagV, 'zodiacal V surface brightness at tile centre [mag/arcsec^2]'};
     end
@@ -1793,7 +1847,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
             error('ExtraHeader repeats keywords that usim writes itself: %s, exiting..', strjoin(Dup, ', '));
         end
     end
-    usimImage.HeaderData.insertKey([HeaderRows; SimRows; ExtraHeader]);
+    usimImage.HeaderData.insertKey([HeaderRows; SimRows; PSFNote; ExtraHeader]);
 
     % write the image to a FITS file 
     % if you do not wish to write any files, use 'OutType','none'
@@ -2549,4 +2603,28 @@ function SNR = snrFromStamps (P, Stot, BackPerPix, Method)
         SnrR  = SigR ./ sqrt( max(SigR,0) + NpixR .* BackPerPix );
         SNR   = max(SNR, SnrR(:));
     end
+end
+
+function Share = psfStatusShare(SpecCts, Wave, WavePSF, RadTab, Rad, Status)
+    % [NumSrc 2] shares of the source counts from uncertain (Status 2) and folded (Status 3)
+    % lab PSFs, with the spectral sampling and the radial interpolation of imUtil.psf.specWeight
+    % ('slices'); zeros if there is no status map (issue #1486)
+    NumSrc = size(SpecCts,1);
+    Share  = zeros(NumSrc,2);
+    if isempty(Status) || NumSrc == 0
+        return
+    end
+    Spec = interp1(Wave(:), SpecCts.', WavePSF(:), 'linear', 0);   % [NLam NumSrc]
+    Spec = reshape(Spec, numel(WavePSF), NumSrc);
+    Rad  = Rad(:).';
+    K    = discretize(RadTab(:), Rad);
+    K(isnan(K)) = numel(Rad) - 1;
+    W    = (min(max(RadTab(:), Rad(1)), Rad(end)) - Rad(K).') ./ (Rad(K+1).' - Rad(K).');
+    Tot  = sum(Spec, 1).';
+    for Ic = 1:2
+        Bad = double(Status == Ic + 1);                              % [NLam Nrad]
+        Mix = Bad(:,K) .* (1 - W.') + Bad(:,K+1) .* W.';             % [NLam NumSrc]
+        Share(:,Ic) = sum(Spec .* Mix, 1).' ./ Tot;
+    end
+    Share(~isfinite(Share)) = 0;
 end
