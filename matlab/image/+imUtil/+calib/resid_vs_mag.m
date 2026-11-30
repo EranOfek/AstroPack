@@ -19,8 +19,16 @@ function [Flag,Res]=resid_vs_mag(Mag, Resid, Args)
 %                   residiuals. If [], then choose by min max.
 %                   Default is [].
 %            'BinMethod' - Method to use:
-%                   'poly' - polynomial fit.
+%                   'poly' - polynomial fit, with a global std.
 %                   'bin' - binning the data.
+%                   'fitpred' - binning the data, then fitting the noise
+%                       model rms^2 = A + B/F + C/F^2, F=10^(-0.4*Mag),
+%                       to the bin medians (weighted by the number of
+%                       sources). The std curve is the model times the
+%                       median BinStd/BinMean ratio. For non-negative
+%                       residuals (e.g., rms or total residual) only.
+%                       Falls back to 'bin' if fewer than 3 bins are
+%                       usable.
 %                   Default is 'bin'
 %            'PolyDeg' - Polynomial degree for the polynomial fit.
 %                   Default is 3.
@@ -37,6 +45,8 @@ function [Flag,Res]=resid_vs_mag(Mag, Resid, Args)
 %                   data. Default is 3.
 %            'Plot' - A logical flag indicating if to plot the residuals
 %                   vs. mag. Default is false.
+%            'FitMinNperBin' - Minimum number of sources in a bin used
+%                   by the 'fitpred' fit. Default is 5.
 % Output : - A vector of logical flags (one per mag/resid) indicating if
 %            the source residual is smaller than the threshold (true; good
 %            source) or above the threshold (false; outlier).
@@ -50,7 +60,11 @@ function [Flag,Res]=resid_vs_mag(Mag, Resid, Args)
 %                   residuals at the source mag.
 %            .BinMag, .BinMeanResid, .BinStdResid, .BinN - Mid
 %                   magnitude, mean and std of residuals, and number of
-%                   sources in each magnitude bin ('bin' method only).
+%                   sources in each magnitude bin ('bin' and 'fitpred'
+%                   methods only).
+%            .FitPar - [A B C Mag0] of the noise model, where
+%                   F=10^(-0.4*(Mag-Mag0)); NaN if the fit was not done
+%                   ('fitpred' method only).
 %      By: Eran O. Ofek                         Jun 2020
 % Example: Flag=imUtil.calib.resid_vs_mag(Mag,Resid);
 
@@ -66,6 +80,7 @@ arguments
     Args.InterpMethod      = 'linear';
     Args.ThresholdSigma    = 3;
     Args.Plot(1,1) logical = false;
+    Args.FitMinNperBin     = 5;
 end
 
 if isempty(Mag)
@@ -95,15 +110,19 @@ Res.Resid            = Resid;
 
 switch lower(Args.BinMethod)
     case 'poly'
-        % fit polynomial to resid vs. mag
-        
-        Par = polyfit(Mag, Resid, Args.PolyDeg);
-        
-        Res.InterpMeanResid = polyval(Par, Mag);
-        Res.InterpStdResid = Args.FunStd(DeltaResid);
-        Flag = (Resid - Res.InterpMeanResid)./Res.InterpStdResid < Args.ThresholdSigma;
+        % fit polynomial to resid vs. mag; the std is global (#399)
+        Use = FlagMag & isfinite(Mag) & isfinite(Resid);
+        if sum(Use)>Args.PolyDeg
+            [Par,~,Mu]          = polyfit(Mag(Use), Resid(Use), Args.PolyDeg);  % centred mag
+            Res.InterpMeanResid = polyval(Par, Mag, [], Mu);
+        else
+            % too few points for the polynomial - use the global mean
+            Res.InterpMeanResid = Args.FunMean(Resid(Use)).*ones(size(Mag));
+        end
+        Res.InterpStdResid = Args.FunStd(Resid(Use) - Res.InterpMeanResid(Use)).*ones(size(Mag));
+        Flag = abs(Resid - Res.InterpMeanResid)./Res.InterpStdResid < Args.ThresholdSigma & FlagMag;
 
-    case 'bin'
+    case {'bin','fitpred'}
         % binning of resid vs. mag
         % number of bins returned by binningFast
         Nbin = numel(Args.MagRange(1)+0.5.*Args.BinSize:Args.BinSize:Args.MagRange(2));
@@ -126,16 +145,13 @@ switch lower(Args.BinMethod)
             Res.BinN            = B(:,4);
         end
 
+        if strcmpi(Args.BinMethod, 'fitpred') && Nbin>=2
+            % replace the interpolated curves by the noise model fit (#399)
+            [Res.InterpMeanResid, Res.InterpStdResid, Res.FitPar] = fitNoiseModel(Mag, Res, Args.FitMinNperBin);
+        end
+
         Flag = abs(Resid - Res.InterpMeanResid)./Res.InterpStdResid < Args.ThresholdSigma & FlagMag;
 
-    case 'fitpred'
-        % fit predicted resid vs. mag
-        % of the form a*F/(a*F+b), where F=10^(-0.4*Mag)
-        
-        %Flux = 10.^(-0.4.*Mag);
-        error('Option fitpred - not yet available');
-        
-        
     otherwise
         error('Unknown Method option');
 end
@@ -148,6 +164,43 @@ if Args.Plot
     semilogy(Mag,Resid,'.','MarkerSize',1);
     hold on;
     semilogy(Mag(Flag),Resid(Flag),'o');
-    
-    
+
+
+end
+end
+
+
+function [MeanResid, StdResid, Par] = fitNoiseModel(Mag, Res, MinNperBin)
+% Fit rms^2 = A + B/F + C/F^2, F=10^(-0.4*(Mag-Mag0)), to the bin medians
+%   (systematic floor + source noise + background noise). The scatter
+%   curve is the model times the median BinStd/BinMean ratio. If the fit
+%   is not possible, the 'bin' curves are returned unchanged.
+% Output : - Mean residual (rms) curve at Mag.
+%          - Std of the residuals at Mag.
+%          - [A B C Mag0], NaN if the fit was not done.
+
+MeanResid = Res.InterpMeanResid;
+StdResid  = Res.InterpStdResid;
+Par       = nan(1,4);
+
+Use = Res.BinMeanResid>0 & Res.BinStdResid>0 & Res.BinN>=MinNperBin & isfinite(Res.BinMag);
+if sum(Use)<3
+    return
+end
+BinMag = Res.BinMag(Use);
+Y2     = Res.BinMeanResid(Use).^2;
+Mag0   = median(BinMag);
+InvF   = 10.^(0.4.*(BinMag - Mag0));
+W      = sqrt(Res.BinN(Use))./Y2;              % relative error of Y2 ~ 1/sqrt(N)
+HW     = [ones(size(InvF)), InvF, InvF.^2].*W;
+Norm   = sqrt(sum(HW.^2, 1));                  % unit-norm columns for lsqnonneg
+Coef   = lsqnonneg(HW./Norm, Y2.*W)./Norm(:);
+if ~all(isfinite(Coef)) || all(Coef==0)
+    return
+end
+
+InvF      = 10.^(0.4.*(Mag - Mag0));
+MeanResid = sqrt([ones(size(InvF)), InvF, InvF.^2]*Coef);
+StdResid  = median(Res.BinStdResid(Use)./Res.BinMeanResid(Use)).*MeanResid;
+Par       = [Coef.', Mag0];
 end
