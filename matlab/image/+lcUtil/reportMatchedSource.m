@@ -76,13 +76,18 @@ function [Result] = reportMatchedSource(MS, Ind1, Args)
     VecRA  = MS.Data.(Args.RAField)(:,Ind1);
     VecDec = MS.Data.(Args.DecField)(:,Ind1);
 
-    RA  = median(VecRA,1,'omitnan');
+    % RA relative to a reference RA, so that the median and std are
+    % correct for sources near RA=0 (issue #528)
+    RefRA  = atan2d(mean(sind(VecRA),1,'omitnan'), mean(cosd(VecRA),1,'omitnan'));
+    DiffRA = mod(VecRA - RefRA + 180, 360) - 180;
+
+    RA  = mod(RefRA + median(DiffRA,1,'omitnan'), 360);
     Dec = median(VecDec,1,'omitnan');
     Mag = median(MS.Data.(Args.MagField)(:,Ind1),1,'omitnan');
     MeanJD = median(MS.JD);
 
     % Positional noise [deg]
-    StdRA  = std(VecRA,[],1,'omitnan').*cosd(Dec);
+    StdRA  = std(DiffRA,[],1,'omitnan').*cosd(Dec);
     StdDec = std(VecDec,[],1,'omitnan');
 
     % poly std

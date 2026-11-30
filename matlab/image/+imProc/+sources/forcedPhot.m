@@ -503,11 +503,13 @@ function [Result] = forcedPhot(Obj, Args)
                             case 'FLUX_PSF'
                                 Result.Data.FLUX_PSF(Iobj,:)     = ResultPSF.Flux(:).';
                             case 'FLUXERR_PSF'
-                                Result.Data.FLUXERR_PSF(Iobj,:)  = 1./ResultPSF.SNm(:).';
+                                % flux error from the PSF fit, in flux units (issue #529)
+                                Result.Data.FLUXERR_PSF(Iobj,:)  = ResultPSF.FluxErr(:).';
                             case 'MAG_PSF'
                                 Result.Data.MAG_PSF(Iobj,:)      = convert.luptitude(ResultPSF.Flux(:).', 10.^(0.4.*Args.ZP));
                             case 'MAGERR_PSF'
-                                Result.Data.MAGERR_PSF(Iobj,:)  = 1.086./ResultPSF.SNm(:).';
+                                % positive also for negative flux (issue #529)
+                                Result.Data.MAGERR_PSF(Iobj,:)  = 1.086./abs(ResultPSF.SNm(:).');
                             case 'Chi2'
                                 Result.Data.Chi2(Iobj,:)        = ResultPSF.Chi2(:).';
                             case 'Dof'

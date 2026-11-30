@@ -59,6 +59,9 @@ function [LAST_RefIm_Grid, LAST_SubIm_Grid] = buildRefGrid(Args)
     %            each candidate. The tested squares are PruneSubSize+PruneStep
     %            wide, so that any PruneSubSize square inside the candidate
     %            is inside one of them. Default is 64.
+    %          'HealpixLevel' - Nside of the UPIX_PAR, UPIX_LOW and UPIX_HIG
+    %            columns, as in the UPIX header keywords of pipelineI
+    %            (imProc.header.addAirMass). Default is 2.^[3 8 16].
     %          'Verbose' - Default is true.
     % Output : - table of reference images, one row per image, all angles in deg:
     %            REFID - reference image ID: a running number of every image
@@ -84,6 +87,10 @@ function [LAST_RefIm_Grid, LAST_SubIm_Grid] = buildRefGrid(Args)
     %                    as the 'PA' of AstroWCS.buildSimpleWCS.
     %            use - false for the images that buildRefImages does not
     %                    build (see 'Prune').
+    %            UPIX_PAR, UPIX_LOW, UPIX_HIG - unique nested HEALPix IDs of
+    %                    the centre at the levels 'HealpixLevel', as in the
+    %                    UPIX keywords of the visit images. Written to the
+    %                    keywords of the same names (issue #1499).
     %          - table of sub-image centres: FIELDID, telescope, RA, Dec.
     % Author : Yossi Shvartzvald (2025 Jul)
     % Example: [LAST_RefIm_Grid, LAST_SubIm_Grid] = pipeline.last.reference.buildRefGrid('Save2mat',true);
@@ -99,6 +106,7 @@ function [LAST_RefIm_Grid, LAST_SubIm_Grid] = buildRefGrid(Args)
         Args.PruneMinDec           = 45;      % [deg]
         Args.PruneSubSize          = [];      % [pix]
         Args.PruneStep             = 64;      % [pix]
+        Args.HealpixLevel          = 2.^[3 8 16];
         Args.Verbose logical       = true;
     end
     %
@@ -187,6 +195,13 @@ function [LAST_RefIm_Grid, LAST_SubIm_Grid] = buildRefGrid(Args)
     LAST_RefIm_Grid.REFID  = (1:height(LAST_RefIm_Grid)).';
     LAST_RefIm_Grid.OBJECT = compose("Ref%07.3f%+07.3f", mod(round(LAST_RefIm_Grid.RA, 3), 360), round(LAST_RefIm_Grid.Dec, 3));
     LAST_RefIm_Grid = movevars(LAST_RefIm_Grid, {'REFID','OBJECT'}, 'Before', 'FIELDID');
+
+    % HEALPix IDs of the centres, as the UPIX keywords of pipelineI (issue #1499)
+    UpixNames = ["UPIX_PAR","UPIX_LOW","UPIX_HIG"];
+    for Ilevel = 1:numel(UpixNames)
+        LAST_RefIm_Grid.(UpixNames(Ilevel)) = celestial.healpix.ang2pix(Args.HealpixLevel(Ilevel), ...
+            LAST_RefIm_Grid.RA, LAST_RefIm_Grid.Dec, 'Type','nested', 'CooUnits','deg', 'UniqueID',true);
+    end
 
     if Args.Verbose
         fprintf('buildRefGrid: %d reference images, %d used\n', height(LAST_RefIm_Grid), nnz(LAST_RefIm_Grid.use));

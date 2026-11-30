@@ -20,6 +20,7 @@
 % #functions (autogen)
 % AstroWCS - Basic constructor for AstroWCS class. User should usually use AstroWCS.header2wcs or AstroWCS.tran2wcs
 % alphadelta2phitheta - Convert celestial coordinates to native coordinates
+% celestialPole - Celestial coordinates of the native pole (from CRVAL, LONPOLE, LATPOLE)
 % backwardDistortion - Apply reverse (i.e. backward) distortion to X,Y coordinates using the PV sturcture
 % build_CD - Construct the CD matrix from AstroHeader. Either directly CD matrix, or PC+CDELT, or CDELT
 % build_PV_from_Header - Construct a PV (distoration) structure from AstroHeader.
@@ -191,6 +192,20 @@ classdef AstroWCS < Component
                     else
                         Obj.PhiP = 180.*ConvFactor;
                     end
+
+                case 'pseudocylindrical'
+                    % reference point on the native equator; the celestial
+                    % pole follows from LONPOLE/LATPOLE [deg] (#737)
+                    ConvFactor = convert.angular('deg',Obj.CUNIT{1});
+                    Obj.Alpha0 = Obj.CRVAL(1);
+                    Obj.Delta0 = Obj.CRVAL(2);
+                    Obj.Phi0   = 0;
+                    Obj.Theta0 = 0;
+                    [AlphaP, DeltaP] = AstroWCS.celestialPole(Obj.CRVAL(1)./ConvFactor, Obj.CRVAL(2)./ConvFactor,...
+                                                              0, 0, Obj.LONPOLE, Obj.LATPOLE);
+                    Obj.AlphaP = AlphaP.*ConvFactor;
+                    Obj.DeltaP = DeltaP.*ConvFactor;
+                    Obj.PhiP   = Obj.LONPOLE.*ConvFactor;
 
                 otherwise
                     error('Unsupported projection class (%s)',Obj.ProjClass);
@@ -683,7 +698,12 @@ classdef AstroWCS < Component
             
             % native to celestial
             [Alpha, Delta] = Obj.native2celestial(Phi,Theta,'InUnits','rad','OutUnits',Args.OutUnits);
-    
+
+            if strcmpi(Obj.ProjClass,'pseudocylindrical')
+                % all-sky maps: longitude in [0, 360) deg (#737)
+                Alpha = mod(Alpha, 360.*convert.angular('deg',Args.OutUnits));
+            end
+
         end
               
         function [X,Y]=pix2interm(Obj,PX,PY,includeDistortion)
@@ -811,6 +831,21 @@ classdef AstroWCS < Component
 
                         otherwise
 
+                            error('Unsupported projection option (%s)',Obj.ProjType);
+                    end
+
+                case 'pseudocylindrical'
+
+                    switch lower(Obj.ProjType)
+                        case 'ait'
+                            % Hammer-Aitoff; points outside the map ellipse
+                            % (Z^2<1/2) are NaN (#737)
+                            Out    = 1 - (pi.*X./720).^2 - (pi.*Y./360).^2 < 0.5;
+                            X(Out) = NaN;
+                            Y(Out) = NaN;
+                            [Phi, Theta] = celestial.proj.pr_ihammer_aitoff(X, Y, 180./pi);  % rad
+
+                        otherwise
                             error('Unsupported projection option (%s)',Obj.ProjType);
                     end
 
@@ -1066,6 +1101,17 @@ classdef AstroWCS < Component
 
                             %Rtheta = 180./pi .* (Mu + 1).*cos(Theta)./(Mu + sin(Theta);
 
+                            error('Unsupported projection option (%s)',Obj.ProjType);
+                    end
+
+                case 'pseudocylindrical'
+
+                    switch lower(Obj.ProjType)
+                        case 'ait'
+                            % Hammer-Aitoff (#737); phi is wrapped to [-180, 180] deg
+                            [X, Y] = celestial.proj.pr_hammer_aitoff(Phi, Theta, 180./pi);  % deg
+
+                        otherwise
                             error('Unsupported projection option (%s)',Obj.ProjType);
                     end
 
@@ -1455,7 +1501,19 @@ classdef AstroWCS < Component
                         Result(Iobj).CRPIX = cell2mat(AH(Iobj).getCellKey(KeyCrpix));
                         Result(Iobj).CRVAL = cell2mat(AH(Iobj).getCellKey(KeyCrval));
                         Result(Iobj).CD = Result(Iobj).build_CD(AH(Iobj),Naxis);
-    
+
+                        % FITS default LONPOLE/LATPOLE for pseudocylindrical projections
+                        % (theta0=0); zenithal ones keep the class defaults (#737)
+                        if strcmpi(Result(Iobj).ProjClass,'pseudocylindrical')
+                            if isnan(KeyValStruct.LONPOLE)
+                                Delta0 = Result(Iobj).CRVAL(2).*convert.angular(Result(Iobj).CUNIT{2},'deg');
+                                Result(Iobj).LONPOLE = 180.*(Delta0<0);
+                            end
+                            if isnan(KeyValStruct.LATPOLE)
+                                Result(Iobj).LATPOLE = 90;
+                            end
+                        end
+
                         % Read distortions
                         % look for PV coeficients
                         Result(Iobj).PV = Result(Iobj).build_PV_from_Header(AH(Iobj), Result(Iobj).ProjType);
@@ -1689,7 +1747,8 @@ classdef AstroWCS < Component
                 case 'zpn'
                     error('Need to add ZPN - TODO');
                  case 'ait'
-                    error('Need to add Hammer-Aitoff - TODO');
+                    % no distortion terms (#737)
+                    PV = AstroWCS.DefPVstruct;
                 otherwise
                     error('Unsupported projection type (%s)',ProjType);
              end
@@ -2389,6 +2448,8 @@ classdef AstroWCS < Component
             % equivalent to atan2(y,x)
             Alpha = AlphaP + atan2(-cos(Theta).*sin(Phi - PhiP),...
                                    sin(Theta).*cos(DeltaP) - cos(Theta).*sin(DeltaP).*cos(Phi - PhiP));
+            % atan2 gives AlphaP +/- pi: return Alpha in [0, 2pi) (issue #528)
+            Alpha = mod(Alpha, 2.*pi);
             Delta = asin(sin(Theta).*sin(DeltaP) + cos(Theta).*cos(DeltaP).*cos(Phi - PhiP));
 
             % convert radians to units
@@ -2575,6 +2636,46 @@ classdef AstroWCS < Component
 
         end
         
+        function [AlphaP, DeltaP] = celestialPole(Alpha0, Delta0, Phi0, Theta0, PhiP, LatPole)
+            % Celestial coordinates of the native pole (Calabretta & Greisen 2002, eqs. 8-11)
+            % Input  : - Alpha0, Delta0: celestial coordinates of the reference point [deg].
+            %          - Phi0, Theta0: native coordinates of the reference point [deg].
+            %          - PhiP: native longitude of the celestial pole (LONPOLE) [deg].
+            %          - LatPole: LATPOLE [deg]; selects one of two solutions.
+            % Output : - AlphaP, DeltaP: celestial coordinates of the native pole [deg].
+            % Author : A.M. Krassilchtchikov (Nov 2026)
+            % <References>: Calabretta & Greisen 2002, A&A 395, 1077
+            % Example: [AlphaP, DeltaP] = AstroWCS.celestialPole(0, 0, 0, 0, 0, 90)
+
+            Tol  = 1e-10;
+            DPhi = PhiP - Phi0;
+
+            Arg = sind(Delta0)./sqrt(1 - cosd(Theta0).^2.*sind(DPhi).^2);
+            if abs(Arg)>1+Tol
+                error('No celestial pole for these CRVAL and LONPOLE values');
+            end
+            D1   = atan2d(sind(Theta0), cosd(Theta0).*cosd(DPhi));
+            D2   = acosd(max(-1, min(1, Arg)));
+            Cand = D1 + [D2, -D2];
+            Cand = Cand(abs(Cand)<=90+Tol);
+            if isempty(Cand)
+                error('No celestial pole for these CRVAL and LONPOLE values');
+            end
+            [~,I]  = min(abs(Cand - LatPole));
+            DeltaP = max(-90, min(90, Cand(I)));
+
+            if abs(abs(Delta0) - 90)<Tol
+                AlphaP = Alpha0;
+            elseif abs(DeltaP - 90)<Tol
+                AlphaP = Alpha0 + DPhi - 180;
+            elseif abs(DeltaP + 90)<Tol
+                AlphaP = Alpha0 - DPhi;
+            else
+                AlphaP = Alpha0 - atan2d(sind(DPhi).*cosd(Theta0)./cosd(Delta0),...
+                                         (sind(Theta0) - sind(DeltaP).*sind(Delta0))./(cosd(DeltaP).*cosd(Delta0)));
+            end
+        end
+
         function [X,Y]  = backwardDistortion(PV,Xd,Yd,Args)
             % Apply reverse (i.e. backward) distortion to X,Y coordinates using the PV sturcture
             % Input  : - PV structure (following AstroWCS.DefPVstruct)

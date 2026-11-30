@@ -36,13 +36,13 @@ function [Result] = register(Obj, TransRef, Args)
     %            'CreateNewObj' - When copying the WCS, PSF, Header, create
     %                   new object. Default is true.
     %            'WCS' - An optional (single element) AstroWCS or AstroImage to insert (WCS) into the registered image.
-    %                   If this is an AstroWCSm then also has to provide
-    %                   the RefCCDSEC argument.
     %                   If empty, then do not insert WCS.
     %                   Default is [].
-    %            'RefCCDSEC' - The CCDSEC of the ref image. This is needed
-    %                   and used only if 'WCS' is an AstroWCS object.
-    %                   Default is [].
+    %            'RefCCDSEC' - The CCDSEC of the reference image, [1 Nx 1 Ny],
+    %                   which sets the size of the output image.
+    %                   Used only if TransRef is an AstroWCS object.
+    %                   If empty, the output image has the size of the
+    %                   input image. Default is [].
     %            'CopyPSF' - Copy PSF from input image.
     %                   If the 'WCS' argument is not provided, then this
     %                   argument will be set to false.
@@ -109,7 +109,13 @@ function [Result] = register(Obj, TransRef, Args)
     if isempty(Args.WCS)
         % BUG2
         %Args.CopyWCS = false;
-        if ~TransRef.WCS.Success
+        if isa(TransRef, 'AstroWCS')
+            % WCS-only reference (issue #884)
+            RefSuccess = all([TransRef.Success]);
+        else
+            RefSuccess = TransRef.WCS.Success;
+        end
+        if ~RefSuccess
             error('Reference WCS (in TransRef) must have Success=true');
         end
     else
@@ -153,24 +159,30 @@ function [Result] = register(Obj, TransRef, Args)
                 CanRotatePSF = true;
                 Iref = min(Iobj, Nref);
 
-                % Need image size from external source
-                %SizeRefIm = size(TransRef(Iref).ImageData.Data);
-                %CCDSEC = [1 SizeRefIm(2) 1 SizeRefIm(1)];
-    
-                %
-                %SizeRefIm = size(TransRef(Iref).ImageData.Data);
-                CCDSEC = Args.RefCCDSEC; %[1 SizeRefIm(2) 1 SizeRefIm(1)];
+                % the output image size is taken from RefCCDSEC, or is the
+                % size of the input image if RefCCDSEC is empty (issue #884)
+                if isempty(Args.RefCCDSEC)
+                    CCDSEC = [1 SizeIm(2) 1 SizeIm(1)];
+                else
+                    CCDSEC = Args.RefCCDSEC;
+                    if CCDSEC(1)~=1 || CCDSEC(3)~=1
+                        error('RefCCDSEC must start at pixel 1: [1 Nx 1 Ny]');
+                    end
+                end
 
-                % Object is AstroWCS
                 [RefX, RefY, X, Y] = TransRef(Iref).xy2refxy(CCDSEC, Obj(Iobj).WCS, 'Sampling',Args.Sampling);
-                
-                error('not completed yet, more input to detemine SizeRefIm is needed');
-                SizeRefIm = size(Ref(Iref).Image); % this is not correct, how to determine the image size in this case? 
-                VecRefX = (1:1:SizeRefIm(2));
-                VecRefY = (1:1:SizeRefIm(1));
-        
+
+                VecRefX = (1:1:CCDSEC(2));
+                VecRefY = (1:1:CCDSEC(4));
+
                 FullRefX = interp2(X, Y, RefX, VecRefX(:).', VecRefY(:), 'cubic');
                 FullRefY = interp2(X, Y, RefY, VecRefX(:).', VecRefY(:), 'cubic');
+
+                % same class as the image (xy2refxy returns double)
+                if strcmpi(class(Obj(Iobj).ImageData.Data),'single')
+                    FullRefX = single(FullRefX);
+                    FullRefY = single(FullRefY);
+                end
 
             case {'AstroImage', 'AstroZOGY', 'AstroDiff'}
                 CanRotatePSF = true;
@@ -240,10 +252,18 @@ function [Result] = register(Obj, TransRef, Args)
                     Result(Iobj).PSFData = Obj(Iobj).PSFData.copy;
                     % find ritation
                     St1 = imUtil.astrometry.cdmatrix2rotScale(Obj(Iobj).WCS.CD);
-                    St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).WCS.CD);
-                    Rotation = St2.PA_deg - St1.PA_deg;
-                    % apply rotation / check direction
-                    Result(Iobj).PSFData.Data = imrotate_sinc(Result(Iobj).PSFData.Data, Rotation);
+                    if isa(TransRef, 'AstroWCS')
+                        St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).CD);
+                    else
+                        St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).WCS.CD);
+                    end
+                    if St1.Handedness~=St2.Handedness
+                        error('RotatePSF: the image and the reference differ in handedness (mirrored), a rotation cannot align the PSF');
+                    end
+                    % rotation in pixel coordinates: its sign depends on
+                    % the handedness (LAST images have Handedness=+1)
+                    Rotation = -St1.Handedness .* (St2.PA_deg - St1.PA_deg);
+                    Result(Iobj).PSFData.Data = imUtil.trans.mex.imrotate_sinc(Result(Iobj).PSFData.Data, Rotation);
                 else
                     error('RotatePSF is available only for some options / TBD')
                 end

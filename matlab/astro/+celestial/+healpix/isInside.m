@@ -1,61 +1,55 @@
 function IsInside = isInside(NSide, Index, Lon, Lat, Args)
-    % Check if a given point (Lon, Lat) is inside a specified HEALPix pixel
-    % Input  : - NSide (HEALPix resolution parameter)
-    %          - Healpix pixel index (scalar).
+    % Check if given points (Lon, Lat) are inside specified HEALPix pixels
+    %   A point is inside a pixel if celestial.healpix.ang2pix assigns it
+    %   to that pixel (exact, including points on pixel edges, which are
+    %   assigned by the HEALPix rule).
+    % Input  : - NSide (HEALPix resolution parameter), scalar, up to 2^29.
+    %          - HEALPix pixel index (0-based). Either a scalar (all points
+    %            are tested against the same pixel), or an array with the
+    %            same number of elements as Lon (one pixel per point).
+    %            May be double, int64 or uint64; pass an integer class for
+    %            NSide > 2^24, where doubles cannot hold all indices exactly.
     %          - Array of Longitude (default radians).
     %          - Array of Latitudes (default radians).
     %          * ...,key,val,...
     %            'Type' - 'nested'|'ring'. Default is 'nested'.
     %            'CooUnits' - Input coordinates units. Default is 'rad'.
-    % Output: - An array of logical flags indicating if the coordinates are
-    %           inside the specific healpix pixel.
-    % Author : Eran Ofek (Sep 2024)
+    % Output : - An array of logical flags (size of Lon) indicating if the
+    %            coordinates are inside the corresponding HEALPix pixel.
+    % Author : Eran Ofek (Sep 2024), A.M. Krassilchtchikov (Nov 2026)
     % Example: celestial.healpix.isInside(16,197,1,1,'Type','nested')
-    
+    %          celestial.healpix.isInside(16,[197 31],[1 1],[1 1])
+
     arguments
-        NSide
-        Index(1,1)
+        NSide(1,1)
+        Index
         Lon
         Lat
         Args.Type     = 'nested';
         Args.CooUnits = 'rad';
     end
 
-    Factor = convert.angular(Args.CooUnits,'rad');
-    Lon    = Lon.*Factor;
-    Lat    = Lat.*Factor;
-
-    SizeLon = size(Lon);
-    Lon = Lon(:);
-    Lat = Lat(:);
-    N = numel(Lon);
-    %Npix = numel(Index);
-  
-    % Obtain the corner coordinates of the HEALPix pixel
-    [CornerLons, CornerLats] = celestial.healpix.pixBoundries(NSide, Index, Args.Type);
-    
-    % Convert (Lon, Lat) and corner coordinates to Cartesian vectors
-    [X, Y, Z] = sph2cart(Lon, Lat, 1); % Using radius r = 1
-    PointVec = [X, Y, Z].';
-    
-    CornerVecs = zeros(3, 4);
-    for i = 1:4
-        [Xc, Yc, Zc] = sph2cart(CornerLons(:,i), CornerLats(:,i), 1);
-        CornerVecs(:, i,:) = [Xc; Yc; Zc];
+    if ~isscalar(Index) && numel(Index)~=numel(Lon)
+        error('Index must be a scalar or have the same number of elements as Lon');
     end
-    
-    % Check if point is inside pixel using a vector cross product method
-
-    Flag = false(4,N);
-    for I = 1:4
-        % Compute the normal vector for the plane formed by two adjacent corners and the center
-        NextIdx = mod(I, 4) + 1;
-        NormalVec = cross(CornerVecs(:, I), CornerVecs(:, NextIdx));
-        
-        Flag(I,:) = sum(NormalVec.*PointVec,1)>0;
+    if numel(Lon)~=numel(Lat)
+        error('Lon and Lat must have the same number of elements');
     end
-    IsInside = all(Flag,1);
 
-    IsInside = reshape(IsInside,SizeLon);
+    % pixel indices of the points (int64)
+    Pix = celestial.healpix.ang2pix(NSide, Lon(:), Lat(:), 'Type',Args.Type, 'CooUnits',Args.CooUnits);
 
+    % convert the requested indices to int64; invalid ones (non-integer,
+    % non-finite, negative, too large) become -1 and match no point
+    Index = Index(:);
+    if isinteger(Index)
+        Valid = Index >= 0 & Index <= intmax('int64');
+        Index64 = int64(Index);
+    else
+        Valid = isfinite(Index) & Index >= 0 & Index == round(Index);
+        Index64 = int64(Index);
+    end
+    Index64(~Valid) = -1;
+
+    IsInside = reshape(Pix == Index64, size(Lon));
 end

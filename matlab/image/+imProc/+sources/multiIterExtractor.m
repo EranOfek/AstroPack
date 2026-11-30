@@ -1560,6 +1560,9 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
             Result(Iobj).CatData = merge(Cat);
         end % if ~isempty(Args.RedoUpIter)
 
+        % merge does not keep the JD set by findMeasureSources - set it again (issue #555)
+        Result(Iobj).CatData.JD = JD(Iobj);
+
         % Propagate the mask of the working copy back into the output.
         % The iterations are carried out on AI, a deep copy taken above, so
         % every bit set while extracting - the cosmic-ray flags among them -

@@ -1,17 +1,22 @@
 function [PixLon, PixLat] = pix2ang(Nside, Pix, Args)
     % Return the lon/lat of the centers of the healpix pixels given their index.
-    % Input  : - Nside (scalar).
-    %          - An array of pixel indices.
+    % Input  : - Nside (scalar), up to 2^29.
+    %          - An array of pixel indices. int64 and uint64 are passed
+    %            to the mex as is (exact for any Nside); double is exact
+    %            for Nside up to 2^24; other numeric types are converted
+    %            to double. Invalid indices (negative, >= 12*Nside^2,
+    %            non-integer) return NaN.
     %          * ...,key,val,...
     %            'Type' - 'nested'|'ring'. Default is 'nested'.
     %            'CooUnits' - Output coordinates units. Default is 'rad'.
     %            'UniqueID' - True if pixel is unique ID. Default is false.
-    % Output : - Array of longitudes.
-    %          - Array of latitudes.
+    % Output : - Column vector of longitudes.
+    %          - Column vector of latitudes.
     % Compilation: mex CXXFLAGS="\$CXXFLAGS -fopenmp" LDFLAGS="\$LDFLAGS -fopenmp" pix2ang_nested.cpp
     %              mex CXXFLAGS="\$CXXFLAGS -fopenmp" LDFLAGS="\$LDFLAGS -fopenmp" pix2ang_ring.cpp
-    % Author : Eran Ofek (2024 Sep) 
+    % Author : Eran Ofek (2024 Sep), A.M. Krassilchtchikov (Nov 2026)
     % Example: [Lon, Lat] = celestial.healpix.pix2ang(16, 197)
+    %          [Lon, Lat] = celestial.healpix.pix2ang(2^29, bitshift(uint64(12),58)-1)
 
     arguments
         Nside
@@ -25,7 +30,10 @@ function [PixLon, PixLat] = pix2ang(Nside, Pix, Args)
         [~,Pix] = celestial.healpix.uniqueId2pix(Nside, Pix);
     end
 
-    Pix = double(Pix); % from some reason this is required when Pix is a vector - however, this may cause precision problems!
+    % The mex reads double, int64 and uint64 directly; other types are exact in double
+    if ~(isa(Pix,'double') || isa(Pix,'int64') || isa(Pix,'uint64'))
+        Pix = double(Pix);
+    end
 
     switch Args.Type
         case 'nested'

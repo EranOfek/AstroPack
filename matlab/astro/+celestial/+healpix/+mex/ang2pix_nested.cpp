@@ -13,28 +13,31 @@
 // ang2pix_nested(Nside, Long[rad], Lat[rad])
 // mex CXXFLAGS="\$CXXFLAGS -fopenmp" LDFLAGS="\$LDFLAGS -fopenmp" ang2pix_nested.cpp
 
-// Function to spread bits for 64-bit indexing
-static int64_t spread_bits64(int v) {
-    static const int64_t utab[] = {
-        0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14, 0x15,
-        0x40, 0x41, 0x44, 0x45, 0x50, 0x51, 0x54, 0x55
-    };
-    return (int64_t)(utab[v & 0x0F]) |
-           ((int64_t)(utab[(v >> 4) & 0x0F]) << 8) |
-           ((int64_t)(utab[(v >> 8) & 0x0F]) << 16) |
-           ((int64_t)(utab[(v >> 12) & 0x0F]) << 24);
+#define MAX_NSIDE ((int64_t)1 << 29)
+
+// Spread the lower 32 bits of v to the even bits of a 64-bit integer
+// (bit k of v -> bit 2k). Covers ix, iy < 2^29 (Nside up to 2^29).
+static int64_t spread_bits64(int64_t v) {
+    uint64_t x = (uint64_t)v & 0xFFFFFFFFULL;
+    x = (x | (x << 16)) & 0x0000FFFF0000FFFFULL;
+    x = (x | (x <<  8)) & 0x00FF00FF00FF00FFULL;
+    x = (x | (x <<  4)) & 0x0F0F0F0F0F0F0F0FULL;
+    x = (x | (x <<  2)) & 0x3333333333333333ULL;
+    x = (x | (x <<  1)) & 0x5555555555555555ULL;
+    return (int64_t)x;
 }
 
 // Function to convert (ix, iy, face_num) to the nested index in 64-bit
-static int64_t xyf2nest64 (int64_t nside, int ix, int iy, int face_num) {
+static int64_t xyf2nest64 (int64_t nside, int64_t ix, int64_t iy, int64_t face_num) {
     return (face_num * nside * nside) + spread_bits64(ix) + (spread_bits64(iy) << 1);
 }
 
 // Main 64-bit version of ang2pix_nest function
-int64_t ang2pix_nest_z_phi64 (int64_t nside, double z, double phi) {
+// sth = sin(theta); used near the poles, where 1-|z| loses precision
+int64_t ang2pix_nest_z_phi64 (int64_t nside, double z, double sth, double phi) {
     double za = fabs(z);
     double tt = fmod(phi, twopi) * inv_halfpi; /* in [0,4) */
-    int face_num, ix, iy;
+    int64_t face_num, ix, iy;
 
     if (za <= twothird) { /* Equatorial region */
         double temp1 = nside * (0.5 + tt);
@@ -48,11 +51,12 @@ int64_t ang2pix_nest_z_phi64 (int64_t nside, double z, double phi) {
         ix = jm & (nside - 1);
         iy = nside - (jp & (nside - 1)) - 1;
     } else { /* Polar region */
-        int ntt = (int)tt, jp, jm;
+        int64_t ntt = (int64_t)tt, jp, jm;
         double tp, tmp;
         if (ntt >= 4) ntt = 3;
         tp = tt - ntt;
-        tmp = nside * sqrt(3 * (1 - za));
+        tmp = (za < 0.99) ? nside * sqrt(3 * (1 - za))
+                          : nside * sth / sqrt((1 + za) / 3);
 
         jp = (int64_t)(tp * tmp); /* increasing edge line index */
         jm = (int64_t)((1.0 - tp) * tmp); /* decreasing edge line index */
@@ -81,8 +85,23 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
         mexErrMsgIdAndTxt("ang2pix_nest_mex:nlhs", "One output required.");
     }
 
-    // Input variables
-    int64_t nside = (int64_t)mxGetScalar(prhs[0]);
+    // Nside: an integer in 1..2^29
+    if (mxIsComplex(prhs[0]) || mxGetNumberOfElements(prhs[0]) != 1) {
+        mexErrMsgIdAndTxt("ang2pix_nest_mex:nside", "Nside must be a real scalar.");
+    }
+    double nside_d = mxGetScalar(prhs[0]);
+    if (!(nside_d >= 1) || nside_d > (double)MAX_NSIDE || nside_d != floor(nside_d)) {
+        mexErrMsgIdAndTxt("ang2pix_nest_mex:nside", "Nside must be an integer between 1 and 2^29.");
+    }
+    int64_t nside = (int64_t)nside_d;
+    if ((nside & (nside - 1)) != 0) {
+        mexErrMsgIdAndTxt("ang2pix_nest_mex:nside", "Nside must be a power of 2 for the nested scheme.");
+    }
+
+    // Longitude and latitude must be real double arrays (read as double below)
+    if (!mxIsDouble(prhs[1]) || !mxIsDouble(prhs[2]) || mxIsComplex(prhs[1]) || mxIsComplex(prhs[2])) {
+        mexErrMsgIdAndTxt("ang2pix_nest_mex:inputType", "Longitude and latitude must be real double arrays.");
+    }
     double *longitude = mxGetPr(prhs[1]);
     double *latitude = mxGetPr(prhs[2]);
 
@@ -105,9 +124,10 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
         // Convert lat and long to z and phi
         double theta = pi / 2.0 - latitude[i]; // Convert latitude to colatitude
         double z = cos(theta);
+        double sth = sin(theta);
         double phi = longitude[i];
 
         // Calculate the nested index
-        output[i] = ang2pix_nest_z_phi64(nside, z, phi);
+        output[i] = ang2pix_nest_z_phi64(nside, z, sth, phi);
     }
 }
