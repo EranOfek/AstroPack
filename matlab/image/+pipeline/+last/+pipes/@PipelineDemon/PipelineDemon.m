@@ -2155,16 +2155,17 @@ classdef PipelineDemon < Component
 
                             %Obj = readFromHeader(, Input, DataProp
 
+                            % make sure the calib dir exists (issue #563)
+                            if ~isfolder(Obj.CalibPath)
+                                mkdir(Obj.CalibPath);
+                            end
+
                             % check if bias/dark is good
                             if Obj.checkMasterDark(CI.Bias)
 
                                 % write file
                                 JD = CI.Bias.julday;
                                 FN_Master = Obj.masterFileName(CI.Bias, "dark", FN_Dark.ProjName(1));
-
-                                if ~isfolder(Obj.CalibPath)
-                                    mkdir(Obj.CalibPath);
-                                end
 
 
                                 % add ID to image
@@ -2380,6 +2381,11 @@ classdef PipelineDemon < Component
 
                             CI.createFlat(AI, 'FlatArgs',Args.FlatArgs, 'Convert2single',true);
 
+                            % make sure the calib dir exists (issue #563)
+                            if ~isfolder(Obj.CalibPath)
+                                mkdir(Obj.CalibPath);
+                            end
+
                             % check if flat is good
                             if Obj.checkMasterFlat(CI.Flat)
 
@@ -2459,10 +2465,11 @@ classdef PipelineDemon < Component
             end
             
             PWD = pwd;
-            cd(Obj.CalibPath);
             if ischar(AI) || isstring(AI)
                 % a file name or template in CalibPath: AstroFileName, not
-                % FileNames (issue #1315)
+                % FileNames (issue #1315). Only this case needs CalibPath
+                % (issue #563)
+                cd(Obj.CalibPath);
                 if any(contains(string(AI), '*'))
                     AI = AstroImage.readFileNamesObj(AstroFileName.dir(AI));
                 else
@@ -2522,12 +2529,13 @@ classdef PipelineDemon < Component
             end
             
             PWD = pwd;
-            if ~isempty(Obj.CalibPath)
-                cd(Obj.CalibPath);
-            end
             if ischar(AI) || isstring(AI)
                 % a file name or template in CalibPath: AstroFileName, not
-                % FileNames (issue #1315)
+                % FileNames (issue #1315). Only this case needs CalibPath
+                % (issue #563)
+                if ~isempty(Obj.CalibPath)
+                    cd(Obj.CalibPath);
+                end
                 if any(contains(string(AI), '*'))
                     AI = AstroImage.readFileNamesObj(AstroFileName.dir(AI));
                 else
