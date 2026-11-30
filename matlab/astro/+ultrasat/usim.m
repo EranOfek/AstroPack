@@ -2276,7 +2276,10 @@ function N = drawCounts(Lam, Lam0, Thresh)
 end
 
 function N = drawSky(Lam0, Num)
-    % Num Poisson counts of the expected count Lam0, from its tabulated cumulative distribution
+    % Num Poisson counts of the expected count Lam0, from its tabulated cumulative distribution.
+    % The table is built in double: in single precision it stops 1.2e-7 short of 1, and draws
+    % in that gap get the table's top value, a fake single-pixel ~16-sigma spike (#1517)
+    Lam0 = double(Lam0);
     Cdf = cumsum(poisspdf(0:1:ceil(Lam0 + 15.*sqrt(Lam0) + 15), Lam0));
     Cdf = Cdf(Cdf < 1 - 1e-15);
     [~, ~, Bin] = histcounts(rand(Num, 1), [0 Cdf 1]);   % edges may repeat: empty bins
