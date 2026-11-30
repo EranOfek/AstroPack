@@ -54,6 +54,22 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
     %                   list. The list is grown geometrically when needed.
     %                   If empty, use twice the size of the first catalog.
     %                   Default is [].
+    %            'Refine' - If true, refine the used-source master list
+    %                   after the first pass (issue #591): move each
+    %                   master source to the median position of its
+    %                   matched detections, and re-match all epochs, so
+    %                   that each detection is assigned only to its nearest
+    %                   master source (and each master source keeps only
+    %                   its nearest detection per epoch). Detections left
+    %                   without a master source start new ones, and master
+    %                   sources left without detections are removed.
+    %                   Without this step the master position is that of
+    %                   the first detection, so a faint source may be split
+    %                   into two master sources, and a detection may be
+    %                   assigned to more than one master source.
+    %                   Default is false.
+    %            'RefineNiter' - Number of refinement passes (used only
+    %                   if Refine=true). Default is 1.
     % Output : - MasterUniqueCoo matrix [Nunique,2]. Coordinates of the
     %            unique sources. If AddUnUse=true, then the unused-source
     %            master list is appended below the used-source master list.
@@ -63,7 +79,7 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
     %            appended below the used-source matrix.
     %          - A MatchedSources object containing the matched/unified
     %            catalogs, generated only if requested as output.
-    % Author : Eran Ofek (2026 Apr)
+    % Author : Eran Ofek (2026 Apr); Refine: A.M. Krassilchtchikov (Nov 2026)
     % Example:
     %   [MasterUniqueCoo, MasterInd] = imProc.match.unify(Obj, MatchRadius=1.5, ...
     %       MatchRadiusUnits='arcsec');
@@ -86,6 +102,8 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
         Args.Col               = {'RA','Dec','X','Y','FLAGS','MAG_APER_3','MAGERR_APER_3','MAG_PSF','MAGERR_PSF'};
         Args.MinNdet           = 1;
         Args.InitCap           = [];
+        Args.Refine logical    = false;
+        Args.RefineNiter       = 1;
     end
 
     Nobj = numel(Obj);
@@ -126,6 +144,14 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
         Use1 = true(size(Coo,1), 1);
     end
     NotUse1 = ~Use1;
+
+    % keep the coordinates of all epochs for the refinement pass
+    if Args.Refine
+        CooAll    = cell(Nobj, 1);
+        UseAll    = cell(Nobj, 1);
+        CooAll{1} = Coo;
+        UseAll{1} = Use1;
+    end
 
     % initialize used master from first catalog
     MasterCoo = Coo(Use1, :);
@@ -212,6 +238,10 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
             Use2 = true(size(CooNext,1), 1);
         end
         NotUse2 = ~Use2; %sum(NotUse2)
+        if Args.Refine
+            CooAll{Iobj} = CooNext;
+            UseAll{Iobj} = Use2;
+        end
         %Use2    = getUseMask(Cat, Args.ColUse, size(CooNext,1));
         %NotUse2 = ~Use2;
 
@@ -282,6 +312,14 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
         end
     end
 
+    % refine the used-source master list (issue #591)
+    if Args.Refine
+        [MasterUniqueCoo, PairMaster, PairCat, Ndet] = refineMaster(MasterUniqueCoo(1:Nmaster,:), PairMaster, PairCat,...
+                                                                    CooAll, UseAll, MatchFun, MatchRadius, IsDeg,...
+                                                                    Args.IsSpherical, Args.RefineNiter);
+        Nmaster = size(MasterUniqueCoo, 1);
+    end
+
     % trim unused tail and build the [Nunique,Nobj] index matrix
     [MasterUniqueCoo, MasterInd] = buildMasterInd(MasterUniqueCoo(1:Nmaster,:), Ndet(1:Nmaster),...
                                                   PairMaster, PairCat, Nobj, Args.MinNdet);
@@ -316,9 +354,11 @@ function [Coo, Ind] = buildMasterInd(Coo, Ndet, PairMaster, PairCat, Nobj, MinNd
     % Build the [Nunique,Nobj] index matrix from the accumulated
     % (master row, catalog row) pairs, keeping only master sources detected
     % in at least MinNdet epochs. The matrix is allocated at its final size.
+    % Master sources with no detections (possible after refineMaster) are
+    % always removed.
     Nmaster = size(Coo, 1);
-    if MinNdet > 1
-        Keep  = Ndet >= MinNdet;
+    if MinNdet > 1 || any(Ndet < 1)
+        Keep  = Ndet >= max(MinNdet, 1);
         Nkeep = nnz(Keep);
         Map   = zeros(Nmaster, 1, 'int32');
         Map(Keep) = int32(1:Nkeep);
@@ -356,5 +396,110 @@ function Use = getUseMask(Cat1, ColUse, Nrow)
             %     Use = all(~isnan(UseVal), 2);
             % end
         end
+    end
+end
+
+function [Coo, PairMaster, PairCat, Ndet] = refineMaster(Coo, PairMaster, PairCat, CooAll, UseAll, MatchFun, MatchRadius, IsDeg, IsSpherical, Niter)
+    % Refine the master list (issue #591): move each master source to the
+    % median position of its matched detections, and re-match all epochs,
+    % assigning each detection only to its nearest master source. A master
+    % source keeps only its nearest detection per epoch; the other
+    % detections start new master sources. Returns the number of
+    % detections per master source (0 for sources left without detections).
+    Nobj = numel(CooAll);
+    if IsDeg
+        Period = 360;
+    else
+        Period = 2.*pi;
+    end
+    for Iter=1:1:Niter
+        Nmaster = size(Coo, 1);
+        % coordinates of all matched detections, and their master source
+        M  = double(vertcat(PairMaster{:}));
+        XY = zeros(numel(M), 2);
+        K  = 0;
+        for Iobj=1:1:Nobj
+            N = numel(PairCat{Iobj});
+            XY(K+1:K+N, :) = CooAll{Iobj}(double(PairCat{Iobj}), :);
+            K = K + N;
+        end
+        if IsSpherical
+            % RA relative to the current position, wrapped to [-Period/2, Period/2)
+            XY(:,1) = mod(XY(:,1) - Coo(M,1) + Period./2, Period) - Period./2;
+        end
+        MedX = accumarray(M, XY(:,1), [Nmaster 1], @median, NaN);
+        MedY = accumarray(M, XY(:,2), [Nmaster 1], @median, NaN);
+        if IsSpherical
+            MedX = mod(MedX + Coo(:,1), Period);
+        end
+        Coo = [MedX, MedY];
+
+        % merge master sources that are now closer than MatchRadius (the
+        % parts of a split source): keep the one with more detections
+        Ndet = accumarray(M, 1, [Nmaster 1]);
+        Coo  = mergeCloseMasters(Coo, Ndet, MatchFun, MatchRadius, IsDeg, IsSpherical);
+
+        % re-match: each detection to its nearest master source
+        for Iobj=1:1:Nobj
+            CooE = CooAll{Iobj};
+            Use  = UseAll{Iobj};
+            if isempty(CooE) || ~any(Use)
+                PairMaster{Iobj} = zeros(0, 1, 'int32');
+                PairCat{Iobj}    = zeros(0, 1, 'int32');
+            else
+                [~, ~, ~, Ind2, Dist2] = MatchFun(Coo(:,1), Coo(:,2), CooE(:,1), CooE(:,2),...
+                                                  MatchRadius, IsDeg, [], Use, false);
+                Ind2  = Ind2(:);
+                Dist2 = Dist2(:);
+                Rows = find(Use(:) & ~isnan(Ind2(:)));
+                % a master source keeps only its nearest detection
+                [~, Ord]    = sortrows([Ind2(Rows), Dist2(Rows)]);
+                Rows        = Rows(Ord);
+                [~, Ifirst] = unique(Ind2(Rows), 'first');
+                Win         = Rows(Ifirst);
+                % the other detections start new master sources
+                Orphan      = setdiff(find(Use(:)), Win);
+                NewRows     = (size(Coo,1)+1:size(Coo,1)+numel(Orphan)).';
+                Coo         = [Coo; CooE(Orphan, :)];
+                PairMaster{Iobj} = int32([Ind2(Win); NewRows]);
+                PairCat{Iobj}    = int32([Win; Orphan]);
+            end
+        end
+    end
+    Ndet = accumarray(double(vertcat(PairMaster{:})), 1, [size(Coo,1) 1]);
+end
+
+function Coo = mergeCloseMasters(Coo, Ndet, MatchFun, MatchRadius, IsDeg, IsSpherical)
+    % Remove (set to NaN) master sources within MatchRadius of a master
+    % source with more detections (ties: the lower index is kept).
+    [~, Is] = sort(Coo(:,2));
+    [~, ~, Nmatch] = MatchFun(Coo(:,1), Coo(:,2), Coo(Is,1), Coo(Is,2), MatchRadius, IsDeg, [], [], false);
+    Cand = find(Nmatch(:) > 1);    % sources with a neighbour (Nmatch counts the source itself)
+    if ~isempty(Cand)
+        [~, Ord] = sortrows([-Ndet(Cand), Cand]);
+        Cand     = Cand(Ord);
+        Keep     = false(numel(Cand), 1);
+        for Ic=1:1:numel(Cand)
+            Kept = Cand(Keep);
+            if isempty(Kept) || all(masterDist(Coo(Cand(Ic),:), Coo(Kept,:), IsDeg, IsSpherical) >= MatchRadius)
+                Keep(Ic) = true;
+            end
+        end
+        Coo(Cand(~Keep), :) = NaN;
+    end
+end
+
+function D = masterDist(C1, C2, IsDeg, IsSpherical)
+    % Distance between one position C1 [1,2] and positions C2 [N,2], in the
+    % units of the coordinates.
+    if IsSpherical
+        if IsDeg
+            Conv = pi./180;
+        else
+            Conv = 1;
+        end
+        D = celestial.coo.sphere_dist_fast(C1(1).*Conv, C1(2).*Conv, C2(:,1).*Conv, C2(:,2).*Conv)./Conv;
+    else
+        D = sqrt((C2(:,1) - C1(1)).^2 + (C2(:,2) - C1(2)).^2);
     end
 end

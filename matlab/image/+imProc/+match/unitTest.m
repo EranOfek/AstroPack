@@ -47,6 +47,34 @@ function Result = unitTest
         error('Problem with imProc.match.unify');
     end
 
+    % unify with Refine (issue #591): the first detection of a source is
+    % offset by 1.4" and the later ones alternate by +/-0.5" in Dec, so that
+    % without Refine the source is split into two master sources (and some
+    % detections are assigned to both); with Refine it is a single master
+    % source with all the detections. A second source 5" away stays
+    % separate. The sources cross RA=0 (+/-0.3") to test the RA wrap.
+    ArcSec = 1./3600;
+    Nep    = 10;
+    ACr    = AstroCatalog([Nep 1]);
+    for Iep=1:1:Nep
+        if Iep==1
+            Off = [0, 1.4];
+        else
+            Off = [0.3.*(-1).^Iep, 0.5.*(-1).^Iep];
+        end
+        Coo = [359.99999 + Off(1).*ArcSec, 10 + Off(2).*ArcSec; 359.99999 + Off(1).*ArcSec, 10 + (5 + Off(2)).*ArcSec];
+        Coo(:,1) = mod(Coo(:,1), 360);
+        ACr(Iep) = AstroCatalog({Coo}, 'ColNames',{'RA','Dec'}, 'ColUnits',{'deg','deg'});
+    end
+    [~, MInd0] = imProc.match.unify(ACr, 'MatchRadius',1.5, 'ColUse','');
+    [MCooR, MIndR] = imProc.match.unify(ACr, 'MatchRadius',1.5, 'ColUse','', 'Refine',true);
+    if size(MInd0,1)~=4 || size(MIndR,1)~=2 || ~all(sum(~isnan(MIndR),2)==Nep)
+        error('Problem with imProc.match.unify Refine');
+    end
+    if any(abs(mod(MCooR(:,1) - 359.99999 + 180, 360) - 180) > 0.5.*ArcSec)
+        error('Problem with imProc.match.unify Refine: RA wrap');
+    end
+
 
     %% old tests
     
