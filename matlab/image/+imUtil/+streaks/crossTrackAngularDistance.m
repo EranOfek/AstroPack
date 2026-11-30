@@ -1,6 +1,6 @@
 function [ct,at1,at2,ca] = crossTrackAngularDistance(RA,Dec,RAp,Decp)
 % compute the angular distances of the point(s) [Rap,Decp] from the unit great
-% circle defined by the two points RA,Dec
+%  circle defined by the arc with extremes RA(1:2),Dec(1:2)
 % returns: ct - cross track distance (angle on the great circle
 %                   perpendicular to the base great circle)
 %          at1,2 - along track distances (angle on the same base great
