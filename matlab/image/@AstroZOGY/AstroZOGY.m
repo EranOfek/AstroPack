@@ -115,34 +115,14 @@ classdef AstroZOGY < AstroDiff
                 if Obj.Ref.isemptyPSF
                     error('Ref PSF is not populated');
                 else
-                    % pad and shift PSF to full image size
+                    % pad to the image size, PSF center (pixel ceil(N/2))
+                    % moved to (1,1) (issue #736)
                     ImageSize = size(Obj.Ref.Image);
-
                     Pr = Obj.Ref.PSFData.getPSF;
-                    PrSize = size(Pr);
-                    DiffSize = ImageSize - PrSize;
-                    PadNeeded = DiffSize.';
-
-                    if any(PadNeeded < 0)
+                    if any(size(Pr) > ImageSize)
                         error('Kernel is larger than image in at least one dimension.');
                     end
-    
-                    % Split asymmetrically per dim: floor goes to pre, remainder to post
-                    PadPre = floor(PadNeeded/2);
-                    PadPost = PadNeeded - PadPre;
-
-                    Pr_padded = padarray(Pr, PadPre,  0, 'pre');
-                    Pr_padded = padarray(Pr_padded, PadPost, 0, 'post');
-
-                    AnchorPr = ceil(PrSize/2);
-
-                    % Where that anchor lands after padding:
-                    AnchorInPad = PadPre' + AnchorPr;
-                    
-                    % Shift so the anchor goes to (1,1)
-                    Shift = 1 - AnchorInPad;             % vector [dr dc]
-                    Pr_padded = circshift(Pr_padded, Shift);                    
-                    Obj.Pr_hat = fft2(Pr_padded);
+                    Obj.Pr_hat = fft2(imUtil.psf.stamp2full(Pr, ImageSize, 'CenterPosition','pixcorner'));
                 end
             else
                 % Pr_hat is already available - use as is
@@ -159,35 +139,14 @@ classdef AstroZOGY < AstroDiff
                 if Obj.New.isemptyPSF
                     error('New PSF is not populated');
                 else
-                    % pad and shift PSF to full image size
+                    % pad to the image size, PSF center (pixel ceil(N/2))
+                    % moved to (1,1) (issue #736)
                     ImageSize = size(Obj.New.Image);
-
                     Pn = Obj.New.PSFData.getPSF;
-                    PnSize = size(Pn);
-                    DiffSize = ImageSize - PnSize;
-                    PadNeeded = DiffSize.';
-
-                    if any(PadNeeded < 0)
+                    if any(size(Pn) > ImageSize)
                         error('Kernel is larger than image in at least one dimension.');
                     end
-    
-                    % Split asymmetrically per dim: floor goes to pre, remainder to post
-                    PadPre = floor(PadNeeded/2);
-                    PadPost = PadNeeded - PadPre;
-
-                    Pn_padded = padarray(Pn, PadPre,  0, 'pre');
-                    Pn_padded = padarray(Pn_padded, PadPost, 0, 'post');
-
-                    AnchorPn = ceil(PnSize/2);
-
-                    % Where that anchor lands after padding:
-                    AnchorInPad = PadPre' + AnchorPn;
-                    
-                    % Shift so the anchor goes to (1,1)
-                    Shift = 1 - AnchorInPad;             % vector [dr dc]
-                    Pn_padded = circshift(Pn_padded, Shift);
-
-                    Obj.Pn_hat = fft2(Pn_padded);
+                    Obj.Pn_hat = fft2(imUtil.psf.stamp2full(Pn, ImageSize, 'CenterPosition','pixcorner'));
                 end
             else
                 % Pn_hat is already available - use as is
@@ -222,40 +181,14 @@ classdef AstroZOGY < AstroDiff
                 if Obj.isemptyPSF
                     error('D PSF is not populated');
                 else
-                    % pad and shift PSF to full image size
+                    % pad to the image size, PSF center (pixel ceil(N/2))
+                    % moved to (1,1) (issue #736)
                     ImageSize = size(Obj.Image);
-
-                    % Padded Pd to the size of the full image and shifted
-                    % such that the PSF center is at origin:
-                    %Pd = Obj.PSFData.getPSF('StampSize',ImageSize, 'fftshift','fftshift');
                     Pd = Obj.PSFData.getPSF;
-                    PdSize = size(Pd);
-                    DiffSize = ImageSize - PdSize;
-                    PadNeeded = DiffSize.';
-
-                    if any(PadNeeded < 0)
+                    if any(size(Pd) > ImageSize)
                         error('Kernel is larger than image in at least one dimension.');
                     end
-    
-                    % Split asymmetrically per dim: floor goes to pre, remainder to post
-                    PadPre = floor(PadNeeded/2);
-                    PadPost = PadNeeded - PadPre;
-
-                    Pd_padded = padarray(Pd, PadPre,  0, 'pre');
-                    Pd_padded = padarray(Pd_padded, PadPost, 0, 'post');
-
-                    AnchorPd = ceil(PdSize/2);
-
-                    % Where that anchor lands after padding:
-                    AnchorInPad = PadPre' + AnchorPd;
-                    
-                    % Shift so the anchor goes to (1,1)
-                    Shift = 1 - AnchorInPad;             % vector [dr dc]
-                    Pd_padded = circshift(Pd_padded, Shift);                    
-                    Obj.Pd_hat = fft2(Pd_padded);
-
-
-                    %Obj.Pd_hat = fft2(Pd, Obj.ZeroPadRowsFFT, Obj.ZeroPadColsFFT);
+                    Obj.Pd_hat = fft2(imUtil.psf.stamp2full(Pd, ImageSize, 'CenterPosition','pixcorner'));
                 end
             else
                 % Pd_hat is already available - use as is

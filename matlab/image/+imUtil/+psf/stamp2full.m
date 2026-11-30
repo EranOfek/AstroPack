@@ -16,6 +16,9 @@ function Full = stamp2full(PSF, SizeIJ, Args)
     %               "corner" : FFT-style placement. PSF center is shifted to the
     %                  origin, pixel (1,1), with periodic wrapping, for both
     %                  even and odd output sizes.
+    %               "pixcorner" : as "corner", but the PSF center is the
+    %                  pixel ceil(N/2) also for an even stamp size N, so the
+    %                  PSF is never shifted by a fraction of a pixel.
     %               Default is "center".
     %
     % Output : (Full) Output image/cube.
@@ -30,6 +33,7 @@ function Full = stamp2full(PSF, SizeIJ, Args)
     % Example: K=imUtil.kernel2.gauss(2.*ones(100,1));
     %          F=stamp2full(K,[1716 1716],'CenterPosition','center');
     %          M=imUtil.image.moment2(F(:,:,2),16,16); M
+    %          F=imUtil.psf.stamp2full(K(:,:,1),[1716 1716],'CenterPosition','pixcorner');
 
 
     arguments
@@ -64,10 +68,15 @@ function Full = stamp2full(PSF, SizeIJ, Args)
     %-----------------------------
     CenterPSF_I = (NpsfI + 1)./2;
     CenterPSF_J = (NpsfJ + 1)./2;
+    if strcmp(Args.CenterPosition,'pixcorner')
+        % center pixel ceil(N/2), as in imUtil.kernel2 (issue #736)
+        CenterPSF_I = ceil(NpsfI./2);
+        CenterPSF_J = ceil(NpsfJ./2);
+    end
 
     TargetCenterI = (NfullI + 1)./2;
     TargetCenterJ = (NfullJ + 1)./2;
-    if strcmp(Args.CenterPosition,'corner')
+    if any(strcmp(Args.CenterPosition,{'corner','pixcorner'}))
         % the pixel that ifftshift moves to (1,1); for an even size (N+1)/2
         % would leave the PSF half a pixel off the origin (issue #1465)
         TargetCenterI = floor(NfullI./2) + 1;
@@ -142,7 +151,7 @@ function Full = stamp2full(PSF, SizeIJ, Args)
         case "center"
             Full = Full0;
 
-        case "corner"
+        case {"corner","pixcorner"}
             if Nd==2
                 Full = ifftshift(Full0);
             else
