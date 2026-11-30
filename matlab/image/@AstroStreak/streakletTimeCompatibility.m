@@ -75,12 +75,11 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
     % end
 
     % like in the draft trackletclustering.lyx
-    l1=celestial.coo.sphere_dist_fast(A1.RAExtremes(1)/RAD, A1.DecExtremes(1)/RAD, ...
-        A1.RAExtremes(2)/RAD, A1.DecExtremes(2)/RAD);
+    l1=abs(calpha1(1)-calpha2(1));
     d1 = [1  1 -1 -1];
     d2 = [1 -1  1 -1];
-    alpha1 = [calpha1(1),calpha2(1),calpha1(2),calpha2(2)]; %?
-    alpha2 = [calpha1(2),calpha2(2),calpha1(1),calpha2(1)]; %?
+    alpha1 = [calpha1(1),calpha1(1),calpha1(2),calpha1(2)]; %?
+    alpha2 = [calpha2(1),calpha2(2),calpha2(1),calpha2(2)]; %?
     f1 = [A1.IsEdge(1),A1.IsEdge(1),A1.IsEdge(2),A1.IsEdge(2)];
     f2 = [A2.IsEdge(1),A2.IsEdge(2),A2.IsEdge(1),A2.IsEdge(2)];
     dalpha1=nan(1,4);
@@ -88,6 +87,7 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
     H=@(T,e)(T+sign(T)*e);
     for i=1:4
         [omega1,t1]=computeAngSpeed(A1,d1(i));
+        omega1=omega1*86400/(3600*RAD); % convert in radian/days
         [~,t2]=computeAngSpeed(A2,d2(i));
         dalpha1(i) = alpha1(i) - omega1*(t2(1)-t1(1));
         dalpha2(i) = alpha2(i) - l1 - omega1*(t2(2)-t1(2));
@@ -101,7 +101,8 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
     end
 
     if compatible && ~(abs(diff(t1))< 2*Args.TimeJitter && ...
-                       abs(diff(t2))< 2*Args.TimeJitter ) 
+                       abs(diff(t2))< 2*Args.TimeJitter )
+        % FIXME not diff(t1) but t1(1 / 2) -t2(1 /2) according to dir1 & dir2
         [~,k]=min(abs(dalpha1)+abs(dalpha2));
         dir1=d1(k);
         dir2=d2(k);
