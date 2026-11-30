@@ -90,6 +90,11 @@ classdef ImageIO < Component
             end
             
             
+            % a single string is a file name or template, as char (issue #622)
+            if isstring(FileNames) && isscalar(FileNames)
+                FileNames = char(FileNames);
+            end
+
             if isempty(FileNames)
                 % create an empty Object
                 Obj.Data = [];
