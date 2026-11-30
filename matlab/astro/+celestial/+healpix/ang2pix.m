@@ -1,6 +1,7 @@
 function [Pix] = ang2pix(Nside, Lon, Lat, Args)
     % Convert lon/lat to the index of the nearest healpix pixel.
-    % Input  : - Nside
+    % Input  : - Nside. An integer between 1 and 2^29; a power of 2 for
+    %            'nested'.
     %          - Array of longitude.
     %          - Array of latitude.
     %          * ...,key,val,... 
@@ -12,7 +13,7 @@ function [Pix] = ang2pix(Nside, Lon, Lat, Args)
     % Output : - Array of healpix pixel indices (int64)
     % Compliation: mex CXXFLAGS="\$CXXFLAGS -fopenmp" LDFLAGS="\$LDFLAGS -fopenmp" ang2pix_nested.cpp
     %              mex CXXFLAGS="\$CXXFLAGS -fopenmp" LDFLAGS="\$LDFLAGS -fopenmp" ang2pix_ring.cpp
-    % Author : Eran Ofek (2024 Sep) 
+    % Author : Eran Ofek (2024 Sep), A.M. Krassilchtchikov (Nov 2026)
     % Example: Pix=celestial.healpix.ang2pix(16,1,1)
 
     arguments
@@ -23,6 +24,15 @@ function [Pix] = ang2pix(Nside, Lon, Lat, Args)
         Args.CooUnits  = 'rad';
 
         Args.UniqueID logical  = false;
+    end
+
+    % the mex functions read the coordinates as double;
+    % convert before the unit conversion to keep precision
+    if ~isa(Lon,'double')
+        Lon = double(Lon);
+    end
+    if ~isa(Lat,'double')
+        Lat = double(Lat);
     end
 
     if ~strcmp(Args.CooUnits, 'rad')
