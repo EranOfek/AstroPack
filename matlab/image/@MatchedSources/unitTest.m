@@ -140,6 +140,35 @@ function Result = unitTest()
 	MS = MatchedSources;
     MS.addMatrix(rand(100,200).*10,'MAG')
     [Result] = MS.rmsMag;
+
+    % fitPolyHyp HypMethod forwarding, including lcUtil.fitPolyHyp
+    Nepoch = 20;
+    Nsrc   = 4;
+    rng(7);
+    Tjd = (1:Nepoch).';
+    Tn  = Tjd - mean(Tjd);
+    Tn  = Tn./max(abs(Tn));
+    Mag = 0.02.*randn(Nepoch, Nsrc);
+    Mag(:,2) = Mag(:,2) + Tn;
+    MS = MatchedSources;
+    MS.JD = Tjd;
+    MS.addMatrix(Mag, 'MAG_PSF');
+    PolyDeg = {[0], [0 1], [0 1 2]};
+    for Method = {'chi2','t','f'}
+        Rms = fitPolyHyp(MS, 'PolyDeg',PolyDeg, 'HypMethod',Method{1}, 'CalcProb',true);
+        Rlc = lcUtil.fitPolyHyp(MS, 'MagFieldNames',{'MAG_PSF'}, 'PolyDeg',PolyDeg, 'HypMethod',Method{1}, 'CalcProb',true);
+        Rts = timeSeries.fit.fitPolyHyp(Tjd, Mag, 'PolyDeg',PolyDeg, 'HypMethod',Method{1}, 'CalcProb',true);
+        if ~strcmp(Rms(2).HypMethod, Method{1}) || ~strcmp(Rlc(2).HypMethod, Method{1})
+            error('fitPolyHyp did not keep HypMethod %s', Method{1});
+        end
+        Scale = max(1, abs(Rts(2).Stat));
+        if max(abs(Rms(2).Stat - Rts(2).Stat)./Scale)>1e-8 || max(abs(Rlc(2).Stat - Rts(2).Stat)./Scale)>1e-8
+            error('fitPolyHyp HypMethod %s does not match timeSeries.fit.fitPolyHyp', Method{1});
+        end
+        if max(abs(Rms(2).Prob - Rts(2).Prob))>1e-8 || max(abs(Rlc(2).Prob - Rts(2).Prob))>1e-8
+            error('fitPolyHyp probability for HypMethod %s does not match', Method{1});
+        end
+    end
     
     
 	%io.msgStyle(LogLevel.Test, '@passed', 'MatchedSources test passed');

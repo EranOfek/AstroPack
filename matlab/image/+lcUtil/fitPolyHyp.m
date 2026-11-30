@@ -22,10 +22,11 @@ function [Result] = fitPolyHyp(Obj, Args)
     %            'NormT' - A logical indicating if to normalize the times
     %                   to unity (i.e., max of abs of times will be 1.
     %                   Default is true.
-    %            'CalcProb' - Add a field to the output structure with the
-    %                   probability to reject the null hypothesis given the
-    %                   \Delta\chi^2. This may double the run time.
-    %                   Default is false.
+    %            'CalcProb' - Add .Prob for the statistic selected by
+    %                   HypMethod. Default is false.
+    %            'HypMethod' - 'f' | 't' | 'chi2'. Default is 'f'.
+    %                   See timeSeries.fit.fitPolyHyp. 'f' is the nested F
+    %                   test and is the test to use when the noise is unknown.
     % Output : - A structure array with parameters of the fit for each
     %            tested polynomial (number of elements is like the number
     %            of elements in PolyDeg).
@@ -35,11 +36,16 @@ function [Result] = fitPolyHyp(Obj, Args)
     %            .Chi2 - chi^2 per source.
     %            .Ndof - Number of degrees of freedom.
     %            .ResidStd - Vector of std of residuals for each source.
-    %            .DeltaChi2 - A vector of \Delta\chi^2 per source.
+    %            .DeltaChi2 - A vector of \Delta\chi^2 per source. Always the
+    %                   chi-square difference, whatever HypMethod is.
     %            .DeltaNdof - The difference in degrees of freedom between
-    %                   this hypotesis and the null hypothesis.
-    %            .ProbChi2 - (return only if ProbChi2=true). - The
-    %                   probability to reject the null hypothesis.
+    %                   this hypothesis and the null hypothesis.
+    %            .F - F statistic against the null.
+    %            .T - t statistic of the highest-degree coefficient.
+    %            .Stat - Statistic selected by HypMethod.
+    %            .Prob - (CalcProb=true). Upper-tail probability of .Stat.
+    %            .ProbChi2 - (CalcProb=true and HypMethod='chi2'). chi2cdf
+    %                   of DeltaChi2.
     % Author : Eran Ofek (Sep 2021)
     % Example: MS = MatchedSources;
     %          MS.addMatrix(rand(100,200),'FLUX')
@@ -54,6 +60,7 @@ function [Result] = fitPolyHyp(Obj, Args)
         Args.SubtractMeanT(1,1) logical  = true;
         Args.NormT(1,1) logical          = true;
         Args.CalcProb(1,1) logical       = false;
+        Args.HypMethod char              = 'f';
     end
     
     % get field name from dictionary
@@ -63,6 +70,10 @@ function [Result] = fitPolyHyp(Obj, Args)
     Mag = getMatrix(Obj, FieldName);
     
     % poly hypothesis testing
-    Result = timeSeries.fit.fitPolyHyp(Obj.JD, Mag, 'PolyDeg',Args.PolyDeg);
+    Result = timeSeries.fit.fitPolyHyp(Obj.JD, Mag, 'PolyDeg',Args.PolyDeg,...
+                                                     'SubtractMeanT',Args.SubtractMeanT,...
+                                                     'NormT',Args.NormT,...
+                                                     'CalcProb',Args.CalcProb,...
+                                                     'HypMethod',Args.HypMethod);
     
 end
