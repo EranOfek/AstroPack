@@ -786,6 +786,14 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
                 imProc.cat.addPrimary(Coadd(Ifields), Args.UNIQSEC(IsecU,:), 'CreateNewObj',false);
             end
 
+            % the corners (RA1..DEC4) are written by astrometryRefine for the CCDSEC
+            % keyword: a coadd of inputs without it (e.g., the stitched epochs of a
+            % reference) gets the full image as its CCDSEC (issue #1499)
+            if any(isnan(Coadd(Ifields).HeaderData.getVal('CCDSEC', 'ReadCCDSEC',true)))
+                [Ny, Nx] = size(Coadd(Ifields).Image);
+                Coadd(Ifields).HeaderData.replaceVal('CCDSEC', sprintf('[%d %d %d %d]', 1, Nx, 1, Ny));
+            end
+
             % prelimnary astrometry by copying the WCS
             %Coadd(Ifields).WCS = RegisteredImages(1).WCS.copy; %AllSI(IfirstGood,Ifields).WCS.copy;
             % astrometry / refine

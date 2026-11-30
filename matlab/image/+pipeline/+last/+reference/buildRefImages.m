@@ -17,8 +17,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   If empty, then load file in 'RefTableName' arg.
     %            'RefTableName'    - File containing the reference image grid table.
     %                   Default is 'LAST_RefIm_Grid_v3.mat'.
-    %                   When the grid has REFID, OBJECT and FIELDID columns
-    %                   (see buildRefGrid), they are written to the header
+    %                   When the grid has REFID, OBJECT, FIELDID and UPIX_PAR,
+    %                   UPIX_LOW, UPIX_HIG columns (see buildRefGrid), they are written to the header
     %                   keywords of the same names, and REFID is the field
     %                   part of the file names.
     %         'RefWCS'               - if not empty, use an array of pre-built WCS, e.g., from the RefGrid object (def. empty)
@@ -149,9 +149,18 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                                     and the epochs are not matched (issue #1121)
     %         'KeyZP'                - header keywords of the zero point, in order of preference
     %                   (def. {'PT_ZP','PH_ZP'})
-    %         'KeyPSFNstars'         - header keyword of the number of stars of the epoch PSF; the PSF file
-    %                   has no header, so the count is restored from the image header on reading
+    %         'KeyPSFNstars'         - header keyword of the number of stars of the epoch PSF; older PSF
+    %                   files have no header, so the count is restored from the image header on reading
     %                   (def. 'PSF_NST')
+    %
+    %          The reference header has, besides the keywords of procCoadd: the fixed
+    %          NODENUMB, MOUNTNUM, CAMNUM, CROPID, COUNTER = 0, CCDID = 1, FILTER = 'clear',
+    %          SUBDIR = '' and LEVEL = 'ref' of the file name; PIPEVER (tools.git.getVersion,
+    %          once per call); UPIX_PAR, UPIX_LOW, UPIX_HIG from the grid columns of the same
+    %          names (see buildRefGrid); DATE-OBS (UTC of MIDJD); NEPOCH (number
+    %          of stacked epochs, 1 for a 'best' reference); MAXEFWHM and MAXNEPOC (the
+    %          'MaxEpochFWHM' and 'MaxNepoch' used, 0 for no limit); REFGRID (the name
+    %          of 'RefTableName', blank for a 'RefTable' or an ad hoc sky point) (issue #1499).
     %
     % Output : - an AstroImage array of the reference images, one row per field and one column
     %            per stack method (an empty AstroImage for a skipped field)
@@ -352,6 +361,21 @@ function [Result,Info] = buildRefImages(RefID, Args)
             Args.(Key) = Def.(Key);
         end
     end
+    % the version of the code that builds the references, not that of the epochs (issue #1499)
+    PipeVer = tools.git.getVersion;
+
+    % the epoch selection, written to the reference headers (issue #1499); 0 stands for no limit,
+    % as FITS has no Inf
+    MaxEpochFWHMKey = Args.MaxEpochFWHM;
+    MaxEpochFWHMKey(~isfinite(MaxEpochFWHMKey)) = 0;
+    MaxNepochKey    = Args.MaxNepoch;
+    MaxNepochKey(~isfinite(MaxNepochKey)) = 0;
+    if SkyPointMode || ~isempty(Args.RefTable)
+        RefGridName = '';   % no grid file
+    else
+        [~, RefGridName] = fileparts(Args.RefTableName);
+    end
+
     % the products of different years may be on different disks: keep all the existing bases
     Args.BasePath = cellstr(Args.BasePath);
     Args.BasePath = Args.BasePath(isfolder(Args.BasePath));
@@ -830,15 +854,27 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     EdgeFlag = imUtil.ccdsec.selectNearEdges(size(RefImage.Image), Args.EdgeDist);
                     RefImage.MaskData = RefImage.MaskData.maskSet(EdgeFlag, 'NearEdge', 1);
 
-                    % 5b. add the ID_REF keyword
-                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'MOUNTNUM', 0);
-                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'CAMNUM', 0);
-                    % the grid identifiers, instead of those inherited from the input images (issue #1045)
-                    for Key = ["REFID","OBJECT","FIELDID"]
+                    % 5b. the reference keywords, and the ID_REF keyword
+                    %     a reference is not made by one telescope, crop or visit: the
+                    %     telescope, crop and folder keywords get the fixed values of the
+                    %     file name, so that the DB columns are filled (issues #1498, #1499)
+                    JD = RefImage.getStructKey('MIDJD').MIDJD;
+                    DateObs = datetime(JD, 'ConvertFrom','juliandate', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
+                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
+                        {'NODENUMB','MOUNTNUM','CAMNUM','FILTER','CCDID','CROPID','COUNTER','SUBDIR','LEVEL','PIPEVER'}, ...
+                        {0, 0, 0, 'clear', 1, 0, 0, '', 'ref', PipeVer});
+                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
+                        {'DATE-OBS','NEPOCH','MAXEFWHM','MAXNEPOC','REFGRID'}, ...
+                        {char(DateObs), Nepoch, MaxEpochFWHMKey, MaxNepochKey, RefGridName}, ...
+                        'Comment',{'UTC of MIDJD','Number of stacked epochs','Epoch FWHM limit (0 - none)', ...
+                                   'Max. number of epochs (0 - none)','Reference grid'});
+                    % the grid identifiers, instead of those inherited from the input images (issue #1045),
+                    % and the HEALPix IDs of the grid centre (issue #1499)
+                    for Key = ["REFID","OBJECT","FIELDID","UPIX_PAR","UPIX_LOW","UPIX_HIG"]
                         if ~SkyPointMode && any(strcmp(RefGrid.Properties.VariableNames, Key))
                             Val = RefGrid.(Key)(Iref);
                             if Key ~= "REFID"
-                                Val = char(string(Val));   % FIELDID a string, as in the proc images
+                                Val = char(string(Val));   % FIELDID a string, as in the proc images; UPIX a string, as written by addAirMass
                             end
                             RefImage.HeaderData = replaceVal(RefImage.HeaderData, char(Key), {Val});
                         end
@@ -846,7 +882,6 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     if UseBest
                         RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'COADDOP', 'best');
                     end
-                    JD = RefImage.getStructKey('MIDJD').MIDJD;
                     [RefImage, IDref] = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
                 
                     % 6. save the new reference image and its catalog, mask, and PSF to the disk
@@ -867,9 +902,14 @@ function [Result,Info] = buildRefImages(RefID, Args)
                             OutputDir = fullfile(Args.OutputDir, char(StackMethods(Imeth)));
                         end
 
+                        % no SUBDIR from the file time: a reference has no visit folder;
+                        % the PSF file header holds PSF_NST (issue #1499); the PSF is
+                        % written before the Cat, so that FILENAME of the header in memory
+                        % (e.g., for Write2DB) is still that of the Cat
                         imProc.io.saveProductImage(RefImage, AF, 'Path',OutputDir, ...
-                            'OutProduct',["Image","Mask","Cat","PSF"], ...
-                            'WriteHeader',[true, false, true, false], ...
+                            'OutProduct',["Image","Mask","PSF","Cat"], ...
+                            'WriteHeader',[true, false, true, true], ...
+                            'AddSubDir',false, ...
                             'OverWrite',true,'SanifyPath',true);
                     end
                 
