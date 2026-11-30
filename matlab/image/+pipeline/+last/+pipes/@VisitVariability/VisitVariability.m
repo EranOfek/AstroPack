@@ -539,6 +539,9 @@ classdef VisitVariability < Component
             %            .Mag
             %          - A structure array of found objects in
             %            MatchedSources objects (i.e., source index).
+            %            Only the source nearest to the target within
+            %            SearchRadius is kept in .Ind, .Dist and .Flag;
+            %            .Nsrc is the number of sources within SearchRadius.
             %          - A MatchedSources objects from which the LCs were
             %            retrieved.
             % Author : Eran Ofek (Mar 2025)
@@ -565,6 +568,14 @@ classdef VisitVariability < Component
             N = numel(TargetRA);
             for I=1:1:N
                 [Found(I)] = coneSearch(MS(I), TargetRA(I), TargetDec(I), Args.SearchRadius, 'SearchRadiusUnits',Args.SearchRadiusUnits, 'CooUnits',Args.CooUnits);
+                if Found(I).Nsrc>1
+                    % keep only the source nearest to the target (issue #731)
+                    [~, Imin]          = min(Found(I).Dist);
+                    Found(I).Ind       = Found(I).Ind(Imin);
+                    Found(I).Dist      = Found(I).Dist(Imin);
+                    Found(I).Flag(:)   = false;
+                    Found(I).Flag(Found(I).Ind) = true;
+                end
 
                 [Result(I).JD, Result(I).Mag, Result(I).MagErr] = MS(I).getLC_ind(Found(I).Ind, Args.FieldMag);
                 Result(I).TargetRA  = TargetRA(I);
@@ -643,26 +654,12 @@ classdef VisitVariability < Component
             H.Interpreter = 'latex';
 
             if Args.PlotAllMag
-                [ResultP] = pipeline.last.pipes.VisitVariability.getLC(T, 'SearchRadius',Args.SearchRadius,...
-                                                                                'SearchRadiusUnits',Args.SearchRadiusUnits,...
-                                                                                'ColRA',Args.ColRA,...
-                                                                                'ColDec',Args.ColDec,...
-                                                                                'FieldRA',Args.FieldRA,...
-                                                                                'FieldDec',Args.FieldDec,...
-                                                                                'CooUnits',Args.CooUnits,...
-                                                                                'FieldMag',{'MAG_PSF'});
-
-                [ResultA] = pipeline.last.pipes.VisitVariability.getLC(T, 'SearchRadius',Args.SearchRadius,...
-                                                                                'SearchRadiusUnits',Args.SearchRadiusUnits,...
-                                                                                'ColRA',Args.ColRA,...
-                                                                                'ColDec',Args.ColDec,...
-                                                                                'FieldRA',Args.FieldRA,...
-                                                                                'FieldDec',Args.FieldDec,...
-                                                                                'CooUnits',Args.CooUnits,...
-                                                                                'FieldMag',{'MAG_APER_3'});
+                % PSF and aperture magnitudes from the already loaded product
+                [~, MagPSF]  = MS(I).getLC_ind(Found(I).Ind, {'MAG_PSF'});
+                [~, MagAper] = MS(I).getLC_ind(Found(I).Ind, {'MAG_APER_3'});
                 hold on;
-                plot(TimeMin, ResultP.Mag, '+','Color',[0.8 0.8 0.8]);
-                plot(TimeMin, ResultA.Mag, 'o','Color',[0.8 0.8 0.8]);
+                plot(TimeMin, MagPSF, '+','Color',[0.8 0.8 0.8]);
+                plot(TimeMin, MagAper, 'o','Color',[0.8 0.8 0.8]);
 
             end
             
@@ -699,7 +696,7 @@ classdef VisitVariability < Component
     
                     hold on;
                     plot((GCat.Table.RA.*RAD-MeanRA).*CosDec.*3600, (GCat.Table.Dec.*RAD-MeanDec).*3600, 'o');
-                    Mag = GCat.Table.phot_bp_mean_mag;
+                    Mag = GCat.Table.phot_g_mean_mag;  % G: BP is missing for some stars (issue #731)
                     for Imag=1:1:numel(Mag)
                         text((GCat.Table.RA(Imag).*RAD-MeanRA).*CosDec.*3600, (GCat.Table.Dec(Imag).*RAD-MeanDec).*3600, sprintf(' %.1f',Mag(Imag)));
                     end
