@@ -4,7 +4,8 @@ function Rstd=rstd(Mat,Dim,Algo)
 % Description: Robust std calculated from the 50% inner percentile
 %              of the data.
 % Input  : - Matrix.
-%          - Dimension along to calculate the std. Default is 1.
+%          - Dimension along to calculate the std: 1, 2, or [1 2]
+%            (whole array). Default is 1.
 %          - Algorithm:
 %            1 - use direct prctile after sorting and taking the mean
 %               up/down.
@@ -12,6 +13,8 @@ function Rstd=rstd(Mat,Dim,Algo)
 %            3 - use prctile.
 %            0 - use prctile for both values.
 %            Default is 0. Best and fastest is 0 or 1.
+%            Algo 1 and 2 switch to 0 if the data contain NaN or have
+%            fewer than 4 values along Dim.
 % Output : - Robust std.
 % License: GNU general public license version 3
 % Tested : Matlab R2015b
@@ -28,6 +31,17 @@ arguments
 end
 
 Factor = 0.7413; % 1.4826./2  %= 0.5./norminv(0.75,0,1)
+
+if isequal(Dim, [1 2])
+    % Whole array (#314)
+    Mat = Mat(:);
+    Dim = 1;
+end
+if (Algo==1 || Algo==2) && (size(Mat,Dim)<4 || any(isnan(Mat),'all'))
+    % The sort-based algorithms need >=4 values and no NaN (sort puts NaN
+    % last); prctile ignores NaN (#314)
+    Algo = 0;
+end
 
 if Algo==0
     Tmp     = prctile(Mat,[25,75],Dim);
