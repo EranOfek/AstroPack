@@ -594,8 +594,9 @@ function [AD, ADc, TCL1, TCL2, Status] = pipelineII(VisitData, Args)
         C_Dec(Iobj) = convert.angular('deg','rad',AD(Iobj).HeaderData.getVal('Dec'));        
     end
 
-    C_RA_med = median(C_RA);
-    C_Dec_med = median(C_Dec);
+    % centre of the visit: mean on the sphere, correct across RA=0 and
+    % near the pole (issue #528)
+    [C_RA_med, C_Dec_med] = celestial.polygon.meanCoo(C_RA(:), C_Dec(:), 'CooUnits','rad');
 
     % Get the distance from the visit center to the farthest sub-image and 
     % add the width of a sub-image to cover all sub-images (for the

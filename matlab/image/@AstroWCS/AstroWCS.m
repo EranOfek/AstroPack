@@ -2448,6 +2448,8 @@ classdef AstroWCS < Component
             % equivalent to atan2(y,x)
             Alpha = AlphaP + atan2(-cos(Theta).*sin(Phi - PhiP),...
                                    sin(Theta).*cos(DeltaP) - cos(Theta).*sin(DeltaP).*cos(Phi - PhiP));
+            % atan2 gives AlphaP +/- pi: return Alpha in [0, 2pi) (issue #528)
+            Alpha = mod(Alpha, 2.*pi);
             Delta = asin(sin(Theta).*sin(DeltaP) + cos(Theta).*cos(DeltaP).*cos(Phi - PhiP));
 
             % convert radians to units

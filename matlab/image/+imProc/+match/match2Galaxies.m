@@ -140,8 +140,8 @@ function match2Galaxies(Obj, Args)
         Dec = RADec(:,2);
 
         % define local search radius based on footprint of the sources
-        MidRA = median(RA);
-        MidDec = median(Dec);
+        % centre on the sphere, correct across RA=0 and near the pole (issue #528)
+        [MidRA, MidDec] = celestial.polygon.meanCoo(RA, Dec, 'CooUnits','rad');
 
         MaxDist = max(celestial.coo.sphere_dist( ...
             RA, Dec, MidRA .* ones(CatSize,1), MidDec .* ones(CatSize,1)));
