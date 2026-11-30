@@ -155,7 +155,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %
     %          The reference header has, besides the keywords of procCoadd: the fixed
     %          NODENUMB, MOUNTNUM, CAMNUM, CROPID, COUNTER = 0, CCDID = 1, FILTER = 'clear',
-    %          SUBDIR = '' and LEVEL = 'ref' of the file name; PIPEVER (tools.git.getVersion,
+    %          SUBDIR = '' and LEVEL = 'ref' of the file name; DIRYEAR, DIRMON, DIRDAY = 0
+    %          (a reference has no night folder; issue #1498); PIPEVER (tools.git.getVersion,
     %          once per call); UPIX_PAR, UPIX_LOW, UPIX_HIG from the grid columns of the same
     %          names (see buildRefGrid); DATE-OBS (UTC of MIDJD); NEPOCH (number
     %          of stacked epochs, 1 for a 'best' reference); MAXEFWHM and MAXNEPOC (the
@@ -856,13 +857,14 @@ function [Result,Info] = buildRefImages(RefID, Args)
 
                     % 5b. the reference keywords, and the ID_REF keyword
                     %     a reference is not made by one telescope, crop or visit: the
-                    %     telescope, crop and folder keywords get the fixed values of the
-                    %     file name, so that the DB columns are filled (issues #1498, #1499)
+                    %     telescope, crop and folder keywords get fixed values (those of the
+                    %     file name), so that the DB columns are filled (issues #1498, #1499)
                     JD = RefImage.getStructKey('MIDJD').MIDJD;
                     DateObs = datetime(JD, 'ConvertFrom','juliandate', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
                     RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
-                        {'NODENUMB','MOUNTNUM','CAMNUM','FILTER','CCDID','CROPID','COUNTER','SUBDIR','LEVEL','PIPEVER'}, ...
-                        {0, 0, 0, 'clear', 1, 0, 0, '', 'ref', PipeVer});
+                        {'NODENUMB','MOUNTNUM','CAMNUM','FILTER','CCDID','CROPID','COUNTER','SUBDIR', ...
+                         'DIRYEAR','DIRMON','DIRDAY','LEVEL','PIPEVER'}, ...
+                        {0, 0, 0, 'clear', 1, 0, 0, '', 0, 0, 0, 'ref', PipeVer});
                     RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
                         {'DATE-OBS','NEPOCH','MAXEFWHM','MAXNEPOC','REFGRID'}, ...
                         {char(DateObs), Nepoch, MaxEpochFWHMKey, MaxNepochKey, RefGridName}, ...
