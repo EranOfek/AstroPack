@@ -226,10 +226,22 @@ classdef Installer < Component
                     end
                     io.msgLog(LogLevel.Info, 'pwget: %d item(s) - %s', numel(List), List{1});
 
-                    try
-                        www.pwget(List, Args.wgetPars, Args.Npwget);
-                    catch
-                        io.msgLog(LogLevel.Error, 'www.pwget exception: %s', List{:});
+                    if isunix
+                        try
+                            www.pwget(List, Args.wgetPars, Args.Npwget);
+                        catch
+                            io.msgLog(LogLevel.Error, 'www.pwget exception: %s', List{:});
+                        end
+                    else
+                        % no wget on Windows - download with websave (#704)
+                        for Ilist=1:1:numel(List)
+                            [~, Name, Ext] = fileparts(List{Ilist});
+                            try
+                                websave(fullfile(Dir, [Name, Ext]), List{Ilist}, weboptions('Timeout',300));
+                            catch ME
+                                io.msgLog(LogLevel.Error, 'websave failed: %s: %s', List{Ilist}, ME.message);
+                            end
+                        end
                     end
 
                     % Wait for completion

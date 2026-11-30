@@ -225,12 +225,13 @@ classdef Db < Component
             if isempty(Args.JarFile)
                 I = Installer;
                 JarDir = I.getDataDir(I.Items.ClickHouseJar);                
-                PWD = pwd;
-                cd(JarDir);
-                Fd = dir('*.jar');
+                Fd = dir(fullfile(JarDir, '*.jar'));
+                if isempty(Fd)
+                    % e.g., the download failed (#704)
+                    error('Db:connectCH_Java:NoJar', 'No ClickHouse jar file in %s - install it with: Installer().install(''ClickHouseJar'')', JarDir);
+                end
                 %JarFile = sprintf('%s%s%s',JarDir,filesep,Fd.name);
                 JarFile = tools.cell.sprintf_Cell2Cell("%s%s%s",JarDir,filesep,{Fd.name});
-                cd(PWD);
             else
                 JarFile = Args.JarFile;
             end
