@@ -978,6 +978,9 @@ classdef PipelineDemon < Component
             %          * ...,key,val,...
             %            'FileName' - Default is '.status'.
             %            'Msg' - Default is 'ready-to-transfer'.
+            %            'OnlyOnce' - If true, do not write when the file
+            %                   already contains Msg (one line per night in
+            %                   raw/.status, issue #414). Default is false.
             % Output : null
             % Author : Eran Ofek (Apr 2023)
 
@@ -987,9 +990,19 @@ classdef PipelineDemon < Component
                 Args.FileName = '.status';
                 Args.Msg      = 'ready-for-transfer';
                 Args.Verify   = true;
+                Args.OnlyOnce logical = false;
             end
 
             FileName = fullfile(Path,Args.FileName);
+            if Args.OnlyOnce && isfile(FileName)
+                try
+                    if contains(fileread(FileName), Args.Msg)
+                        return;
+                    end
+                catch
+                    % unreadable file: fall through and append as before
+                end
+            end
             FID = fopen(FileName,'a+');
             if FID<0
                 % e.g. Path is a file, or a directory that does not exist:
@@ -4382,7 +4395,7 @@ classdef PipelineDemon < Component
                                     if ~isfolder(RawStatusPath)
                                         RawStatusPath = fileparts(RawStatusPath);
                                     end
-                                    writeStatus(Obj, RawStatusPath);
+                                    writeStatus(Obj, RawStatusPath, 'OnlyOnce', true);
                                 end
                             end
         
