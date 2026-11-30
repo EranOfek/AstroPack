@@ -660,6 +660,9 @@ classdef Configuration < handle
             try
                 if ~isfile(FileName)
                     io.msgLog(LogLevel.Error, 'loadYaml: File not found: %s', FileName);
+                    % Same result as yaml.ReadYaml gives, without its MATLAB warning (#9)
+                    YamlStruct = struct('FileName', FileName);
+                    return;
                 end
                 
                 % This do the actual loading
