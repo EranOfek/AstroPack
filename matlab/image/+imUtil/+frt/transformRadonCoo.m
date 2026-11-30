@@ -18,18 +18,26 @@ function [A,B,Theta,X0,L, VecX, VecY]=transformRadonCoo(RadonCoo1, RadonCoo2, Ra
     %            partial radon transform (before squeezing.
     %            Default is false.
     %          - A logical indicating if the input peak was calculated for
-    %            the transpose image. Default is false.
+    %            the transposed image, i.e., the FRT was computed with
+    %            imUtil.frt.frt(...,'Transpose',true). In this case
+    %            SizeImage is still the size of the original image, and
+    %            all outputs refer to the original (non-transposed) image.
+    %            Default is false.
     % Output : - Line slope parameter (a), defined by: Y=a*x+b
+    %            Inf for a vertical line (possible only if IsTranspose=true).
     %          - Line intersection parameter (b), defined by Y=a*x+b
+    %            NaN for a vertical line.
     %          - Line slope in degrees (Theta), measured relative to the X
     %            axis.
-    %          - (X0) Y intersection @ X=0
+    %          - (X0) X intersection @ Y=0
     %          - Line length measured from the begining to end of the
     %            image or sub image.
     %          - Vector of X coordinates in the image, in which the line is
-    %            present.
+    %            present. If IsTranspose=true, this contains one column per
+    %            line.
     %          - Vector of Y coordinates in the image, in which the line is
-    %            present. For multiple lines, this contains one column per line.
+    %            present. If IsTranspose=false, this contains one column
+    %            per line.
     % Author : Eran Ofek (Jul 2023) Based on https://github.com/guynir42/radon
     % Reference: https://ui.adsabs.harvard.edu/abs/2018AJ....156..229N/abstract
     %            Based on https://github.com/guynir42/radon
@@ -37,6 +45,11 @@ function [A,B,Theta,X0,L, VecX, VecY]=transformRadonCoo(RadonCoo1, RadonCoo2, Ra
     %          [R,P] = imUtil.frt.frt(Im,'NumThreads',4,'Partial',true); 
     %          [Max, PeakI]=tools.math.stat.maxnd(R);  % Search peak in FRT
     %          [A,B,Theta,X0,L]=imUtil.frt.transformRadonCoo(PeakI(1), 1, PeakI(2), size(Im), size(P{end}), numel(P));
+    %          % steep line - search in the FRT of the transposed image:
+    %          Im=imUtil.frt.createLine([1000 1500],'A',3,'B',-500,'PixClass','double');
+    %          [R,P] = imUtil.frt.frt(Im,'NumThreads',4,'Transpose',true);
+    %          [Max, PeakI]=tools.math.stat.maxnd(R);
+    %          [A,B]=imUtil.frt.transformRadonCoo(PeakI(1), 1, PeakI(2), size(Im), size(P{end}), numel(P), false, true);
     
     arguments
         RadonCoo1
@@ -46,13 +59,19 @@ function [A,B,Theta,X0,L, VecX, VecY]=transformRadonCoo(RadonCoo1, RadonCoo2, Ra
         SizeSubFrame
         RadonStep
         IsFinal logical     = false;
-        IsTranspose logical = false;    % BUG!!
+        IsTranspose logical = false;
     end
     
     if IsFinal
         SizeSubFrame = [SizeSubFrame(1), 1, SizeSubFrame(2)];
     end
     
+    if IsTranspose
+        % size of the image on which the FRT was computed
+        SizeImage = SizeImage([2 1]);
+    end
+    
+    % line parameters in the frame in which the FRT was computed
     X1      = (2.^RadonStep) .* (RadonCoo2-1) + 1;
     X2      = (2.^RadonStep) .*  RadonCoo2;
     RadonY  = RadonCoo1;
@@ -60,23 +79,33 @@ function [A,B,Theta,X0,L, VecX, VecY]=transformRadonCoo(RadonCoo1, RadonCoo2, Ra
     RadonDX = X2 - X1 + 1;
     Offset  = floor(0.5.*(SizeSubFrame(1) - SizeImage(1)));
     
-    A       = RadonDY./RadonDX;          % slope
-    B       = RadonY - Offset - X1.*A;   % Y intersection @ X=0
+    Af      = RadonDY./RadonDX;          % slope
+    Bf      = RadonY - Offset - X1.*Af;  % Y intersection @ X=0
+    L       = RadonDX./cosd(atand(Af));  % length along the line
     
-    %if IsTranspose
-    %    A = 1./A;
-    %    B = (B - SizeImage(1)).*A;
-    %end
-    
-    X0      = -B./A;                     % X at which Y=0
-    Theta   = atand(A);                  % slope [deg] - inverted when transpose=true
-    L       = RadonDX./cosd(Theta);
+    if IsTranspose
+        % the line in the original image is X=Af*Y+Bf
+        A       = 1./Af;
+        B       = -Bf./Af;
+        A(Af==0) = Inf;                  % vertical line
+        B(Af==0) = NaN;
+        X0      = Bf;                    % X at which Y=0
+    else
+        A       = Af;
+        B       = Bf;
+        X0      = -B./A;                 % X at which Y=0
+    end
+    Theta   = atand(A);                  % slope [deg]
     
     if nargout>5
         % calculate the line X,Y coordinates in the image
-        VecX = (X1:1:X2).';
-        VecY = A(:).' .*VecX + B(:).';        
+        if IsTranspose
+            VecY = (X1:1:X2).';
+            VecX = Af(:).' .*VecY + Bf(:).';
+        else
+            VecX = (X1:1:X2).';
+            VecY = A(:).' .*VecX + B(:).';
+        end
     end
     
 end
-    
