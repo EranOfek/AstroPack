@@ -144,7 +144,12 @@ classdef ImageComponent < Component
             % getter for Image (rescale Data)
             
             %if isempty(Obj.VecX) || isempty(Obj.VecY) || isempty(Obj.SizeIJ)
+            if isempty(Obj.Scale) || isequal(Obj.Scale, 1)
+                % no rescaling - skip the imresize call, which costs ~8 us per read (#735)
+                Result = Obj.Data;
+            else
                 Result = imresize(Obj, [], 'UpdateObj', false, 'Method', Obj.ScaleMethod);
+            end
             %else
                 % use a different method for rescaling
                 % FFU
