@@ -64,3 +64,16 @@ function testDegreeUnits(testCase)
     Rrad = celestial.healpix.coneSearch(NSide, deg2rad(RA), deg2rad(Dec), deg2rad(RadDeg));
     testCase.verifyEqual(sort(int64(Rdeg)), sort(int64(Rrad)));
 end
+
+function testPixelCentresHighNside(testCase)
+    % At Nside 2^29 the returned centres belong to the returned pixels
+    % (indices are not rounded through double).
+    celestial.healpix.HealpixTestHelper.assumeCoreAngPixMex(testCase);
+
+    NSide = 2^29;
+    for Type = {'nested', 'ring'}
+        [Pix, PixLon, PixLat] = celestial.healpix.coneSearch(NSide, 10, 10, 1e-6, ...
+            'CooUnits','deg', 'RadiusUnits','deg', 'Type', Type{1});
+        testCase.verifyEqual(celestial.healpix.ang2pix(NSide, PixLon, PixLat, 'Type', Type{1}), Pix, Type{1});
+    end
+end

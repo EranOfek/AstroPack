@@ -306,6 +306,15 @@ classdef AstroImage < Component
                         
                     else
                         % ImageData
+                        % strings as char: a single string is a file name or
+                        % template, a string array a list of files (issue #622)
+                        if isstring(FileNames)
+                            if isscalar(FileNames)
+                                FileNames = char(FileNames);
+                            else
+                                FileNames = cellstr(FileNames);
+                            end
+                        end
                         if ischar(FileNames)
                             %FN = {FileNames};
                             FN = io.files.filelist(FileNames);

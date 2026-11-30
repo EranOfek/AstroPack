@@ -106,10 +106,11 @@ function [Result,PixLon,PixLat] = coneSearch(NSide, Lon, Lat, Radius, Args)
     Result = unique(Result);
     
     if nargout>1
+        % int64 indices are passed as is (double is inexact above Nside 2^24)
         if IsNested
-            [PixLon, PixLat] = celestial.healpix.mex.pix2ang_nested(NSide, double(Result));
+            [PixLon, PixLat] = celestial.healpix.mex.pix2ang_nested(NSide, Result);
         else
-            [PixLon, PixLat] = celestial.healpix.mex.pix2ang_ring(NSide, double(Result));
+            [PixLon, PixLat] = celestial.healpix.mex.pix2ang_ring(NSide, Result);
         end
     end
     

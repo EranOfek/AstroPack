@@ -108,6 +108,11 @@ classdef AstroHeader < Component
                 Args.UseMex    = false
             end
             
+            % a single string is a file name or template, as char (issue #622)
+            if isstring(FileNames) && isscalar(FileNames)
+                FileNames = char(FileNames);
+            end
+
             if isnumeric(FileNames)
                 % create an empty AstroHeader object
                 List = cell(FileNames);
