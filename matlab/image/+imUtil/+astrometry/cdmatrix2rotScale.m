@@ -17,6 +17,8 @@ function [Result] = cdmatrix2rotScale(CD1_1, CD1_2, CD2_1, CD2_2)
 
    
     if nargin==1
+        % a 2x2 CD matrix in the first argument
+        CD    = CD1_1;
         CD1_1 = CD(1,1);
         CD2_1 = CD(2,1);
         CD1_2 = CD(1,2);

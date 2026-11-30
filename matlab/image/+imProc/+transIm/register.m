@@ -252,10 +252,18 @@ function [Result] = register(Obj, TransRef, Args)
                     Result(Iobj).PSFData = Obj(Iobj).PSFData.copy;
                     % find ritation
                     St1 = imUtil.astrometry.cdmatrix2rotScale(Obj(Iobj).WCS.CD);
-                    St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).WCS.CD);
-                    Rotation = St2.PA_deg - St1.PA_deg;
-                    % apply rotation / check direction
-                    Result(Iobj).PSFData.Data = imrotate_sinc(Result(Iobj).PSFData.Data, Rotation);
+                    if isa(TransRef, 'AstroWCS')
+                        St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).CD);
+                    else
+                        St2 = imUtil.astrometry.cdmatrix2rotScale(TransRef(Iref).WCS.CD);
+                    end
+                    if St1.Handedness~=St2.Handedness
+                        error('RotatePSF: the image and the reference differ in handedness (mirrored), a rotation cannot align the PSF');
+                    end
+                    % rotation in pixel coordinates: its sign depends on
+                    % the handedness (LAST images have Handedness=+1)
+                    Rotation = -St1.Handedness .* (St2.PA_deg - St1.PA_deg);
+                    Result(Iobj).PSFData.Data = imUtil.trans.mex.imrotate_sinc(Result(Iobj).PSFData.Data, Rotation);
                 else
                     error('RotatePSF is available only for some options / TBD')
                 end
