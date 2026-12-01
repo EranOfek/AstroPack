@@ -17,7 +17,7 @@ browser -> FastAPI web app (Docker on Linux)
 | `snr_calc_service.m` | worker entry point |
 | `processRequest.m` | actions `health`, `snr` |
 | `webapp/` | FastAPI application, TOML config, Dockerfile, tests |
-| `scripts/` | run, compile, data setup, verification |
+| `scripts/` | all Windows and Linux scripts: run, compile, data setup, verification |
 | `tests/` | MATLAB tests and reference results (`golden_values.json`) |
 | `examples/` | sample requests and a sample reply |
 | `docs/` | [PLAN.md](docs/PLAN.md), [FIXES.md](docs/FIXES.md) |
@@ -41,22 +41,44 @@ Data also needed: `matlab/astro/@UltrasatPerf2GUI/P90_UP_test_60_ZP_Var_Cern_21.
 read from the AstroPack `Installer` location (`config/Installer.yml`, by default
 `C:/AstroPack/matlab/data` on Windows); the Linux compile script sets it.
 
-## Run on Windows (licensed MATLAB)
+## Scripts
+
+| Task | Windows | Linux |
+|---|---|---|
+| worker from source (licensed MATLAB) | `run_service_windows.bat` | `run_service_linux.sh` |
+| web application without Docker | `run_web_windows.bat` | `run_web_linux.sh` |
+| prepare the data | - | `setup_data_linux.sh` |
+| compile the worker | - | `compile_linux.sh` |
+| run the compiled worker | - | `run_app_linux.sh` |
+
+## Run from source
 
 Use the same `SOC_PATH` in both windows. A local folder such as `c:\soc` keeps
 tests away from shared drives.
 
 ```bat
-rem window 1 - worker
+rem window 1 - worker (needs ASTROPACK_DATA_PATH)
 set SOC_PATH=c:\soc
 scripts\run_service_windows.bat
 
 rem window 2 - web, then open http://localhost:8077
-cd webapp
-python -m pip install -r requirements-dev.txt
+python -m pip install -r webapp\requirements-dev.txt
 set SOC_PATH=c:\soc
-run_local.bat
+scripts\run_web_windows.bat
 ```
+
+```bash
+# terminal 1 - worker
+export SOC_PATH=~/soc ASTROPACK_DATA_PATH=~/matlab/data
+bash scripts/run_service_linux.sh
+
+# terminal 2 - web
+export SOC_PATH=~/soc
+bash scripts/run_web_linux.sh
+```
+
+The worker log must show `self test passed`. `self test FAILED` usually means a
+missing data file; the line before it names the file.
 
 ## Tests
 
@@ -127,11 +149,11 @@ The file exchange uses the same JSON with `"action": "snr"`, or
 
 ## Obsolete files
 
-`_build.bat`, `_run.bat`, `_run.sh`, `watchdog_monitor.py`, `readme.txt`,
-`backup-deployed-2023/` belong to the old Windows deployment. They are kept until
+`watchdog_monitor.py`, `readme.txt`, `backup-deployed-2023/` belong to the old
+Windows deployment. They are kept until
 the new system is in production. The shared documents `+services/README.md` and
 `+common/README.md` still describe the old SNR layout.
 
 ---
 
-_Last updated: 2026-11_
+_Last updated: 2026-12_

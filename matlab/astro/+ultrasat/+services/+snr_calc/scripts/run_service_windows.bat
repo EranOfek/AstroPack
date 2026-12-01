@@ -4,7 +4,7 @@ rem Project     : ULTRASAT SOC
 rem Filename    : +ultrasat/+services/+snr_calc/scripts/run_service_windows.bat
 rem Author      : Chen Tishler
 rem Created     : 29/11/2026
-rem Modified    : 29/11/2026
+rem Modified    : 01/12/2026
 rem Description : Run the SNR calculator worker from source (licensed MATLAB)
 rem ***************************************************************************
 rem
@@ -34,5 +34,6 @@ set "SCRIPT_DIR=%~dp0"
 :run
 "%MATLAB_EXE%" -batch "addpath('%SCRIPT_DIR%'); snr_calc_setup_path(); ultrasat.services.snr_calc.snr_calc_service()"
 echo MATLAB exited, restarting in 5 seconds...
-timeout /t 5
+rem ping is used as a delay: "timeout" fails when the input is redirected
+ping -n 6 127.0.0.1 >nul
 goto run

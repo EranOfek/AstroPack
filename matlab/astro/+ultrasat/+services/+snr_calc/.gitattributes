@@ -1,3 +1,5 @@
-# Linux scripts and files used in the container need LF line endings
+# Linux scripts and files used in the container need LF line endings,
+# Windows batch files need CRLF
 *.sh        text eol=lf
+*.bat       text eol=crlf
 Dockerfile  text eol=lf

@@ -17,7 +17,7 @@ function snr_calc_service()
     % Example: ultrasat.services.snr_calc.snr_calc_service()
     %
     % Runs from source (matlab -batch) or as a compiled application, see
-    % scripts/README.md.
+    % ../README.md and scripts/.
 
     fprintf('snr_calc_service started\n');
 

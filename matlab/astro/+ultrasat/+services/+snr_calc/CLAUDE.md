@@ -7,13 +7,15 @@ Read [README.md](README.md) (layout, API, how to run and test). Background:
 Server installation and operation are documented in the private `astro-infra`
 repository, `servers/aws-linux-01/snr_calc/` (start with its `CLAUDE.md`).
 
-## State (29/11/2026)
+## State (01/12/2026)
 
 | Item | State |
 |---|---|
 | MATLAB worker, web app | tested on Windows (MATLAB R2025b, Python 3.11) |
 | MATLAB tests / web tests | 8 / 52 passed |
 | End to end, 176 reference requests | passed (exchange folder and web API) |
+| Windows run scripts | tested |
+| Linux run-from-source scripts | syntax check only |
 | Docker image | never built |
 | Linux compile, MATLAB Runtime, systemd | never run |
 
@@ -27,6 +29,7 @@ Expect the first Linux build to need fixes.
 - Do not change AstroPack files outside `+snr_calc/` without asking first. One
   change to `+common/JsonFileIpc.m` was approved (see `docs/FIXES.md`); that
   approval does not cover further changes.
+- Run, build and setup scripts go in `scripts/`, not in this folder or `webapp/`.
 - The checkout can contain other uncommitted work. Stage only the SNR files.
 
 ## Architecture
@@ -93,7 +96,7 @@ Keep `.sh` files and the `Dockerfile` with LF line endings. Update the md files
 
 ## Obsolete
 
-`_build.bat`, `_run.bat`, `_run.sh`, `watchdog_monitor.py`, `readme.txt`,
+`watchdog_monitor.py`, `readme.txt`,
 `backup-deployed-2023/`, and the old Django app in the `ultrasat-labs`
 repository. Remove or mark them only after the new system is in production and
 the user agrees.
