@@ -67,7 +67,8 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
     %                   the first detection, so a faint source may be split
     %                   into two master sources, and a detection may be
     %                   assigned to more than one master source.
-    %                   Default is false.
+    %                   Default is true (since Dec 2026; false gives the
+    %                   previous behaviour).
     %            'RefineNiter' - Number of refinement passes (used only
     %                   if Refine=true). Default is 1.
     % Output : - MasterUniqueCoo matrix [Nunique,2]. Coordinates of the
@@ -102,7 +103,7 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
         Args.Col               = {'RA','Dec','X','Y','FLAGS','MAG_APER_3','MAGERR_APER_3','MAG_PSF','MAGERR_PSF'};
         Args.MinNdet           = 1;
         Args.InitCap           = [];
-        Args.Refine logical    = false;
+        Args.Refine logical    = true;
         Args.RefineNiter       = 1;
     end
 

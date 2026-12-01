@@ -66,7 +66,7 @@ function Result = unitTest
         Coo(:,1) = mod(Coo(:,1), 360);
         ACr(Iep) = AstroCatalog({Coo}, 'ColNames',{'RA','Dec'}, 'ColUnits',{'deg','deg'});
     end
-    [~, MInd0] = imProc.match.unify(ACr, 'MatchRadius',1.5, 'ColUse','');
+    [~, MInd0] = imProc.match.unify(ACr, 'MatchRadius',1.5, 'ColUse','', 'Refine',false);
     [MCooR, MIndR] = imProc.match.unify(ACr, 'MatchRadius',1.5, 'ColUse','', 'Refine',true);
     if size(MInd0,1)~=4 || size(MIndR,1)~=2 || ~all(sum(~isnan(MIndR),2)==Nep)
         error('Problem with imProc.match.unify Refine');
