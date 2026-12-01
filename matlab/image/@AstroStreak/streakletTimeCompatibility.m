@@ -1,4 +1,4 @@
-function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
+function [compatible,dir1,dir2,distinctTimes] = streakletTimeCompatibility(A1,A2,Args)
 % check if a couple of streaklets are time compatible, in the sense that
 %  their time stamps and extents are such that they are sampled from
 %  the same trajectory. For that, it has to be possible to define a signed
@@ -18,7 +18,7 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
         A2 AstroStreak
         Args.SpeedTolerance = 0.2; % fraction
         Args.Update = false; % update the streaks with JDextremes and AngSpeed if possible
-        Args.TimeJitter = 50/86400000; % tolerance, because our timestamping is not exact
+        Args.TimeJitter = 50/86400000; % tolerance, because our timestamping is not exact (e.g. 50ms in day units)
     end
 
     RAD=180/pi;
@@ -79,30 +79,32 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
     d1 = [1  1 -1 -1];
     d2 = [1 -1  1 -1];
     alpha1 = [calpha1(1),calpha1(1),calpha1(2),calpha1(2)]; %?
-    alpha2 = [calpha2(1),calpha2(2),calpha2(1),calpha2(2)]; %?
+    alpha2 = [calpha2(2),calpha2(1),calpha2(2),calpha2(1)]; %?
     f1 = [A1.IsEdge(1),A1.IsEdge(1),A1.IsEdge(2),A1.IsEdge(2)];
     f2 = [A2.IsEdge(1),A2.IsEdge(2),A2.IsEdge(1),A2.IsEdge(2)];
     dalpha1=nan(1,4);
     dalpha2=nan(1,4);
+    distinctTimes=true;
     H=@(T,e)(T+sign(T)*e);
     for i=1:4
         [omega1,t1]=computeAngSpeed(A1,d1(i));
         omega1=omega1*86400/(3600*RAD); % convert in radian/days
         [~,t2]=computeAngSpeed(A2,d2(i));
         dalpha1(i) = alpha1(i) - omega1*(t2(1)-t1(1));
-        dalpha2(i) = alpha2(i) - l1 - omega1*(t2(2)-t1(2));
+        dalpha2(i) = alpha2(i) - omega1*(t2(2)-t1(2));
         H1 = H(t2(1)-t1(1),Args.TimeJitter);
         H2 = H(t2(2)-t1(2),Args.TimeJitter);
-        compatible = compatible || (...
+        distinctTimes =  distinctTimes && ...
+                            ~(abs(t1(1)-t2(1)) < 2*Args.TimeJitter && ...
+                              abs(t1(2)-t2(2)) < 2*Args.TimeJitter );
+        compatible = compatible || ( ...
             (-Args.SpeedTolerance*omega1*H1 <  dalpha1(i) || f2(1) ) && ...
             ( dalpha1(i) < Args.SpeedTolerance*omega1*H1 || any(f1) ) && ...
             (-Args.SpeedTolerance*omega1*H2 <  dalpha2(i) ) && ...
             ( dalpha2(i) < Args.SpeedTolerance*omega1*H2 || any(f1) || f2(2) ) );
     end
 
-    if compatible && ~(abs(diff(t1))< 2*Args.TimeJitter && ...
-                       abs(diff(t2))< 2*Args.TimeJitter )
-        % FIXME not diff(t1) but t1(1 / 2) -t2(1 /2) according to dir1 & dir2
+    if compatible && distinctTimes
         [~,k]=min(abs(dalpha1)+abs(dalpha2));
         dir1=d1(k);
         dir2=d2(k);
