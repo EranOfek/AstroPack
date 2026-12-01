@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.writeResultJson
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Modified    : 01/12/2026
 % Description : Write durable result.json in workdir with pathForJson on paths.
 %==========================================================================
 
@@ -23,7 +23,7 @@ function ResultFile = writeResultJson(WorkFolder, Payload)
     Payload = pathForJsonStruct(Payload);
     ResultFile = fullfile(WorkFolder, 'result.json');
     Text = jsonencode(Payload, 'PrettyPrint', true);
-    TmpFile = [ResultFile, '.tmp'];
+    TmpFile = char(strcat(ResultFile, '.tmp'));  % ResultFile is a string
     fid = fopen(TmpFile, 'wt');
     if fid < 0
         error('OnDemand:ResultWrite', 'Cannot write %s', ResultFile);

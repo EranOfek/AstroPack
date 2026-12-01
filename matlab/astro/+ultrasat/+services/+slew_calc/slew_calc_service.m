@@ -10,8 +10,8 @@
 function slew_calc_service()
     % Slew calculator service - main function
     % This function is the main entry point for the slew calculator service.
-    % On deployment, it sets the SOC_PATH environment variable, and should be loaded 
-    % as system service (systemd) - See Ultrasat.git/python/prj/nova/deploy/socsrv/systemd/soc-slew-calc-matlab.service
+    % SOC_PATH must be set. Run with scripts/, install as a system service
+    % (systemd) with ../+common/deploy/
     
 	fprintf('slew_calc_service started\n');    
 

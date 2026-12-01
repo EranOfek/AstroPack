@@ -1,0 +1,7 @@
+# Linux scripts and systemd files need LF line endings, Windows batch files CRLF
+*.sh            text eol=lf
+*.service       text eol=lf
+*.service.in    text eol=lf
+*.timer         text eol=lf
+*.env.example   text eol=lf
+*.bat           text eol=crlf

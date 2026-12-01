@@ -1,0 +1,15 @@
+# ***************************************************************************
+# Project     : ULTRASAT SOC
+# Filename    : +ultrasat/+services/+common/deploy/soc-matlab-watchdog.service
+# Author      : Chen Tishler
+# Created     : 01/12/2026
+# Modified    : 01/12/2026
+# Description : One heartbeat check of all installed MATLAB workers
+# ***************************************************************************
+
+[Unit]
+Description=ULTRASAT SOC - MATLAB workers watchdog check
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/lib/ultrasat/check_matlab_watchdog.sh

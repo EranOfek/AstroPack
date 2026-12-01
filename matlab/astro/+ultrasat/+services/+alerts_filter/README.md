@@ -89,7 +89,24 @@ processRequest  →  processFilterLvk  →  LvkParsedAlert.loadFromJsonFile
 
 ## Running
 
-Service:
+From a Windows command window (licensed MATLAB):
+
+```bat
+set SOC_PATH=c:\soc
+scripts\run_service_windows.bat
+```
+
+On Linux:
+
+```bash
+export SOC_PATH=~/soc
+bash scripts/run_service_linux.sh
+```
+
+The scripts set the MATLAB path themselves and restart MATLAB if it exits.
+Production (systemd and watchdog): [../+common/deploy/README.md](../+common/deploy/README.md).
+
+From a MATLAB session:
 
 ```matlab
 ultrasat.services.alerts_filter.alerts_filter_service()

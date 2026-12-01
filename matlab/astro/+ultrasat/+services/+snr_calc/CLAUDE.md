@@ -4,8 +4,11 @@ Instructions for Claude when working in `+ultrasat/+services/+snr_calc/`.
 Read [README.md](README.md) (layout, API, how to run and test). Background:
 [docs/PLAN.md](docs/PLAN.md) (findings, decisions) and [docs/FIXES.md](docs/FIXES.md).
 
-Server installation and operation are documented in the private `astro-infra`
-repository, `servers/aws-linux-01/snr_calc/` (start with its `CLAUDE.md`).
+systemd units, watchdog and installer of all SOC workers are in
+`../+common/deploy/`; they replace the units in astro-infra (not yet updated
+there). Host specific installation and operation are documented in the private
+`astro-infra` repository, `servers/aws-linux-01/snr_calc/` (start with its
+`CLAUDE.md`).
 
 ## State (01/12/2026)
 
@@ -15,7 +18,7 @@ repository, `servers/aws-linux-01/snr_calc/` (start with its `CLAUDE.md`).
 | MATLAB tests / web tests | 8 / 52 passed |
 | End to end, 176 reference requests | passed (exchange folder and web API) |
 | Windows run scripts | tested |
-| Linux run-from-source scripts | syntax check only |
+| Linux run scripts, systemd units, watchdog | checked in Git Bash with stand-ins only |
 | Docker image | never built |
 | Linux compile, MATLAB Runtime, systemd | never run |
 
@@ -30,6 +33,7 @@ Expect the first Linux build to need fixes.
   change to `+common/JsonFileIpc.m` was approved (see `docs/FIXES.md`); that
   approval does not cover further changes.
 - Run, build and setup scripts go in `scripts/`, not in this folder or `webapp/`.
+  The source run scripts use the shared runner in `../+common/scripts/`.
 - The checkout can contain other uncommitted work. Stage only the SNR files.
 
 ## Architecture
@@ -96,7 +100,7 @@ Keep `.sh` files and the `Dockerfile` with LF line endings. Update the md files
 
 ## Obsolete
 
-`watchdog_monitor.py`, `readme.txt`,
+`readme.txt`,
 `backup-deployed-2023/`, and the old Django app in the `ultrasat-labs`
 repository. Remove or mark them only after the new system is in production and
 the user agrees.

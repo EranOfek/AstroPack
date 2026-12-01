@@ -1,0 +1,43 @@
+# ***************************************************************************
+# Project     : ULTRASAT SOC
+# Filename    : +ultrasat/+services/+common/deploy/soc-matlab.service.in
+# Author      : Chen Tishler
+# Created     : 01/12/2026
+# Modified    : 01/12/2026
+# Description : Template of the systemd unit of one MATLAB worker.
+#               install_services.sh replaces the @...@ values.
+# ***************************************************************************
+# Installed as /etc/systemd/system/@UNIT@.service - do not edit the copy,
+# change the settings in @ENV_DIR@ and run install_services.sh again.
+#
+# Logs: journalctl -u @UNIT@ -f
+#       $SOC_PATH/log/matlab_services/
+# ***************************************************************************
+
+[Unit]
+Description=ULTRASAT SOC - MATLAB worker @NAME@
+After=network-online.target remote-fs.target
+Wants=network-online.target
+# Never give up restarting
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+EnvironmentFile=@ENV_DIR@/matlab.env
+EnvironmentFile=-@ENV_DIR@/matlab-@NAME@.env
+ExecStart=/bin/bash @COMMAND@
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=@UNIT@
+
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+MemoryMax=@MEMORY_MAX@
+# Exchange files must stay readable by the clients
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

@@ -22,7 +22,9 @@ browser -> FastAPI web app (Docker on Linux)
 | `examples/` | sample requests and a sample reply |
 | `docs/` | [PLAN.md](docs/PLAN.md), [FIXES.md](docs/FIXES.md) |
 
-Server installation (Ubuntu EC2): repository `astro-infra`,
+systemd units and watchdog: [../+common/deploy/README.md](../+common/deploy/README.md)
+(use `RUN_MODE=compiled` where MATLAB licensing is interactive only). Host
+specific installation (Ubuntu EC2): repository `astro-infra`,
 `servers/aws-linux-01/snr_calc/README.md`.
 
 ## Environment
@@ -149,7 +151,7 @@ The file exchange uses the same JSON with `"action": "snr"`, or
 
 ## Obsolete files
 
-`watchdog_monitor.py`, `readme.txt`, `backup-deployed-2023/` belong to the old
+`readme.txt` and `backup-deployed-2023/` belong to the old
 Windows deployment. They are kept until
 the new system is in production. The shared documents `+services/README.md` and
 `+common/README.md` still describe the old SNR layout.

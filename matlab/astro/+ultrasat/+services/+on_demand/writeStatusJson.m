@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.writeStatusJson
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Modified    : 01/12/2026
 % Description : Create or merge workdir status.json (paths serialized for JSON).
 %==========================================================================
 
@@ -44,7 +44,7 @@ function StatusFile = writeStatusJson(WorkFolder, Patch)
     end
 
     Text = jsonencode(Status, 'PrettyPrint', true);
-    TmpFile = [StatusFile, '.tmp'];
+    TmpFile = char(strcat(StatusFile, '.tmp'));  % StatusFile is a string
     fid = fopen(TmpFile, 'wt');
     if fid < 0
         error('OnDemand:StatusWrite', 'Cannot write %s', StatusFile);

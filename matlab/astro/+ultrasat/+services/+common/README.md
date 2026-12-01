@@ -1,6 +1,6 @@
 # SOC Services — Common Infrastructure
 
-Shared code for all four MATLAB SOC workers: slew, SNR, TOO planner, alerts filter.
+Shared code of the MATLAB SOC workers: slew, SNR, TOO planner, alerts filter, on-demand.
 
 IPC overview: [[../diagrams/services_overview.mmd]] · [[../../diagrams/ipc_flow.mmd]]
 
@@ -13,6 +13,9 @@ IPC overview: [[../diagrams/services_overview.mmd]] · [[../../diagrams/ipc_flow
 | `JsonFileIpc.m` | Generic JSON file IPC loop |
 | `setLogFile.m` | Configure log file for deployed workers |
 | `runDeployedBootstrap.m` | Path bootstrap for MCR-deployed executables |
+| `scripts/run_matlab_service.sh`, `.bat` | Run a worker from source; called by each service's `scripts/` |
+| `scripts/soc_service_setup_path.m` | MATLAB path of a worker, independent of `startup.m` |
+| [`deploy/`](deploy/README.md) | Linux: systemd units, watchdog, installer |
 | `+debug/+ultrasat/+services/+common/debug_JsonFileIpc.m` | IPC unit debug |
 
 ---
@@ -98,10 +101,9 @@ Adjusts paths when running as MCR-deployed EXE (no `addpath()` in deployed mode)
 | [[../+slew_calc/README\|slew_calc]] | `$SOC_PATH/runtime/exchange/slew_calc/input/` | `@processRequest` |
 | [[../+too_planner/README\|too_planner]] | `$SOC_PATH/runtime/exchange/too_planner/input/` | `@processRequest` |
 | [[../+alerts_filter/README\|alerts_filter]] | `$SOC_PATH/runtime/exchange/alerts_filter/input/` | `@processRequest` |
-| [[../+snr_calc/README\|snr_calc]] | `$SOC_PATH/snr/input/` (legacy layout) | custom loop in `snr_calc_service.m` |
-
-SNR service predates the unified exchange layout but uses the same JSON-in / JSON-out pattern.
+| [[../+snr_calc/README\|snr_calc]] | `$SOC_PATH/runtime/exchange/snr_calc/input/` | `@processRequest` |
+| [[../+on_demand/README\|on_demand]] | `$ON_DEMAND_PATH/<type>/inbox/` (`OnDemandFileIpc`) | `@processRequest` |
 
 ---
 
-_Last updated: 2026-06_
+_Last updated: 2026-12_

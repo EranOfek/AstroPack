@@ -3,7 +3,7 @@
 % Filename    : ultrasat/+services/+snr_calc/snr_calc_service.m
 % Author      : Chen Tishler
 % Created     : 11/12/2022
-% Modified    : 29/11/2026
+% Modified    : 01/12/2026
 % Description : MATLAB service to process SNR calculator requests using
 %               JsonFileIpc (same pattern as too_planner_service)
 %==========================================================================
@@ -35,6 +35,14 @@ function snr_calc_service()
     InputPath        = fullfile(ExchangePath, 'input');
     ProcessedPath    = fullfile(ExchangePath, 'processed');
     WatchdogFileName = fullfile(ExchangePath, 'snr_calc.watchdog');
+
+    % Name a missing filter catalog: the self test error alone does not say what to do
+    DataPath = getenv('ASTROPACK_DATA_PATH');
+    FilterFile = fullfile(DataPath, '+cats', '+spec', '+filter', 'AstFilterCat.mat');
+    if ~isempty(DataPath) && ~isfile(FilterFile)
+        io.msgLog(LogLevel.Error, ['missing data file: %s - copy AstFilterCat.mat (exact name) ' ...
+            'there from the old server or its backup'], strrep(FilterFile, '\', '/'));
+    end
 
     % Self test: loads the calculator (so the first user does not wait for it)
     % and reports missing data files at startup

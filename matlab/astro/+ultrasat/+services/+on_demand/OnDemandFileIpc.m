@@ -149,7 +149,8 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
                 OutputFileName = fullfile(filepath, [origName, '.out.json']);
 
                 fid = fopen(TmpFileName, 'wt');
-                fprintf(fid, OutputText);
+                % Use a '%s' format, so that percent signs and backslashes are written literally
+                fprintf(fid, '%s', OutputText);
                 fclose(fid);
                 movefile(TmpFileName, OutputFileName);
 

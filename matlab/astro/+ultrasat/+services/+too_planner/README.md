@@ -566,6 +566,34 @@ Used by:
 
 ---
 
+# Running the Service
+
+From a Windows command window (licensed MATLAB):
+
+```bat
+set SOC_PATH=c:\soc
+set ASTROPACK_DATA_PATH=c:\AstroPack\matlab\data
+scripts\run_service_windows.bat
+```
+
+On Linux:
+
+```bash
+export SOC_PATH=~/soc ASTROPACK_DATA_PATH=<folder>
+bash scripts/run_service_linux.sh
+```
+
+The scripts set the MATLAB path themselves and restart MATLAB if it exits.
+Production (systemd and watchdog): [../+common/deploy/README.md](../+common/deploy/README.md).
+
+From a MATLAB session:
+
+```matlab
+ultrasat.services.too_planner.too_planner_service()
+```
+
+---
+
 # Runtime Flow Summary
 
 ```text

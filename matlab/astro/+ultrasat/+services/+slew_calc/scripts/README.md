@@ -1,25 +1,11 @@
-#
+# slew_calc: scripts
 
+| Script | Purpose |
+|---|---|
+| `run_service_windows.bat` | run the worker from source on Windows |
+| `run_service_linux.sh` | the same on Linux; `--once` is used by systemd |
 
-https://chatgpt.com/c/69073849-2afc-832b-b1f7-6be306bda218
+Both call the shared runner in [../../+common/scripts](../../+common/scripts).
 
-
-/etc/systemd/system/soc-slew-calc-matlab.service
-
-/etc/systemd/system/soc-slew-calc-service.service
-
-
-## Enable and Control
-
-	sudo systemctl daemon-reload
-	sudo systemctl enable soc-slew-calc-matlab.service
-	sudo systemctl enable soc-slew-calc-service.service
-	sudo systemctl start soc-slew-calc-matlab.service
-	sudo systemctl start soc-slew-calc-service.service
-
-
-## Check status/logs anytime:
-
-	systemctl status soc-slew-calc-matlab
-	journalctl -u soc-slew-calc-service -f
-
+systemd units, watchdog and installation:
+[../../+common/deploy/README.md](../../+common/deploy/README.md).
