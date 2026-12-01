@@ -1,0 +1,190 @@
+function tests = test_insertArchiveSourceCatalogs2DB
+    % DryRun tests of insertArchiveSourceCatalogs2DB on small synthetic visits
+    %   No database and no network; needs the INPOP and Time data.
+    tests = functiontests(localfunctions);
+end
+
+function setupOnce(testCase)
+    testCase.assumeNotEmpty(which('inpop21a_TDB_m100_p100_mat_pos_Ear.mat'), 'INPOP data are not installed');
+end
+
+function setup(testCase)
+    Root = tempname;
+    mkdir(Root);
+    testCase.addTeardown(@() rmdir(Root, 's'));
+    testCase.TestData.Root = Root;
+end
+
+function testDryRunFitsVisit(testCase)
+    makeVisit(testCase, '101010v1', 'fits');
+    [R, LogText] = ingest(testCase);
+
+    testCase.verifyEqual(numel(R), 1);
+    testCase.verifyEqual(R.Status, "dry run");
+    testCase.verifyEqual([R.Nvisit, R.Nproc], [3, 5]);
+
+    Spec = pipeline.last.insertDB.util.readColumnsCsv(columnsFile, "src_visit");
+    testCase.verifyEqual(string(fieldnames(R.Visit)), Spec.Column);
+    Classes = replace(Spec.Type, ["Float64", "Float32"], ["double", "single"]);
+    testCase.verifyEqual(string(cellfun(@(F) class(R.Visit.(F)), fieldnames(R.Visit), 'UniformOutput',false)), lower(Classes));
+
+    V = R.Visit;
+    First = sscanf('1234567890123456789', '%lu');
+    testCase.verifyEqual(V.id_coadd, [First; First; First + 1]);                   % exact, from text
+    testCase.verifyEqual(V.id_visit_src, uint32([1; 2; 1]));
+    testCase.verifyEqual(V.ra, [10; 20; 30]);
+    testCase.verifyEqual(V.is_primary, uint8([1; 0; 1]));                          % renamed column
+    testCase.verifyEqual(V.upix_hig, uint64([40000000001; 40000000002; 40000000003]));
+    testCase.verifyEqual(V.jd, repmat(2461000.5, 3, 1));
+    testCase.verifyLessThan(abs(V.bjd(1:2) - V.jd(1:2)), 0.007);
+    testCase.verifyTrue(isnan(V.bjd(3)));                                          % no dec
+    testCase.verifyEqual(V.poisson_bias_mag, single([1.0857/100; NaN; 1.0857/25]), 'RelTol',single(1e-5));
+    testCase.verifyTrue(all(isnan(V.mag_psf)));                                    % not in the catalogue
+    testCase.verifyEqual(V.flags, zeros(3, 1, 'uint32'));
+
+    testCase.verifyEqual(R.Proc.id_proc, uint64([11; 11; 11; 12; 12]));
+    testCase.verifyEqual(R.Proc.id_proc_src, uint32([1; 2; 3; 1; 2]));
+
+    testCase.verifySubstring(LogText, 'src_visit: 61 columns from columns file');
+    testCase.verifySubstring(LogText, 'catalogue column(s) missing in some catalogs');
+    testCase.verifySubstring(LogText, 'mag_psf (2)');
+end
+
+function testMatEpochCataloguesGiveTheSameRows(testCase)
+    makeVisit(testCase, '101010v1', 'fits');
+    Rfits = ingest(testCase);
+    rmdir(fullfile(testCase.TestData.Root, 'proc'), 's');
+    makeVisit(testCase, '101010v1', 'mat');
+    Rmat = ingest(testCase);
+
+    testCase.verifyEqual(rmfield(Rmat.Proc, 'ingestion_time_jd'), rmfield(Rfits.Proc, 'ingestion_time_jd'));
+end
+
+function testMissingIdIsReported(testCase)
+    makeVisit(testCase, '101010v1', 'fits', 'NoCoaddId',true);
+    [R, LogText] = ingest(testCase);
+    testCase.verifyEqual(R.Visit.id_coadd(3), uint64(0));
+    testCase.verifySubstring(LogText, '1 catalog(s) without ID_COADD');
+end
+
+function testGates(testCase)
+    Done = makeVisit(testCase, '101010v1', 'fits');
+    writelines(["Injected into last_test.src_visit"; "Injected into last_test.src_proc"], fullfile(Done, '.ingested'));
+    NoStatus = makeVisit(testCase, '111111v1', 'fits');
+    delete(fullfile(NoStatus, '.status'));
+    Moving = makeVisit(testCase, '121212v1', 'fits');
+    writelines("ready-for-transfer", fullfile(Moving, '.status'));
+    makeVisit(testCase, '131313v0', 'fits');                          % another reduction
+
+    [R, LogText] = ingest(testCase);
+    testCase.verifyEmpty(R);
+    testCase.verifySubstring(LogText, '3 visit dirs (v1); 1 dirs of other reductions skipped');
+    testCase.verifySubstring(LogText, '1 without .status, 1 transfer not finished, 1 done before');
+end
+
+function testOnlyTheMissingTableIsBuilt(testCase)
+    Dir = makeVisit(testCase, '101010v1', 'fits');
+    writelines("Injected into last_test.src_visit", fullfile(Dir, '.ingested'));
+    R = ingest(testCase);
+    testCase.verifyEmpty(R.Visit);
+    testCase.verifyEqual([R.Nvisit, R.Nproc], [0, 5]);
+end
+
+function testReadErrorSkipsTheVisit(testCase)
+    Bad = makeVisit(testCase, '101010v1', 'fits');
+    delete(fullfile(Bad, '*coadd_Cat_1.fits'));
+    makeVisit(testCase, '111111v1', 'fits');
+    R = ingest(testCase);
+    testCase.verifyTrue(startsWith(R(1).Status, "read error: no coadd catalogues"));
+    testCase.verifyEqual(R(2).Status, "dry run");
+end
+
+function testDiscussionTextAsSpec(testCase)
+    % the frozen columns file and an explicit .csv path give the same tables
+    makeVisit(testCase, '101010v1', 'fits');
+    A = ingest(testCase);
+    B = ingest(testCase, 'Spec',columnsFile);
+    testCase.verifyEqual(rmfield(A.Visit, 'ingestion_time_jd'), rmfield(B.Visit, 'ingestion_time_jd'));
+end
+
+function testUnknownConnector(testCase)
+    testCase.verifyError(@() ingest(testCase, 'DbConnector',"odbc"), 'insertArchiveSourceCatalogs2DB:connector');
+end
+
+% helpers
+
+function File = columnsFile
+    File = fullfile(fileparts(which('pipeline.last.insertDB.insertArchiveSourceCatalogs2DB')), 'config', 'src_tables_columns.csv');
+end
+
+function [R, LogText] = ingest(testCase, varargin)
+    LogDir = tempname(testCase.TestData.Root);
+    Logger = pipeline.last.insertDB.util.ingestLogger('LogDir',LogDir, 'ChLog',false, 'Console',false);
+    R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(testCase.TestData.Root, 'DryRun',true, ...
+            'Perf',false, 'Logger',Logger, varargin{:});
+    Files   = dir(fullfile(LogDir, '**', '*.log'));
+    LogText = '';
+    for I = 1:numel(Files)
+        LogText = [LogText, fileread(fullfile(Files(I).folder, Files(I).name))]; %#ok<AGROW>
+    end
+end
+
+function Dir = makeVisit(testCase, Name, EpochForm, Args)
+    % One visit dir: 2 coadd catalogues (2 and 1 sources) and 2 epoch catalogues (3 and 2 sources).
+    % A table built from a single catalogue is not covered: the conversion fails on it.
+    arguments
+        testCase
+        Name
+        EpochForm
+        Args.NoCoaddId logical = false
+    end
+    Dir = fullfile(testCase.TestData.Root, 'proc', Name);
+    mkdir(Dir);
+    writelines("2026-11-05T03:25:29+00:00 transfered", fullfile(Dir, '.status'));
+
+    Cols = {'RA', 'Dec', 'SN', 'primary', 'upix_hig'};
+    Data = [10, 1, 10, 1, 40000000001; 20, 2, -1, 0, 40000000002; 30, NaN, 5, 1, 40000000003];
+    Coadd = {Data(1:2,:), Data(3,:)};
+    Ids   = ["1234567890123456789", "1234567890123456790"];
+    for I = 1:2
+        Keys = {'MIDJD', 2461000.5};
+        if I == 1 || ~Args.NoCoaddId
+            Keys = [Keys; {'ID_COADD', char(Ids(I))}]; %#ok<AGROW>
+        end
+        File = sprintf('LAST.01.01.01_20261104.101010.000_clear_1_000_001_%03d_sci_coadd_Cat_1.fits', I);
+        writeCatalog(fullfile(Dir, File), Cols, Coadd{I}, Keys);
+    end
+
+    Names = ["LAST.01.01.01_20261104.101010.000_clear_1_000_001_001_sci_proc_Cat_1.fits"; ...
+             "LAST.01.01.01_20261104.101030.000_clear_1_000_002_001_sci_proc_Cat_1.fits"];
+    Sets  = {Data, Data(1:2,:)};
+    if strcmp(EpochForm, 'fits')
+        for I = 1:2
+            writeCatalog(fullfile(Dir, char(Names(I))), Cols, Sets{I}, {'MIDJD', 2461000.5 + I/1000; 'ID_PROC', sprintf('%d', 10+I)});
+        end
+    else
+        ProcCat  = struct('Catalog',Sets(:), 'ColNames',{Cols; Cols}, 'ColUnits',{repmat({''}, 1, 5); repmat({''}, 1, 5)});
+        ProcHead = cell(2, 1);
+        for I = 1:2
+            ProcHead{I} = {'FILENAME', char(Names(I)), ''; 'MIDJD', 2461000.5 + I/1000, ''; 'ID_PROC', sprintf('%d', 10+I), ''};
+        end
+        Base = fullfile(Dir, 'LAST.01.01.01_20261104.101010.000_clear_1_000_001_000_sci_proc_');
+        save([Base 'Cat_1.mat'], 'ProcCat');
+        save([Base 'Head_1.mat'], 'ProcHead');
+    end
+end
+
+function writeCatalog(File, Cols, Data, Keys)
+    % A catalogue FITS file: the table in HDU 2, the image header in HDU 3
+    F = matlab.io.fits.createFile(File);
+    Closer = onCleanup(@() matlab.io.fits.closeFile(F));
+    Ncol = numel(Cols);
+    matlab.io.fits.createTbl(F, 'binary', 0, Cols, repmat({'1D'}, 1, Ncol), repmat({''}, 1, Ncol), 'catalog');
+    for I = 1:Ncol
+        matlab.io.fits.writeCol(F, I, 1, Data(:,I));
+    end
+    matlab.io.fits.createImg(F, 'byte_img', []);
+    for I = 1:size(Keys, 1)
+        matlab.io.fits.writeKey(F, Keys{I,1}, Keys{I,2});
+    end
+end
