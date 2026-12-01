@@ -49,6 +49,10 @@ function startup(Args)
     %
     %          'UpdateTime' - Update Installer/install('Time') IERS tables.
     %                   Default is true.
+    %          'WarningOff' - If true, all MATLAB warnings stay switched off
+    %                   after startup. If false, the warning state is
+    %                   restored after the folders are added to the path
+    %                   (issue #1521). Default is true.
     %
     % Author : Eran Ofek (Jan 2022)
     % Example: startup,
@@ -72,6 +76,7 @@ function startup(Args)
         Args.EnvVar_ConfigPath           = 'ASTROPACK_CONFIG_PATH';
         
         Args.UpdateTime logical          = false;
+        Args.WarningOff logical          = true;
     end
     
     PWD = pwd;
@@ -148,6 +153,7 @@ function startup(Args)
     % add all DirList to path
     FN  = fieldnames(DirList);
     Nfn = numel(FN);
+    WarnState = warning;
     warning off;
     PathCount = 0;
     for Ifn=1:1:Nfn
@@ -161,6 +167,9 @@ function startup(Args)
                 PathCount = PathCount + 1;
             end
         end
+    end
+    if ~Args.WarningOff
+        warning(WarnState);
     end
     fprintf('AstroPack startup addpath count: %d\n', PathCount);
     fprintf('AstroPack startup done: %s\n', mfilename('fullpath'));

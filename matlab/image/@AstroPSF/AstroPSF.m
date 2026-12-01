@@ -467,7 +467,7 @@ classdef AstroPSF < Component
                 Args.UB        = [Inf, 20, 20, 0.99];
                 Args.CreateNewObj = false;
                 Args.ReplaceStamp = false;
-                Args.LsqOptions = optimoptions('lsqcurvefit');                
+                Args.LsqOptions = optimoptions('lsqnonlin');                
             end
             %
             if Args.CreateNewObj

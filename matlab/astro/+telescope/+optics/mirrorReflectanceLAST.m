@@ -1,5 +1,5 @@
 function Result = mirrorReflectanceLAST(Lambda, unusedParam, Args)
-    % LAST mirror reflectance using pre-computed polynomial function handle
+    % LAST mirror reflectance using pre-computed polynomial coefficients
     % Input  : - Lambda - Wavelength array [Angstrom].
     %                   If GetArgNames flag is true, returns ArgNames structure.
     %          - unusedParam - Dummy parameter for CompositeFun compatibility.
@@ -57,11 +57,17 @@ function Result = mirrorReflectanceLAST(Lambda, unusedParam, Args)
         end
     end
 
-    % Load and apply polynomial function handle
-    % Note: Internal function handle expects nm, so convert from Angstrom
-    LoadedData = load(Args.DataPath, 'Mirror_reflectance');
+    % Use the stored polynomial coefficients: loading the stored function
+    % handle gives a warning (issue #1521); older files have only the handle.
+    % The polynomial expects nm.
     Lambda_nm = Lambda / 10;  % Convert Angstrom to nm (1 nm = 10 Angstrom)
-    Result = LoadedData.Mirror_reflectance(Lambda_nm);
+    LoadedData = load(Args.DataPath, '-regexp', '^Mirror_reflectance_coeffs$');
+    if isfield(LoadedData, 'Mirror_reflectance_coeffs')
+        Result = polyval(LoadedData.Mirror_reflectance_coeffs, Lambda_nm);
+    else
+        LoadedData = load(Args.DataPath, 'Mirror_reflectance');
+        Result = LoadedData.Mirror_reflectance(Lambda_nm);
+    end
 
     % Store in persistent cache if enabled
     if Args.UsePersistentCache

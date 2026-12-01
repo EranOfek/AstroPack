@@ -335,28 +335,35 @@ function C = weightedParabolicOffset(X1,X2,x,y,W,testplot)
         W=1;
         testplot=false;
     end
-    N=numel(x);
+    x=x(:);
+    y=y(:);
     if numel(W)==1
-        W=W*ones(N,1);
+        W=W*ones(numel(x),1);
     end
+    W=W(:);
 
-    % check that W has no NaNs and exclude them if it has
-    Wnan=find(isnan(W),1);
-    if ~isempty(Wnan)
-        W(Wnan)=[];
-        x(Wnan)=[];
-        y(Wnan)=[];
-        N=N-length(Wnan);
-    end
+    % exclude all points with NaN weight or coordinates
+    Good=~isnan(W) & ~isnan(x) & ~isnan(y);
+    W=W(Good);
+    x=x(Good);
+    y=y(Good);
+    N=numel(x);
 
     % transform to intrinsic coordinates (t(X1)=0, t(X2)=1)
     L=sqrt((X2-X1)*(X2-X1)');
     T=((X2(1)-X1(1))*(x-X1(1)) + (X2(2)-X1(2))*(y-X1(2)))/L^2;
     D=((X2(1)-X1(1))*(y-X1(2)) - (X2(2)-X1(2))*(x-X1(1)))/L;
 
+    % with fewer than 3 points fit a lower-order offset: a line (2 points),
+    %  a constant (1 point), or none (0 points: the segment itself) (issue #1521)
     A = [T.^2 T ones(N,1)];
-    AW = (W.*A)';
-    C = (AW*A)\(AW*D);
+    Ncoef = min(N,3);
+    C = zeros(3,1);
+    if Ncoef>0
+        Ac = A(:,4-Ncoef:3);
+        AW = (W.*Ac)';
+        C(4-Ncoef:3) = (AW*Ac)\(AW*D);
+    end
 
     if testplot
         [X,Y]=segmentParabolicOffset(X1,X2,C,linspace(0,1,100));
