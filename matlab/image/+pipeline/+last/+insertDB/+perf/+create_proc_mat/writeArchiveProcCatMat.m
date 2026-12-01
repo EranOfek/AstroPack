@@ -7,7 +7,7 @@ function writeArchiveProcCatMat(Args)
 %            'RootDir', 'ProcDirTemplate', 'ProcDirList', 'FileNameTemplate'
 %            'OverWrite', 'VerifyFirstN', 'VerifyStrict'
 %            'ExpectedProcCatFiles', 'CatalogAstroPerf', 'VisitIdleSec'
-% Example: pipeline.last.insertDB.create_proc_mat.writeArchiveProcCatMat('RootDir','/bigdata2/projects/last/data/');
+% Example: pipeline.last.insertDB.perf.create_proc_mat.writeArchiveProcCatMat('RootDir','/bigdata2/projects/last/data/');
 
     arguments
         Args.RootDir (1,:) char = '/bigdata2/projects/last/data/';
@@ -28,7 +28,7 @@ function writeArchiveProcCatMat(Args)
     LogCtx = procMatBuildLogInit_();
     fprintf(1, '%s logs: %s\n', FnName, LogCtx.LogDir);
 
-    pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('reset', LogCtx);
+    pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('reset', LogCtx);
     procMatBuildLogFull_(LogCtx, sprintf('%s RUN_START RootDir=%s ProcDirTemplate=%s OverWrite=%d VerifyFirstN=%d VerifyStrict=%d ExpectedProcCatFiles=%d VisitIdleSec=%.1f', ...
         FnName, Args.RootDir, Args.ProcDirTemplate, Args.OverWrite, Args.VerifyFirstN, Args.VerifyStrict, Args.ExpectedProcCatFiles, Args.VisitIdleSec));
 
@@ -87,8 +87,8 @@ function writeArchiveProcCatMat(Args)
         end
     end
 
-    pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('mergeRowsMap', LogCtx, RowByPath);
-    pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('flush', LogCtx);
+    pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('mergeRowsMap', LogCtx, RowByPath);
+    pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('flush', LogCtx);
 
     if Args.VerifyFirstN > 0
         Dirs = pipeline.last.insertDB.perf.perfDiscoverProcVisitDirs( ...

@@ -2,7 +2,7 @@
 # Core: batch epoch proc Cat/Head MAT in visit dirs via writeArchiveProcCatMat (no DB).
 set -u
 
-INSERTDB_PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSERTDB_PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INSERTDB_COMMON_DIR="${INSERTDB_PKG_DIR}/scripts/common"
 # shellcheck source=../scripts/common/insertdb_run_matlab.sh
 source "${INSERTDB_COMMON_DIR}/insertdb_run_matlab.sh"
@@ -24,7 +24,7 @@ if [[ "${VERIFY_STRICT}" == "1" ]]; then
   BUILD_ARGS="${BUILD_ARGS},'VerifyStrict',true"
 fi
 
-BatchCmd="pipeline.last.insertDB.create_proc_mat.writeArchiveProcCatMat(${BUILD_ARGS})"
+BatchCmd="pipeline.last.insertDB.perf.create_proc_mat.writeArchiveProcCatMat(${BUILD_ARGS})"
 
 echo "=== write archive proc cat mat start $(date -Iseconds) ==="
 echo "=== INSERTDB_RUN_HOST=${INSERTDB_RUN_HOST:-unknown} RootDir=${ROOT} ProcDirTemplate=${PROC_TEMPLATE} ==="

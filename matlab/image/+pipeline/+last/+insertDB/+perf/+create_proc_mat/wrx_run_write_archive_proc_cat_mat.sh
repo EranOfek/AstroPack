@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 HOST_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSERTDB_PKG_DIR="$(cd "${HOST_SCRIPTS_DIR}/.." && pwd)"
+INSERTDB_PKG_DIR="$(cd "${HOST_SCRIPTS_DIR}/../.." && pwd)"
 INSERTDB_COMMON_DIR="${INSERTDB_PKG_DIR}/scripts/common"
 INSERTDB_WRX_DIR="${INSERTDB_PKG_DIR}/scripts/wrx"
 export INSERTDB_PKG_DIR

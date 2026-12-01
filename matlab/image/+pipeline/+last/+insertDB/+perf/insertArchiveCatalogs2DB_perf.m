@@ -438,8 +438,8 @@ function [Result] = insertArchiveCatalogs2DB_perf(RootDir, FileNameTemplate, Arg
             cd(Dir);
             CntSkippedInjected = CntSkippedInjected + 1;
             if ~isempty(SidecarCtx)
-                pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('recordVisit', SidecarCtx, DataDir, -1);
-                pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('flush', SidecarCtx);
+                pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('recordVisit', SidecarCtx, DataDir, -1);
+                pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('flush', SidecarCtx);
             end
         end
         if Args.VisitIdleSec > 0 && Idir < Ndir
@@ -530,8 +530,8 @@ function VisitStats = perfVisitEnd_(VisitStats, TicVisit, VisitInsertSec, Outcom
     VisitStats = pipeline.last.insertDB.perf.perfVisitStats('endVisit', VisitStats, TotalSec, VisitInsertSec, Outcome);
     perfLog(sprintf('%s visitEnd %s %s', FnName, Outcome, DataDir), TotalSec);
     if ~isempty(SidecarCtx)
-        pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('recordVisit', SidecarCtx, DataDir, SidecarNrows);
-        pipeline.last.insertDB.create_proc_mat.procMatBuildSidecarLogs('flush', SidecarCtx);
+        pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('recordVisit', SidecarCtx, DataDir, SidecarNrows);
+        pipeline.last.insertDB.perf.create_proc_mat.procMatBuildSidecarLogs('flush', SidecarCtx);
     end
     pipeline.last.insertDB.perf.perfLogBlank();
 end
