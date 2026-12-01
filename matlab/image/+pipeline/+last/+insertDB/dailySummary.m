@@ -46,7 +46,7 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
     %                          only) for OutDir '/bigdata/projects/insertDB_summary'. Default is ''.
     %            'Db*'       - Database parameters. DbName default is 'last1'.
     %            'PassKey'   - Passwords.yml entry of the DB password. Default is 'last'.
-    %            'Logger'    - A MsgLogger (pipeline.last.insertDB.ingestLogger). Default is [] (a new one).
+    %            'Logger'    - A MsgLogger (pipeline.last.insertDB.util.ingestLogger). Default is [] (a new one).
     % Output : - A struct with the window (Start, End as JD), Totals (one-row table),
     %            ByNight (table: night, tel, visits, coadd, epoch, raw), Hist
     %            (per table and metric: Edges, Counts, Nnan, Q05, Q50, Q95) and
@@ -84,9 +84,9 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
     end
 
     if isempty(Args.Logger)
-        Args.Logger = pipeline.last.insertDB.ingestLogger;
+        Args.Logger = pipeline.last.insertDB.util.ingestLogger;
     end
-    Log = @(Level, Fmt, varargin) pipeline.last.insertDB.ingestLog(Args.Logger, Level, ['dailySummary ' Fmt], varargin{:});
+    Log = @(Level, Fmt, varargin) pipeline.last.insertDB.util.ingestLog(Args.Logger, Level, ['dailySummary ' Fmt], varargin{:});
 
     % the window
     JDnow = posixtime(datetime('now', 'TimeZone','UTC'))./86400 + 2440587.5;

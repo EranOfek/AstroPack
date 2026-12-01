@@ -7,12 +7,12 @@ function ingestLog(Logger, Level, varargin)
     %     CurChlogLevel; warnings and errors are always written, as in MsgLogger.
     %     If the logger has a ClickHouse log (Logger.ChLog), the line is also sent
     %     there (in batches by io.chlog.ChLogger; errors at once).
-    % Input  : - A MsgLogger object (pipeline.last.insertDB.ingestLogger). If empty, do nothing.
+    % Input  : - A MsgLogger object (pipeline.last.insertDB.util.ingestLogger). If empty, do nothing.
     %          - A LogLevel.
     %          - The text, or a format and its arguments (as sprintf).
     % Output : null
     % Author : A.M. Krassilchtchikov (2026 Oct)
-    % Example: pipeline.last.insertDB.ingestLog(L, LogLevel.Info, 'done %s', DataDir)
+    % Example: pipeline.last.insertDB.util.ingestLog(L, LogLevel.Info, 'done %s', DataDir)
 
     if isempty(Logger) || ~Logger.Enabled || Level == LogLevel.None
         return

@@ -1,7 +1,7 @@
 function Logger = ingestLogger(Args)
     % Logger of the DB table ingestion functions: a MsgLogger with one log file per night
     %     Used by insertArchiveImageHeaders2DB and insertArchiveSourceCatalogs2DB;
-    %     write to it with pipeline.last.insertDB.ingestLog.
+    %     write to it with pipeline.last.insertDB.util.ingestLog.
     %     The file of each night (noon to noon UTC, as io.files.getLogDate) is
     %     <LogDir>/<yyyy>/<yyyy-mm-dd>/<FileName>. The file size is not limited
     %     (LogFile cannot rotate a file in a day folder, issue #1456).
@@ -16,11 +16,12 @@ function Logger = ingestLogger(Args)
     %            'FileName' - Log file name. Default is 'insertDB_tables.log'.
     %            'Console'  - If true, also print the lines on the screen. Default is true.
     %            'ChLog'    - If true, also send the lines to the ClickHouse central log.
-    %                         Default is true.
+    %                         If false, do not, even when MsgLogger.yml has
+    %                         UseChLogger: true. Default is true.
     %            'ChLogProcess' - Process name in the ClickHouse log. Default is 'insertDB'.
     % Output : - A MsgLogger object.
     % Author : A.M. Krassilchtchikov (2026 Oct)
-    % Example: L = pipeline.last.insertDB.ingestLogger;
+    % Example: L = pipeline.last.insertDB.util.ingestLogger;
     %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Logger',L)
 
     arguments
@@ -33,7 +34,11 @@ function Logger = ingestLogger(Args)
 
     LogDir = char(Args.LogDir);
     if startsWith(LogDir, '~')
-        LogDir = [getenv('HOME'), LogDir(2:end)];
+        Home = getenv('HOME');
+        if isempty(Home) && ispc
+            Home = getenv('USERPROFILE');
+        end
+        LogDir = [Home, LogDir(2:end)];
     end
 
     % MsgLogger writes its first line into the file it is given: give it the
@@ -46,14 +51,16 @@ function Logger = ingestLogger(Args)
     Logger.LogF.MaxFileSize = 0;
 
     % ClickHouse central log (MsgLogger opens one itself if MsgLogger.yml has UseChLogger: true)
-    if Args.ChLog && isempty(Logger.ChLog)
+    if ~Args.ChLog
+        Logger.ChLog = [];
+    elseif isempty(Logger.ChLog)
         try
             Int = io.chlog.ChLogger.msgLoggerIntegrationSettings();
             Logger.ChLog = io.chlog.ChLogger.open(Int.cfgStruct, 'Process', Args.ChLogProcess);
             Logger.CurChlogLevel = Int.msgLoggerLevel;
         catch ME
             Logger.ChLog = [];
-            pipeline.last.insertDB.ingestLog(Logger, LogLevel.Warning, 'ingestLogger: ClickHouse log not opened: %s', ME.message);
+            pipeline.last.insertDB.util.ingestLog(Logger, LogLevel.Warning, 'ingestLogger: ClickHouse log not opened: %s', ME.message);
         end
     end
 end

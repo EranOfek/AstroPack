@@ -69,11 +69,13 @@ function [SQL, Spec, Info] = discussion2sql(Source, Args)
     %            .Indexes (table: Name, Expression, Type, Granularity),
     %            .Projections (table: Name, Query) and .AlterSQL (the ALTER script, char).
     % Author : A.M. Krassilchtchikov (2026 Oct)
-    % Example: [SQL, Spec] = pipeline.last.insertDB.discussion2sql(1409);
-    %          [SQL, Spec, Info] = pipeline.last.insertDB.discussion2sql(1409, 'Indexes',true);
-    %          [SQL, Spec] = pipeline.last.insertDB.discussion2sql('~/v1t/image_proc/discussion_proc.md', 'OutFile','image_proc.sql');
-    %          [SQL, Spec] = pipeline.last.insertDB.discussion2sql(1411, 'TableName','src_proc', 'TableTag',"proc");
-    %          SQL = pipeline.last.insertDB.discussion2sql('image_visit_1409.md', 'OutFile','image_visit.sql', 'Indexes',true, 'IndexFile','image_visit_indexes.sql');
+    % See also pipeline.last.insertDB.util.discussion2csv, which freezes the columns
+    %            of a two-table discussion in a file on disk.
+    % Example: [SQL, Spec] = pipeline.last.insertDB.util.discussion2sql(1409);
+    %          [SQL, Spec, Info] = pipeline.last.insertDB.util.discussion2sql(1409, 'Indexes',true);
+    %          [SQL, Spec] = pipeline.last.insertDB.util.discussion2sql('~/v1t/image_proc/discussion_proc.md', 'OutFile','image_proc.sql');
+    %          [SQL, Spec] = pipeline.last.insertDB.util.discussion2sql(1411, 'TableName','src_proc', 'TableTag',"proc");
+    %          SQL = pipeline.last.insertDB.util.discussion2sql('image_visit_1409.md', 'OutFile','image_visit.sql', 'Indexes',true, 'IndexFile','image_visit_indexes.sql');
 
     arguments
         Source
@@ -278,19 +280,10 @@ end
 function Text = readDiscussion(Source, Repo)
     % Read the discussion text from GitHub (number) or from a file (name)
     if isnumeric(Source)
-        Parts = strsplit(Repo, '/');
-        TmpFile = [tempname '.md'];
-        Cmd = sprintf(['gh api graphql -f query=''{repository(owner:"%s",name:"%s"){discussion(number:%d){body}}}'' ' ...
-                       '--jq .data.repository.discussion.body > %s'], Parts{1}, Parts{2}, Source, TmpFile);
-        [Status, Out] = system(Cmd);
-        if Status ~= 0
-            error('discussion2sql:gh', 'gh failed for discussion %d: %s', Source, Out);
-        end
-        FileName = TmpFile;
-    else
-        FileName = char(Source);
-        TmpFile = [];
+        Text = pipeline.last.insertDB.util.ghDiscussionField(Repo, Source, 'body');
+        return
     end
+    FileName = char(Source);
     FID  = fopen(FileName, 'r', 'n', 'UTF-8');
     if FID < 0
         error('discussion2sql:read', 'Cannot read %s', FileName);
@@ -298,9 +291,6 @@ function Text = readDiscussion(Source, Repo)
     Text = fread(FID, [1 Inf], '*char');
     fclose(FID);
     Text = strrep(Text, char(13), '');
-    if ~isempty(TmpFile)
-        delete(TmpFile);
-    end
 end
 
 function [Column, Keyword, Type, Default, Kind, SecPart] = addedColumns(Lines, TableName, TableTag, Column, Keyword, Type, Default, Kind, SecPart)
