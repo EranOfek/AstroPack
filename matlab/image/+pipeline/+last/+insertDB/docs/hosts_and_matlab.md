@@ -232,7 +232,7 @@ Use one-line env prefix with `PROC_ONE_NIGHT='LAST.01.01.01/2026/01/06/proc/0002
 
 ### Epoch MAT (pipelineI shape) on FITS perf ingest
 
-[`insertArchiveCatalogs2DB_perf.m`](../+perf/insertArchiveCatalogs2DB_perf.m) **`PROC_CAT_MAT=write|load`** writes/reads **`ProcCat` / `ProcHead`** in **each visit folder** (full LAST basenames via `AstroFileName.genFile`, same as pipeline). Shell: `PROC_CAT_MAT`, `PROC_CAT_MAT_OVERWRITE`. Batch backfill: `+create_proc_mat/euclid_run_write_archive_proc_cat_mat.sh`. **Full spec:** [proc_cat_mat_visit_dir.md](proc_cat_mat_visit_dir.md). (Distinct from **`+visitMat`** v3 `{visitId}_Cat.mat` under `{proc}/_mat/`.)
+[`insertArchiveCatalogs2DB_perf.m`](../+perf/insertArchiveCatalogs2DB_perf.m) **`PROC_CAT_MAT=write|load`** writes/reads **`ProcCat` / `ProcHead`** in **each visit folder** (full LAST basenames via `AstroFileName.genFile`, same as pipeline). Shell: `PROC_CAT_MAT`, `PROC_CAT_MAT_OVERWRITE`. Batch backfill: `+perf/+create_proc_mat/euclid_run_write_archive_proc_cat_mat.sh`. **Full spec:** [proc_cat_mat_visit_dir.md](proc_cat_mat_visit_dir.md). (Distinct from **`+visitMat`** v3 `{visitId}_Cat.mat` under `{proc}/_mat/`.)
 
 ### Why NFS catalog read can look as fast as local
 

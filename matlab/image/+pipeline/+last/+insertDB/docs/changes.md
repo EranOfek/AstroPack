@@ -104,7 +104,7 @@ Production cron on WRX80 runs four archive-to-ClickHouse ingest scripts daily. B
 
 ### Epoch MAT in visit folders (full proc-style names)
 
-**Why:** PipelineI **`ProcCat`/`ProcHead`** epoch MATs now live **in each visit directory** with merged `_000_001_000_sci_proc_{Cat,Head}_1.mat` names (regex from first proc Cat FITS on archive write), not under `{proc}/_mat/` or `{visitId}_`-only names. **`ProcCatMat` write/load** on [`insertArchiveCatalogs2DB_perf.m`](../+perf/insertArchiveCatalogs2DB_perf.m); batch [`+create_proc_mat/writeArchiveProcCatMat.m`](../+create_proc_mat/writeArchiveProcCatMat.m). See [proc_cat_mat_visit_dir.md](proc_cat_mat_visit_dir.md).
+**Why:** PipelineI **`ProcCat`/`ProcHead`** epoch MATs now live **in each visit directory** with merged `_000_001_000_sci_proc_{Cat,Head}_1.mat` names (regex from first proc Cat FITS on archive write), not under `{proc}/_mat/` or `{visitId}_`-only names. **`ProcCatMat` write/load** on [`insertArchiveCatalogs2DB_perf.m`](../+perf/insertArchiveCatalogs2DB_perf.m); batch [`+perf/+create_proc_mat/writeArchiveProcCatMat.m`](../+perf/+create_proc_mat/writeArchiveProcCatMat.m). See [proc_cat_mat_visit_dir.md](proc_cat_mat_visit_dir.md).
 
 ### Faster v3 mat loaders (`loadVisitCatalogMat` / `loadVisitHeaderMat`)
 

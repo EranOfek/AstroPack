@@ -66,14 +66,14 @@ PROC_CAT_MAT=write PROC_CAT_MAT_OVERWRITE=1 \
 
 ## Batch backfill
 
-[`+create_proc_mat/writeArchiveProcCatMat.m`](../+create_proc_mat/writeArchiveProcCatMat.m) calls perf with `ProcCatMat='write'` over a tree, verifies the first N visits (default 50), and writes four logs under `~/matlab/log/last/insertArchive/`:
+[`+perf/+create_proc_mat/writeArchiveProcCatMat.m`](../+perf/+create_proc_mat/writeArchiveProcCatMat.m) calls perf with `ProcCatMat='write'` over a tree, verifies the first N visits (default 50), and writes four logs under `~/matlab/log/last/insertArchive/`:
 
 - `insertDB_proc_mat_build.log` — full job log (including all `perfLog` lines for the batch run; not `insertDB_perf.log`)
 - `insertDB_proc_mat_build_errors.log` — errors and warnings
 - `insertDB_proc_mat_build_visits.log` — visit paths (**sorted**; updated after **each** visit)
 - `insertDB_proc_mat_build_visit_rows.log` — path + tab + total catalog rows (**sorted**; updated after **each** visit)
 
-Sidecar updates use [`+create_proc_mat/procMatBuildSidecarLogs.m`](../+create_proc_mat/procMatBuildSidecarLogs.m): before replacing each sidecar file, the previous file is renamed to **`.bak`**.
+Sidecar updates use [`+perf/+create_proc_mat/procMatBuildSidecarLogs.m`](../+perf/+create_proc_mat/procMatBuildSidecarLogs.m): before replacing each sidecar file, the previous file is renamed to **`.bak`**.
 
 **Euclid load:** default **`VisitIdleSec=10`** — pause between visits during batch (perf default 0 for normal ingest). Override via MATLAB arg or shell `VISIT_IDLE_SEC=0` for full throughput.
 
@@ -82,7 +82,7 @@ Euclid example (January 2026, one LAST node):
 ```bash
 INSERTDB_ARCHIVE_ROOT=/bigdata2/projects/last/data/ \
 PROC_TEMPLATE='LAST.01.01.01/2026/01/*/proc/*' \
-./+create_proc_mat/euclid_run_write_archive_proc_cat_mat.sh
+./+perf/+create_proc_mat/euclid_run_write_archive_proc_cat_mat.sh
 ```
 
 ## Operations
