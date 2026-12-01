@@ -74,18 +74,17 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
             continue
         end
 
-        % Signed speed is converted to a positive speed in the candidate
-        % direction. Travel coordinates likewise increase in that direction.
-        omega = abs(speed1) * (3600*RAD); % rad/sec -> rad/day
+        % Convert signed arcsec/sec to a positive rad/day speed magnitude.
+        omega = abs(speed1) * 86400/(3600*RAD);
         if ~isfinite(omega) || omega <= 0
             continue
         end
         if d1(k) > 0
             idx1 = [1 2];
-            origin1 = calpha1(1);
+            origin1 = 0;
         else
             idx1 = [2 1];
-            origin1 = calpha1(2);
+            origin1 = l1;
         end
         if d2(k) > 0
             idx2 = [1 2];
