@@ -5,8 +5,8 @@ Read [README.md](README.md) (layout, API, how to run and test). Background:
 [docs/PLAN.md](docs/PLAN.md) (findings, decisions) and [docs/FIXES.md](docs/FIXES.md).
 
 systemd units, watchdog and installer of all SOC workers are in
-`../+common/deploy/`; they replace the units in astro-infra (not yet updated
-there). Host specific installation and operation are documented in the private
+`../+common/deploy/`; they replace the older units in astro-infra, which are
+marked superseded there. Host specific installation and operation are documented in the private
 `astro-infra` repository, `servers/aws-linux-01/snr_calc/` (start with its
 `CLAUDE.md`).
 
