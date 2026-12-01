@@ -32,6 +32,22 @@ tables (`SolarSystem/Time`) on the MATLAB path. On Windows there is no ClickHous
 MEX: use `'DbConnector',"http"` (the runner does). When inserting from Windows,
 also give `'RemoteUser',''`, as the stamps cannot be written with `su`.
 
+## Image tables (`image_visit`, `image_proc`)
+
+`image_tables_columns.csv` is the same for
+`pipeline.last.insertDB.insertArchiveImageHeaders2DB`, generated from
+discussions #1409 and #1413 (one per table). Update it with:
+
+```matlab
+pipeline.last.insertDB.util.discussion2csv([1409 1413], 'Set',"image", 'Overwrite',true)
+```
+
+Development, with the live discussions instead of the file:
+
+```matlab
+pipeline.last.insertDB.insertArchiveImageHeaders2DB(RootDir, 'VisitSpec',1409, 'ProcSpec',1413, 'DryRun',true)
+```
+
 ## Design sheets of the legacy tables
 
 `Design-Database-Pipeline-ClickHouse.<Sheet>.csv` are csv copies of the sheets

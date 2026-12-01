@@ -4,6 +4,8 @@ function [Spec, Info] = readColumnsCsv(CsvFile, TableName)
     %     discussion, written by pipeline.last.insertDB.util.discussion2csv. It has
     %     '#' comment lines (provenance), then the header line
     %     Table,Column,Keyword,Type,Default,Kind,SecPart and one line per column.
+    %     A value with a comma or a double quote is in double quotes (a double
+    %     quote inside it is doubled), e.g. "DateTime64(3,'UTC')".
     %     The file is checked strictly: a damaged or hand-edited file is an
     %     error, not a silently different table.
     % Input  : - Columns csv file name.
@@ -34,15 +36,13 @@ function [Spec, Info] = readColumnsCsv(CsvFile, TableName)
     end
     Lines = Lines(2:end);
 
-    % the writer allows no commas or double quotes inside a field
-    Ncell = count(Lines, ",") + 1;
-    if any(Ncell ~= numel(Names)) || any(contains(Lines, '"'))
-        error('readColumnsCsv:row', '%s: every line must have %d fields and no double quotes', CsvFile, numel(Names));
-    end
-    if isempty(Lines)
-        Cells = strings(0, numel(Names));
-    else
-        Cells = reshape(split(Lines, ",", 2), numel(Lines), numel(Names));
+    Cells = strings(numel(Lines), numel(Names));
+    for Il = 1:numel(Lines)
+        Fields = splitFields(Lines(Il));
+        if numel(Fields) ~= numel(Names)
+            error('readColumnsCsv:row', '%s: not %d well formed fields in the line: %s', CsvFile, numel(Names), Lines(Il));
+        end
+        Cells(Il,:) = Fields;
     end
 
     Keep = Cells(:,1) == TableName;
@@ -59,7 +59,8 @@ function [Spec, Info] = readColumnsCsv(CsvFile, TableName)
     SecPart = str2double(Cells(:,7));
 
     badRows(CsvFile, Column, cellfun(@isempty, regexp(cellstr(Column), '^\w+$', 'once')), 'bad column name');
-    badRows(CsvFile, Column, cellfun(@isempty, regexp(cellstr(Type), '^(Float(32|64)|U?Int(8|16|32|64))$', 'once')), 'unsupported type');
+    TypePattern = '^(Float(32|64)|U?Int(8|16|32|64)|String|LowCardinality\(String\)|DateTime64\(3,''UTC''\))$';
+    badRows(CsvFile, Column, cellfun(@isempty, regexp(cellstr(Type), TypePattern, 'once')), 'unsupported type');
     badRows(CsvFile, Column, ~ismember(Kind, ["header", "sec4", "catalog", "computed"]), 'unknown kind');
     badRows(CsvFile, Column, Kind ~= "computed" & Keyword == "", 'no keyword');
     badRows(CsvFile, Column, ~ismember(SecPart, 0:4), 'SecPart must be 0..4');
@@ -69,6 +70,24 @@ function [Spec, Info] = readColumnsCsv(CsvFile, TableName)
 
     Spec = table(Column, Keyword, Type, Default, Kind, SecPart);
     Info = struct('TableName', char(TableName), 'File', CsvFile, 'Header', Header);
+end
+
+function Fields = splitFields(Line)
+    % The values of one csv line; [] if its quoting is wrong
+    if ~contains(Line, """")
+        Fields = reshape(split(Line, ","), 1, []);
+        return
+    end
+    % a field is either quoted, with inner quotes doubled, or free of quotes
+    Tok = regexp([',' char(Line)], ',("(?:[^"]|"")*"|[^,"]*)(?=,|$)', 'tokens');
+    Tok = cellfun(@(C) C{1}, Tok, 'UniformOutput',false);
+    if ~strcmp(strjoin(Tok, ','), char(Line))
+        Fields = [];
+        return
+    end
+    Fields = string(Tok);
+    Quoted = startsWith(Fields, """");
+    Fields(Quoted) = replace(extractBetween(Fields(Quoted), 2, strlength(Fields(Quoted))-1), """""", """");
 end
 
 function badRows(CsvFile, Column, Bad, What)

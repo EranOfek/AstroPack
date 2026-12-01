@@ -25,10 +25,19 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %                                are skipped. Default is 1.
     %            'ExcludeFolder'   - Skip visit dirs whose folder contains it. Default is '_re'.
     %            'Tables'          - Tables to fill. Default is ["image_visit", "image_proc"].
-    %            'VisitSpec'       - Discussion number or markdown file of image_visit. Default is 1409.
-    %            'ProcSpec'        - Discussion number or markdown file of image_proc. Default is 1413.
-    %                                For production runs pass the frozen .md file the table was
-    %                                created from; the columns must match the DB table.
+    %            'VisitSpec'       - Source of the image_visit columns:
+    %                                [] - production: the columns file
+    %                                     config/image_tables_columns.csv of this package;
+    %                                a .csv file - another columns file;
+    %                                a .md file - a saved discussion text;
+    %                                a number - development only: the live GitHub
+    %                                     discussion (#1409; needs gh and network).
+    %                                The columns must match the DB table. Write the
+    %                                columns file with
+    %                                pipeline.last.insertDB.util.discussion2csv.
+    %                                Default is [].
+    %            'ProcSpec'        - The same for image_proc (discussion #1413).
+    %                                Default is [].
     %            'VisitTemplate'   - File template of the coadd images. Default is 'LAST*coadd_Image_1.fits'.
     %            'VisitHDU'        - HDU of the coadd header. Default is 1.
     %            'ProcTemplate'    - File template of the epoch catalogues. Default is 'LAST*proc_Cat_1.fits'.
@@ -56,7 +65,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %                                real archive dirs; a later run inserts the visits again). Default is true.
     %            'DryRun'          - If true, build the tables but do not insert or stamp. Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
-    %            'Logger'          - A MsgLogger (pipeline.last.insertDB.ingestLogger) for the run
+    %            'Logger'          - A MsgLogger (pipeline.last.insertDB.util.ingestLogger) for the run
     %                                start and end, each visit and each error. If empty, create one:
     %                                ~/matlab/log/last/insertDB/<yyyy>/<yyyy-mm-dd>/insertDB_tables.log.
     %                                Default is [].
@@ -67,7 +76,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %            and with DryRun also .Visit and .Proc (the tables built).
     % Author : A.M. Krassilchtchikov (2026 Oct)
     % Example: R = pipeline.last.insertDB.insertArchiveImageHeaders2DB('/last02e/data1/archive/LAST.01.02.01/2026/04/16/', 'DryRun',true, 'MaxVisits',1);
-    %          pipeline.last.insertDB.insertArchiveImageHeaders2DB(RootDir, 'VisitSpec','image_visit_1409.md', 'ProcSpec','image_proc_1413.md')
+    %          pipeline.last.insertDB.insertArchiveImageHeaders2DB(RootDir, 'VisitSpec',1409, 'ProcSpec',1413, 'DryRun',true)
     %          pipeline.last.insertDB.insertArchiveImageHeaders2DB('/mnt/marvin/', 'ProcDirTemplate','LAST*/2026/*/*/proc/*')
 
     arguments
@@ -77,8 +86,8 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
         Args.ExcludeFolder     = '_re';
         Args.Tables            = ["image_visit", "image_proc"];
 
-        Args.VisitSpec         = 1409;
-        Args.ProcSpec          = 1413;
+        Args.VisitSpec         = [];
+        Args.ProcSpec          = [];
         Args.VisitTemplate     = 'LAST*coadd_Image_1.fits';
         Args.VisitHDU          = 1;
         Args.ProcTemplate      = 'LAST*proc_Cat_1.fits';
@@ -106,6 +115,14 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
 
     DoVisit = ismember("image_visit", Args.Tables);
     DoProc  = ismember("image_proc",  Args.Tables);
+    % columns file of this package unless the caller chose another source
+    ColumnsFile = fullfile(fileparts(mfilename('fullpath')), 'config', 'image_tables_columns.csv');
+    if isempty(Args.VisitSpec)
+        Args.VisitSpec = ColumnsFile;
+    end
+    if isempty(Args.ProcSpec)
+        Args.ProcSpec = ColumnsFile;
+    end
     if strlength(Args.StatusStampVisit) == 0
         Args.StatusStampVisit = "Injected into " + Args.DbName + ".image_visit";
     end
@@ -114,21 +131,23 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     end
 
     if isempty(Args.Logger)
-        Args.Logger = pipeline.last.insertDB.ingestLogger;
+        Args.Logger = pipeline.last.insertDB.util.ingestLogger;
     end
-    Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.ingestLog(Args.Logger, Level, ['insertArchiveImageHeaders2DB ' Fmt], varargin{:});
+    Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.util.ingestLog(Args.Logger, Level, ['insertArchiveImageHeaders2DB ' Fmt], varargin{:});
     TRun = tic;
     Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s:%d/%s; specs %s, %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
         hostName, RootDir, Args.ProcDirTemplate, strjoin(Args.Tables, ','), Args.DbHost, Args.DbPort, Args.DbName, ...
         string(Args.VisitSpec), string(Args.ProcSpec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
 
     try
-        % column specifications from the discussion texts
+        % column specifications (columns file, or a discussion text for development)
         if DoVisit
-            [~, SpecVisit, InfoVisit] = pipeline.last.insertDB.discussion2sql(Args.VisitSpec, 'DbName',Args.DbName);
+            [SpecVisit, InfoVisit] = pipeline.last.insertDB.util.loadColumnSpec(Args.VisitSpec, 'TableName',"image_visit", ...
+                                            'DbName',Args.DbName, 'Log',Log);
         end
         if DoProc
-            [~, SpecProc, InfoProc] = pipeline.last.insertDB.discussion2sql(Args.ProcSpec, 'DbName',Args.DbName);
+            [SpecProc, InfoProc] = pipeline.last.insertDB.util.loadColumnSpec(Args.ProcSpec, 'TableName',"image_proc", ...
+                                            'DbName',Args.DbName, 'Log',Log);
         end
         % only these computed columns are known to this function
         if DoVisit
