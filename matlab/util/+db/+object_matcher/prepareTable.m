@@ -5,7 +5,7 @@
 % Author      : Chen Tishler
 % Created     : 21/10/2026
 % Updated     : 21/10/2026
-% Description : Shared Parquet table coercion for db.sources clients.
+% Description : Shared Parquet table coercion for db.object_matcher clients.
 %==========================================================================
 
 function T = prepareTable(srcTable, lowercaseColumns)
@@ -13,10 +13,10 @@ function T = prepareTable(srcTable, lowercaseColumns)
 %
 %   LAST archive tables from imProc.db.insertCatalog may use uppercase names
 %   and uint64 IDs; Parquet and ClickHouse expect lowercase snake_case and
-%   safe numeric types. Both SourcesClient and SourcesClientLocal call this.
+%   safe numeric types. Both ApiClient and FileDropClient call this.
 %
-%   T = db.sources.prepareTable(tbl);
-%   T = db.sources.prepareTable(tbl, false);
+%   T = db.object_matcher.prepareTable(tbl);
+%   T = db.object_matcher.prepareTable(tbl, false);
 
     if nargin < 2
         lowercaseColumns = true;

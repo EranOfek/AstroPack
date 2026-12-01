@@ -1,26 +1,31 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : Object Matcher Service
-% File        : client_matlab/SourcesClient.m
+% File        : client_matlab/ApiClient.m
 % Author      : Chen Tishler
 % Created     : 07/09/2026
 % Updated     : 21/10/2026
 % Description : HTTP client for Object Matcher FastAPI (insert/match jobs).
 %==========================================================================
 
-classdef SourcesClient < handle
-%SOURCESCLIENT  HTTP client for Object Matcher FastAPI service (Layer 1).
+classdef ApiClient < handle
+%APICLIENT  HTTP client for Object Matcher FastAPI service (Layer 1).
 %
 %   Pipeline users submit detection batches via insert/match jobs; the manager
 %   assigns object_id values and writes ClickHouse detection tables.
 %   Defaults read OM_BASE_URL and OM_API_KEY (legacy US_* env vars still work).
+%
+%   resp.submit_status of insert and match calls is 'submitted' (the service
+%   accepted the job), 'saved_offline' (the service was unreachable and the
+%   request is in the outbox) or 'duplicate'. resp.queued is true only for
+%   'saved_offline'.
 %
 %   Offline outbox: when the service is unreachable, mutating requests are persisted
 %   under $ASTROPACK_DATA_PATH/sources/outbox/pending/ and replayed automatically
 %   on the next insert/match/health or via flushPending().
 %
 %   QUICK START:
-%     client = db.sources.SourcesClient();
+%     client = db.object_matcher.ApiClient();
 %     client.Verbose = true;
 %     client.health();
 %     tbl = table(ra, dec, magnitude, flux, flags, timestamp, ...
@@ -32,7 +37,7 @@ classdef SourcesClient < handle
 %         job = client.waitJob(resp.job_id);
 %     end
 %
-%   See also: db.sources.debug.debug_sources_client
+%   See also: db.object_matcher.debug.debug_api_client
 
     properties
         Verbose (1,1) logical = false
@@ -49,11 +54,11 @@ classdef SourcesClient < handle
 
 
     methods
-        function obj = SourcesClient(base_url, api_key, timeout)
-            % SourcesClient  Construct client from args or OM_* / US_* environment.
+        function obj = ApiClient(base_url, api_key, timeout)
+            % ApiClient  Construct client from args or OM_* / US_* environment.
             %
             % Example:
-            %   client = db.sources.SourcesClient();
+            %   client = db.object_matcher.ApiClient();
 
             % Base URL from argument or OM_BASE_URL (then US_BASE_URL) env vars.
             if nargin >= 1 && ~isempty(base_url)
@@ -174,11 +179,11 @@ classdef SourcesClient < handle
             p = obj.parseInsertParams_(varargin{:});
             reqId = char(p.Results.RequestId);
             if isempty(reqId)
-                error('SourcesClient:MissingRequestId', ...
+                error('ApiClient:MissingRequestId', ...
                     'RequestId is required for idempotency');
             end
             if ~isfile(pqPath)
-                error('SourcesClient:FileNotFound', ...
+                error('ApiClient:FileNotFound', ...
                     'Parquet file not found: %s', pqPath);
             end
 
@@ -214,13 +219,13 @@ classdef SourcesClient < handle
             p = obj.parseInsertParams_(varargin{:});
             reqId = char(p.Results.RequestId);
             if isempty(reqId)
-                error('SourcesClient:MissingRequestId', ...
+                error('ApiClient:MissingRequestId', ...
                     'RequestId is required for idempotency');
             end
 
             % Normalize table for Parquet (ClickHouse-style names, safe types).
             prepT0 = tic;
-            UploadTable = db.sources.prepareTable(srcTable, p.Results.LowercaseColumns);
+            UploadTable = db.object_matcher.prepareTable(srcTable, p.Results.LowercaseColumns);
             prepareMs = toc(prepT0) * 1000.0;
             nRows = height(UploadTable);
 
@@ -272,7 +277,7 @@ classdef SourcesClient < handle
             parse(p, varargin{:});
             reqId = char(p.Results.RequestId);
             if isempty(reqId)
-                error('SourcesClient:MissingRequestId', 'RequestId is required');
+                error('ApiClient:MissingRequestId', 'RequestId is required');
             end
 
             % Build JSON body with only non-empty optional fields.
@@ -315,7 +320,7 @@ classdef SourcesClient < handle
 
             % waitJob requires a live job_id (not an offline queued response).
             if isempty(jobId)
-                error('SourcesClient:MissingJobId', ...
+                error('ApiClient:MissingJobId', ...
                     'job_id is empty — request may have been queued offline');
             end
 
@@ -341,7 +346,7 @@ classdef SourcesClient < handle
                         if isfield(job, 'error') && ~isempty(job.error)
                             errDetail = char(job.error);
                         end
-                        error('SourcesClient:JobFailed', ...
+                        error('ApiClient:JobFailed', ...
                             'Job %s failed: %s', jobIdStr, errDetail);
                     end
                     waitMs = toc(t0) * 1000.0;
@@ -358,7 +363,7 @@ classdef SourcesClient < handle
                 end
                 pause(pollSec);
             end
-            error('SourcesClient:JobTimeout', ...
+            error('ApiClient:JobTimeout', ...
                 'Timeout waiting for job %s after %.0f s', jobIdStr, timeoutSec);
         end
     end
@@ -390,6 +395,7 @@ classdef SourcesClient < handle
             try
                 resp = obj.replayPendingDir_(pendingPath);
                 obj.removeDir_(pendingPath);
+                resp.submit_status = 'submitted';
             catch ME
                 if obj.isTransportError_(ME)
                     obj.log_(sprintf('queued insert request_id=%s: %s', requestId, ME.message));
@@ -400,7 +406,7 @@ classdef SourcesClient < handle
                     obj.log_(sprintf('duplicate insert request_id=%s treated as success', requestId));
                     obj.removeDir_(pendingPath);
                     resp = struct('request_id', requestId, 'queued', false, ...
-                        'job_id', '', 'duplicate', true);
+                        'job_id', '', 'duplicate', true, 'submit_status', 'duplicate');
                     return;
                 end
                 obj.movePendingToFailed_(pendingPath);
@@ -419,6 +425,7 @@ classdef SourcesClient < handle
             try
                 resp = obj.replayPendingDir_(pendingPath);
                 obj.removeDir_(pendingPath);
+                resp.submit_status = 'submitted';
             catch ME
                 if obj.isTransportError_(ME)
                     obj.log_(sprintf('queued match request_id=%s: %s', requestId, ME.message));
@@ -429,7 +436,7 @@ classdef SourcesClient < handle
                     obj.log_(sprintf('duplicate match request_id=%s treated as success', requestId));
                     obj.removeDir_(pendingPath);
                     resp = struct('request_id', requestId, 'queued', false, ...
-                        'job_id', '', 'duplicate', true);
+                        'job_id', '', 'duplicate', true, 'submit_status', 'duplicate');
                     return;
                 end
                 obj.movePendingToFailed_(pendingPath);
@@ -445,7 +452,7 @@ classdef SourcesClient < handle
             folderName = obj.pendingFolderName_(requestId);
             pendingPath = fullfile(obj.pendingDir_(), folderName);
             if isfolder(pendingPath)
-                error('SourcesClient:PendingExists', ...
+                error('ApiClient:PendingExists', ...
                     'Pending outbox entry already exists for request_id=%s', requestId);
             end
             mkdir(pendingPath);
@@ -471,7 +478,7 @@ classdef SourcesClient < handle
             folderName = obj.pendingFolderName_(requestId);
             pendingPath = fullfile(obj.pendingDir_(), folderName);
             if isfolder(pendingPath)
-                error('SourcesClient:PendingExists', ...
+                error('ApiClient:PendingExists', ...
                     'Pending outbox entry already exists for request_id=%s', requestId);
             end
             mkdir(pendingPath);
@@ -488,11 +495,11 @@ classdef SourcesClient < handle
 
             metaPath = fullfile(pendingPath, 'meta.json');
             if ~isfile(metaPath)
-                error('SourcesClient:BadPending', 'Missing meta.json in %s', pendingPath);
+                error('ApiClient:BadPending', 'Missing meta.json in %s', pendingPath);
             end
             meta = jsondecode(fileread(metaPath));
             if ~isfield(meta, 'op')
-                error('SourcesClient:BadPending', 'meta.json missing op in %s', pendingPath);
+                error('ApiClient:BadPending', 'meta.json missing op in %s', pendingPath);
             end
 
             % Dispatch insert (multipart) or match (JSON POST) by op field.
@@ -501,7 +508,7 @@ classdef SourcesClient < handle
                 case 'insert'
                     pqPath = fullfile(pendingPath, 'payload.parquet');
                     if ~isfile(pqPath)
-                        error('SourcesClient:BadPending', 'Missing payload.parquet in %s', pendingPath);
+                        error('ApiClient:BadPending', 'Missing payload.parquet in %s', pendingPath);
                     end
                     params = obj.metaToInsertParams_(meta);
                     resp = obj.insertSourcesParquetFile_(pqPath, meta.request_id, params);
@@ -509,7 +516,7 @@ classdef SourcesClient < handle
                     body = obj.metaToMatchBody_(meta);
                     resp = obj.do_post_('/api/jobs/match', body);
                 otherwise
-                    error('SourcesClient:BadPending', 'Unknown op %s in %s', op, pendingPath);
+                    error('ApiClient:BadPending', 'Unknown op %s in %s', op, pendingPath);
             end
         end
 
@@ -578,7 +585,7 @@ classdef SourcesClient < handle
             metaPath = fullfile(pendingPath, 'meta.json');
             fid = fopen(metaPath, 'w');
             if fid < 0
-                error('SourcesClient:OutboxWriteFailed', 'Cannot write %s', metaPath);
+                error('ApiClient:OutboxWriteFailed', 'Cannot write %s', metaPath);
             end
             fprintf(fid, '%s', jsonencode(meta));
             fclose(fid);
@@ -671,7 +678,7 @@ classdef SourcesClient < handle
 
 
         function check_response_(obj, respMsg) %#ok<INUSD>
-            % check_response_  Throw SourcesClient:HttpError on non-2xx status.
+            % check_response_  Throw ApiClient:HttpError on non-2xx status.
 
             code = respMsg.StatusCode;
             okCodes = [matlab.net.http.StatusCode.OK, ...
@@ -683,7 +690,7 @@ classdef SourcesClient < handle
                 else
                     errMsg = char(respMsg.StatusLine);
                 end
-                error('SourcesClient:HttpError', '%s', errMsg);
+                error('ApiClient:HttpError', '%s', errMsg);
             end
         end
 
@@ -691,7 +698,7 @@ classdef SourcesClient < handle
         function tf = isTransportError_(obj, ME) %#ok<INUSD>
             % isTransportError_  True when failure is offline/transport (not HTTP 4xx/5xx).
 
-            tf = ~strcmp(ME.identifier, 'SourcesClient:HttpError');
+            tf = ~strcmp(ME.identifier, 'ApiClient:HttpError');
         end
 
 
@@ -713,7 +720,8 @@ classdef SourcesClient < handle
         function resp = queuedResponse_(obj, requestId) %#ok<INUSD>
             % queuedResponse_  Struct returned when request persisted offline.
 
-            resp = struct('request_id', char(requestId), 'queued', true, 'job_id', '');
+            resp = struct('request_id', char(requestId), 'queued', true, 'job_id', '', ...
+                'submit_status', 'saved_offline');
         end
 
 
@@ -840,7 +848,7 @@ classdef SourcesClient < handle
             else
                 writeMbps = 0;
             end
-            msg = sprintf(['SourcesClient perf op=%s request_id=%s outcome=%s rows=%d ' ...
+            msg = sprintf(['ApiClient perf op=%s request_id=%s outcome=%s rows=%d ' ...
                 'prepare_ms=%.0f write_ms=%.0f bytes=%d write_MBps=%.1f handoff_ms=%.0f total_ms=%.0f'], ...
                 opName, char(requestId), timing.outcome, timing.rows, ...
                 timing.prepare_ms, timing.write_ms, timing.bytes, writeMbps, ...
@@ -869,7 +877,7 @@ classdef SourcesClient < handle
                 return;
             end
             ts = datestr(now, 'yyyy-mm-dd HH:MM:SS.FFF');
-            line = sprintf('[%s] SourcesClient: %s\n', ts, msg);
+            line = sprintf('[%s] ApiClient: %s\n', ts, msg);
             if obj.Verbose || forcePrint
                 fprintf('%s', line);
             end

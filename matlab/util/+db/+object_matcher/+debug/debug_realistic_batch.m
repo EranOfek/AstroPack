@@ -1,7 +1,7 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : AstroPack
-% File        : db.sources.debug.debug_realistic_batch.m
+% File        : db.object_matcher.debug.debug_realistic_batch.m
 % Author      : Chen Tishler
 % Created     : 19/08/2026
 % Updated     : 09/09/2026
@@ -11,16 +11,16 @@
 function varargout = debug_realistic_batch(action, varargin)
 %DEBUG_REALISTIC_BATCH  LAST-like visit batches for continuous MATLAB insert.
 %
-%   State = db.sources.debug.debug_realistic_batch('load', stateFile, 'Seed', 1042, 'Fields', 8)
-%   tbl   = db.sources.debug.debug_realistic_batch('simulate', State, sky, 'Rows', 1000, 'VisitIndex', 0)
-%   db.sources.debug.debug_realistic_batch('save', stateFile, State)
-%   visitIdx = db.sources.debug.debug_realistic_batch('bumpVisit', State, fieldName)
-%   fields = db.sources.debug.debug_realistic_batch('defaultFields', 8)
+%   State = db.object_matcher.debug.debug_realistic_batch('load', stateFile, 'Seed', 1042, 'Fields', 8)
+%   tbl   = db.object_matcher.debug.debug_realistic_batch('simulate', State, sky, 'Rows', 1000, 'VisitIndex', 0)
+%   db.object_matcher.debug.debug_realistic_batch('save', stateFile, State)
+%   visitIdx = db.object_matcher.debug.debug_realistic_batch('bumpVisit', State, fieldName)
+%   fields = db.object_matcher.debug.debug_realistic_batch('defaultFields', 8)
 %
 %   Sky field RA centers are offset +12 deg vs Python debug/client so MATLAB
 %   first visits are mostly NEW alongside the running Python inserter.
 
-    C = db.sources.debug.debugConstants_();
+    C = db.object_matcher.debug.debugConstants_();
 
     switch lower(action)
         case 'defaultfields'

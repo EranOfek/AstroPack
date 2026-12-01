@@ -1,17 +1,17 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : AstroPack
-% File        : db.sources.debug.debugConstants_.m
+% File        : db.object_matcher.debug.debugConstants_.m
 % Author      : Chen Tishler
 % Created     : 09/09/2026
 % Description : Shared defaults for sources debug walkthrough scripts.
 %==========================================================================
 
 function C = debugConstants_()
-%DEBUGCONSTANTS_  Return named defaults for db.sources.debug scripts.
+%DEBUGCONSTANTS_  Return named defaults for db.object_matcher.debug scripts.
 %
 % Example:
-%   C = db.sources.debug.debugConstants_();
+%   C = db.object_matcher.debug.debugConstants_();
 
     C = struct();
     C.DefaultBaseUrl = 'http://127.0.0.1:8152';

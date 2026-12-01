@@ -1,8 +1,8 @@
-# db.sources.debug — MATLAB HTTP client walkthroughs
+# db.object_matcher.debug — MATLAB HTTP client walkthroughs
 
 Interactive scripts for **health checks** and **continuous realistic insert** via the **Object Matcher** HTTP API. Requires the **API** and **manager** (same as Python [`client/`](../../client/) walkthroughs).
 
-Library: [`../SourcesClient.m`](../SourcesClient.m) (`db.sources.SourcesClient`).
+Library: [`../ApiClient.m`](../ApiClient.m) (`db.object_matcher.ApiClient`).
 
 ## Prerequisites
 
@@ -20,9 +20,9 @@ MATLAB **R2025b** with `parquetwrite` and `matlab.net.http`.
 After AstroPack `startup`:
 
 ```matlab
-db.sources.debug.debug_sources_client();          % 3-row smoke + waitJob or offline queue
-db.sources.debug.debug_insert_continuous();       % 1000 rows / 60s until Ctrl+C
-db.sources.debug.debug_insert_continuous('MaxRounds', 3, 'IntervalSec', 10);
+db.object_matcher.debug.debug_api_client();          % 3-row smoke + waitJob or offline queue
+db.object_matcher.debug.debug_insert_continuous();       % 1000 rows / 60s until Ctrl+C
+db.object_matcher.debug.debug_insert_continuous('MaxRounds', 3, 'IntervalSec', 10);
 ```
 
 ### Offline smoke (API stopped)
@@ -31,19 +31,19 @@ Health failure is **expected** when the Object Matcher API is not running. The s
 
 ```matlab
 % Stop API/manager first, then:
-db.sources.debug.debug_sources_client()
+db.object_matcher.debug.debug_api_client()
 % WARN on health, OK on "Insert queued offline", pending count increases
 
 % When API is back:
-client = db.sources.SourcesClient();
+client = db.object_matcher.ApiClient();
 client.health();   % replays pending via flushPending
 ```
 
 Strict mode (abort if health fails — for CI when API must be up):
 
 ```matlab
-db.sources.debug.debug_sources_client('RequireHealth', true);
-db.sources.debug.debug_insert_continuous('RequireHealth', true, 'MaxRounds', 1);
+db.object_matcher.debug.debug_api_client('RequireHealth', true);
+db.object_matcher.debug.debug_insert_continuous('RequireHealth', true, 'MaxRounds', 1);
 ```
 
 ## Launcher scripts (no IDE)
@@ -53,7 +53,7 @@ From this folder:
 **Windows:**
 
 ```bat
-cd matlab\util\+db\+sources\+debug
+cd matlab\util\+db\+object_matcher\+debug
 run_debug_insert_continuous.bat
 ```
 
@@ -70,7 +70,7 @@ set US_ROWS=1000
 **Linux / Git Bash:**
 
 ```bash
-cd matlab/util/+db/+sources/+debug
+cd matlab/util/+db/+object_matcher/+debug
 chmod +x run_debug_insert_continuous.sh
 ./run_debug_insert_continuous.sh
 ```
@@ -108,7 +108,7 @@ MATLAB uses a **separate** sky catalog with **+12° RA** offset vs Python so fir
 
 | File | Purpose |
 |------|---------|
-| `debug_sources_client.m` | 3-row smoke: health (best-effort) → insert → waitJob or offline queue |
+| `debug_api_client.m` | 3-row smoke: health (best-effort) → insert → waitJob or offline queue |
 | `debug_insert_continuous.m` | Continuous 1000-row realistic cadence loop |
 | `debug_realistic_batch.m` | Sky fields, catalog persistence, visit simulation |
 | `debug_log.m` | Timestamped section/ok/warn/err/info logging |
@@ -125,7 +125,7 @@ Shared by smoke and continuous scripts. Trailing `_` marks package-private helpe
 | `debugConstants_.m` | Named defaults (timeouts, poll interval, simulation fractions) |
 | `debugSetupLog_.m` | Create daily log file under `sources/debug/logs/` |
 | `debugResolveBaseUrl_.m` | Read `US_BASE_URL` or localhost default |
-| `debugCreateClient_.m` | Build verbose `SourcesClient` |
+| `debugCreateClient_.m` | Build verbose `ApiClient` |
 | `debugCheckHealth_.m` | Best-effort health probe; strict `RequireHealth` mode |
 | `debugHandleInsertResponse_.m` | Queued / waitJob / result logging (smoke vs continuous) |
 | `debugDataRoot_.m` | `$ASTROPACK_DATA_PATH/sources/debug` |

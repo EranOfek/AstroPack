@@ -1,7 +1,7 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : AstroPack
-% File        : db.sources.debug.debug_log.m
+% File        : db.object_matcher.debug.debug_log.m
 % Author      : Chen Tishler
 % Created     : 19/08/2026
 % Updated     : 09/09/2026
@@ -11,11 +11,11 @@
 function debug_log(action, msg, logFile)
 %DEBUG_LOG  Timestamped section / ok / warn / err banners for debug scripts.
 %
-%   db.sources.debug.debug_log('section', 'Health')
-%   db.sources.debug.debug_log('ok', 'Upload complete')
-%   db.sources.debug.debug_log('warn', 'Interrupted')
-%   db.sources.debug.debug_log('err', 'Job failed')
-%   db.sources.debug.debug_log('info', 'Outbox path: ...')
+%   db.object_matcher.debug.debug_log('section', 'Health')
+%   db.object_matcher.debug.debug_log('ok', 'Upload complete')
+%   db.object_matcher.debug.debug_log('warn', 'Interrupted')
+%   db.object_matcher.debug.debug_log('err', 'Job failed')
+%   db.object_matcher.debug.debug_log('info', 'Outbox path: ...')
 %
 %   Optional third arg appends the same line to a log file.
 

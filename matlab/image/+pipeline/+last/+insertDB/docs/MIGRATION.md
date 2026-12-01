@@ -1,4 +1,4 @@
-# Migration: direct ClickHouse -> SourcesClient catalog ingest
+# Migration: direct ClickHouse -> ApiClient catalog ingest
 
 Guide for moving LAST archive **catalog** ingest from direct ClickHouse inserts to the Unique Sources HTTP service. Original scripts are unchanged; use the parallel `*_client.m` twins.
 
@@ -10,7 +10,7 @@ Guide for moving LAST archive **catalog** ingest from direct ClickHouse inserts 
 
 ## Side-by-side
 
-| Aspect | Direct (original) | SourcesClient (`*_client`) |
+| Aspect | Direct (original) | ApiClient (`*_client`) |
 |--------|-------------------|----------------------------|
 | Entry point | `insertArchiveCoaddCatalogs2DB` / `insertArchiveCatalogs2DB` | `insertArchiveCoaddCatalogs2DB_client` / `insertArchiveCatalogs2DB_client` |
 | Transport | `db.mex.ClickHouseClient.insert` | HTTP POST Parquet -> `/api/jobs/insert/upload` |
@@ -19,7 +19,7 @@ Guide for moving LAST archive **catalog** ingest from direct ClickHouse inserts 
 | Table build | `imProc.db.insertCatalog` (writes DB) | `imProc.db.insertCatalog` with `DbTable=[]` (build only) |
 | Idempotency | `.status` file on disk | `.status` **and** stable `RequestId` per visit dir |
 | Offline | N/A (ClickHouse must be up) | Outbox under `$ASTROPACK_DATA_PATH/sources/outbox/pending/` |
-| Success stamp | `injected into the visit/proc catalog DB` | `injected into the visit/proc catalog DB via SourcesClient` |
+| Success stamp | `injected into the visit/proc catalog DB` | `injected into the visit/proc catalog DB via ApiClient` |
 
 ## What is migrated
 
@@ -61,7 +61,7 @@ The `_client` scripts call the **existing** helper without modifying it:
     'DbTable', [], 'CreateCsv', false);
 ```
 
-`T` includes the same columns as a direct insert: photometry, IDs, BJD, healpix, etc. `SourcesClient` lowercases column names and coerces types before Parquet write (ClickHouse-style names).
+`T` includes the same columns as a direct insert: photometry, IDs, BJD, healpix, etc. `ApiClient` lowercases column names and coerces types before Parquet write (ClickHouse-style names).
 
 ## RequestId and idempotency
 
@@ -74,21 +74,21 @@ last-proc_src-<SUBDIR>      % proc
 
 - Re-running with the same id after a successful service insert is treated as duplicate (safe).
 - If the API is down, the request is queued locally; **do not** stamp `.status` until `waitJob` returns `done`.
-- Replay queued inserts: `client = db.sources.SourcesClient(); client.health();`
+- Replay queued inserts: `client = db.object_matcher.ApiClient(); client.health();`
 
 ## .status handling
 
 Skip injection if `.status` already contains **any** of:
 
 - Original phrase: `injected into the visit catalog DB` / `injected into the proc catalog DB`
-- Client phrase: `injected into the visit catalog DB via SourcesClient` / `injected into the proc catalog DB via SourcesClient`
+- Client phrase: `injected into the visit catalog DB via ApiClient` / `injected into the proc catalog DB via ApiClient`
 - Broken-data phrase (unchanged from originals)
 
 On successful job completion only:
 
 ```matlab
 % Appended via su RemoteUser, same as direct scripts
-'<timestamp> injected into the visit catalog DB via SourcesClient'
+'<timestamp> injected into the visit catalog DB via ApiClient'
 ```
 
 ## Usage examples

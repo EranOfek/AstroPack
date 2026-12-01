@@ -36,4 +36,4 @@ echo "OM_BASE_URL=$OM_BASE_URL"
 echo "US_INTERVAL_SEC=$US_INTERVAL_SEC US_ROWS=$US_ROWS US_MAX_ROUNDS=$US_MAX_ROUNDS"
 
 exec "$MATLAB_BIN" -batch \
-  "${ADDPATH}db.sources.debug.debug_insert_continuous('IntervalSec', ${US_INTERVAL_SEC}, 'Rows', ${US_ROWS}, 'MaxRounds', ${US_MAX_ROUNDS});"
+  "${ADDPATH}db.object_matcher.debug.debug_insert_continuous('IntervalSec', ${US_INTERVAL_SEC}, 'Rows', ${US_ROWS}, 'MaxRounds', ${US_MAX_ROUNDS});"

@@ -1,21 +1,37 @@
-# db.sources — service clients (synced from astro-clickhouse)
+# db.object_matcher — Object Matcher clients (synced from astro-clickhouse)
 
-**Do not edit `SourcesClient.m`, `SourcesClientLocal.m`, or `prepareTable.m` here.** Source of truth is astro-clickhouse; re-run `matlab/astropack_sync` after pulling that repo.
+**Do not edit `ApiClient.m`, `FileDropClient.m`, `TableDumpClient.m`, `prepareTable.m` or `+debug/` here.** Source of truth is astro-clickhouse; re-run `matlab/astropack_sync` after pulling that repo.
 
-| Class | Transport |
-|-------|-----------|
-| `SourcesClient` | Unique Sources HTTP (Layer 1) |
-| `SourcesClientLocal` | Object Matcher NVMe filedrop (Route B) |
-| `prepareTable` | Shared Parquet coercion for both |
+## Which route to use
 
-Pipeline code submits detection batches; services write detection tables and catalogs.
+| MATLAB runs | Client | Route | `resp.submit_status` |
+|---|---|---|---|
+| on the manager's machine (primary) | `TableDumpClient` | `matlab_table_dump` queue, highest speed, keeps column types | `submitted`, `duplicate` |
+| on the manager's machine (fallback) | `FileDropClient` | Parquet and job files in the manager's folders | `submitted` |
+| on another machine | `ApiClient` | HTTP, with an offline outbox | `submitted`, `saved_offline`, `duplicate` |
 
-## Usage
+All three have `insertSources(tbl, 'RequestId', id, ...)`. A returned call means the batch was handed over
+(or saved offline), not that it is stored in ClickHouse: do not mark input data as ingested on
+`saved_offline`. Use a repeatable `RequestId` (e.g. visit and table), so a rerun is recognised.
+
+`ApiClient` and `FileDropClient` send Parquet through `prepareTable`, which changes some integer types (a
+`uint64` column with a value above the `int64` range becomes `double`). `TableDumpClient` sends the MATLAB
+types unchanged and needs `ra`, `dec`, `jd` (or `timestamp`) and a `Domain` of the manager's feeder list.
+
+```matlab
+client = db.object_matcher.TableDumpClient();      % queue roots: OM_QUEUE_SHM_ROOT, OM_QUEUE_DISK_ROOT
+resp = client.insertSources(tbl, 'RequestId', 'visit-raw123', 'Domain', 'src2b', 'Family', 'visit');
+```
+
+`TableDumpClient` uses the general library `matlab/util/+matlab_table_dump/`; build its MEX writer once per
+machine with `matlab_table_dump.build_mex`.
+
+## Usage of the HTTP client
 
 Requires AstroPack `startup` (adds `matlab/util` to the path):
 
 ```matlab
-client = db.sources.SourcesClient();
+client = db.object_matcher.ApiClient();
 client.Verbose = true;
 client.health();
 
@@ -69,17 +85,9 @@ See [`+debug/README.md`](+debug/README.md) — smoke insert, continuous realisti
 
 Python client, FastAPI service and the native manager (Object Matcher) live in **astro-clickhouse**: `python/services/object_matcher/`.
 
-## Fast local hand-off: `matlab_table_dump`
+## Library: `matlab_table_dump`
 
-For a producer on the same machine as the manager, `matlab/util/+matlab_table_dump/` writes a table as one columnar file into a queue folder
-(`/dev/shm/object_matcher/<domain>`, fallback `/fastdata/astro-clickhouse/object_matcher/queue/<domain>`); the manager matches it and inserts
-into ClickHouse. Both folders and the batch attributes are described in astro-clickhouse
+`matlab/util/+matlab_table_dump/` writes a table as one columnar file into a queue folder; `TableDumpClient` adds
+the Object Matcher routing. The queue and the file format are described in astro-clickhouse
 `python/services/object_matcher/docs/operations/MATLAB_TABLE_DUMP_INPUT.md`.
-
-```matlab
-matlab_table_dump.publish('/dev/shm/object_matcher/src2b', T, matlab_table_dump.batch_id('field0412', k), ...
-                          'ProducerId', 'matlab1', 'Engine', 'mex', 'Attrs', struct('family', 'visit'));
-```
-
-`Engine 'mex'` needs `matlab_table_dump.build_mex` once per machine (source: `matlab/util/mex/matlab_table_dump_mex.c`); the default engine is pure MATLAB.
 Do not edit `+matlab_table_dump/` or `mex/` here: they are synced from astro-clickhouse (`matlab/astropack_sync/`).

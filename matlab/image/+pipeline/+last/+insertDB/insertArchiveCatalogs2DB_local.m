@@ -13,8 +13,8 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
     %        'DetectionTable'  - qualified detection table (default 'last.proc_src')
     %        'RemoteUser'      - user for appending .status on archive host
     %
-    % Output : - catalog rows submitted via SourcesClientLocal (fire-and-forget)
-    % See also: insertArchiveCatalogs2DB, db.sources.SourcesClientLocal
+    % Output : - catalog rows submitted via FileDropClient (fire-and-forget)
+    % See also: insertArchiveCatalogs2DB, db.object_matcher.FileDropClient
     %
     % Example:
     %   pipeline.last.insertDB.insertArchiveCatalogs2DB_local('/mnt/marvin/LAST.01.01.01/2023/04/24/', ...
@@ -50,7 +50,7 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
     Columns = db.util.read_xls2tableFormat(Args.Template, 'Sheet', 'Sources', ...
         'TableName', Args.DbTable);
 
-    Client = db.sources.SourcesClientLocal('DataDir', Args.DataDir, 'JobsDir', Args.JobsDir);
+    Client = db.object_matcher.FileDropClient('DataDir', Args.DataDir, 'JobsDir', Args.JobsDir);
     Client.Verbose = Args.Verbose;
     Client.Perf = Args.Perf;
 
@@ -83,8 +83,8 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
         try
             StatusText = fileread('.status');
             Injected = contains(StatusText, "injected into the proc catalog DB") ...
-                | contains(StatusText, "injected into the proc catalog DB via SourcesClient") ...
-                | contains(StatusText, "injected into the proc catalog DB via SourcesClientLocal") ...
+                | contains(StatusText, "injected into the proc catalog DB via ApiClient") ...
+                | contains(StatusText, "injected into the proc catalog DB via FileDropClient") ...
                 | contains(StatusText, "not injectable into the proc catalog DB due to broken data files");
         catch
             cd(Dir);
@@ -129,7 +129,7 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
                 end
             end
 
-            fprintf('Submitting via SourcesClientLocal from %s ..', DataDir);
+            fprintf('Submitting via FileDropClient from %s ..', DataDir);
             Tic = tic;
 
             Pname = AH(1).getVal('PROJNAME');
@@ -178,11 +178,11 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
                 Resp = Client.insertSources(T, SubmitArgs{:});
             catch ME
                 error('insertArchiveCatalogs2DB_local:submitFailed', ...
-                    'SourcesClientLocal submit failed for %s: %s', DataDir, ME.message);
+                    'FileDropClient submit failed for %s: %s', DataDir, ME.message);
             end
 
             if Args.UpdateStatus
-                UpdateStatus = sprintf(['su %s -c "echo ''%s injected into the proc catalog DB via SourcesClientLocal'' >> %s/.status"'], ...
+                UpdateStatus = sprintf(['su %s -c "echo ''%s injected into the proc catalog DB via FileDropClient'' >> %s/.status"'], ...
                     Args.RemoteUser, tools.timeStamp.getTimeStamp, DataDir);
                 system(UpdateStatus);
             end
@@ -199,5 +199,5 @@ function [Result] = insertArchiveCatalogs2DB_local(RootDir, FileNameTemplate, Ar
     fclose(FIDnostatus);
     fclose(FIDnodata);
     fclose(FIDbrokendata);
-    fprintf('SourcesClientLocal ingestion completed.\n');
+    fprintf('FileDropClient ingestion completed.\n');
 end

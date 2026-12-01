@@ -5,11 +5,24 @@ Post-processing scripts that walk LAST archive `proc/` visit directories and inj
 **Domain:** `matlab/image/+pipeline/+last/+insertDB` (LAST-specific pipeline).
 
 
+## Table-design ingest (`image_visit`, `image_proc`, `src_visit`, `src_proc`)
+
+| Function | Tables | Columns file (production default) |
+|----------|--------|-----------------------------------|
+| `insertArchiveImageHeaders2DB` | `image_visit`, `image_proc` | [config/image_tables_columns.csv](config/image_tables_columns.csv) |
+| `insertArchiveSourceCatalogs2DB` | `src_visit`, `src_proc` | [config/src_tables_columns.csv](config/src_tables_columns.csv) |
+
+Production reads the column lists from `config/` (see [config/README.md](config/README.md)); reading the GitHub
+discussions is for development only. Current state, tests on euclid and open items:
+[docs/HANDOFF_euclid.md](docs/HANDOFF_euclid.md).
+
 ## Package layout
 
 | Path | Role |
 |------|------|
 | (this folder) | Production insert entry points only |
+| +util/ | Column specifications (discussion2sql, discussion2csv, readColumnsCsv, loadColumnSpec, ghDiscussionField) and ingest logging |
+| config/ | Columns files read in production, csv copies of the design xlsx sheets |
 | sql/ | Draft ClickHouse DDL (Sasha originals); masters in astro-clickhouse `sql/pipeline1/` — see [sql/README.md](sql/README.md) |
 | +perf/ | *_perf clones, perfLog*, benchmarks, perf Python utils |
 | +perf/+create_proc_mat/ | Batch write of proc Cat/Head MAT in visit dirs + host shell drivers |
@@ -23,8 +36,8 @@ Post-processing scripts that walk LAST archive `proc/` visit directories and inj
 |--------|-------|------------------|---------------|
 | `insertArchiveCoaddCatalogs2DB` | `LAST*coadd_Cat_1.fits` | `visit_src` | **Yes** -- catalog table FITS |
 | `insertArchiveCatalogs2DB` | `LAST*proc_Cat_1.fits*` | `proc_src` | **Yes** -- catalog table FITS |
-| `insertArchiveCoaddCatalogs2DB_client` | same as coadd | via Unique Sources API -> `visit_src` | **Yes** -- SourcesClient twin |
-| `insertArchiveCatalogs2DB_client` | same as proc | via Unique Sources API -> `proc_src` | **Yes** -- SourcesClient twin |
+| `insertArchiveCoaddCatalogs2DB_client` | same as coadd | via Unique Sources API -> `visit_src` | **Yes** -- ApiClient twin |
+| `insertArchiveCatalogs2DB_client` | same as proc | via Unique Sources API -> `proc_src` | **Yes** -- ApiClient twin |
 | `insertArchiveImages2DB` | `LAST*coadd_Image_1.fits` | `visit_images` | No -- image headers only |
 | `insertArchiveRawImages2DB` | `LAST*sci_raw_Image_1.fits.fz` | `raw_images` | No -- raw image headers |
 | `insertArchiveAsteroids2DB` | `LAST*coadd_Aster*.mat` | `visit_asteroids` | No -- MAT tables + Cat FITS headers |
@@ -33,11 +46,11 @@ Post-processing scripts that walk LAST archive `proc/` visit directories and inj
 | `insertArchive*_pg` | same as matching `*_perf` | same ClickHouse `last_perf` tables | **Euclid:** visit idempotency via PostgreSQL `visit_status`, not `.status` on disk |
 
 Euclid squash/autofs: `astro-infra` `servers/euclid/squash_visit_folders/`. Status class:
-`pipeline.last.insertDB.status.StatusDB` ([+status/README.md](+status/README.md)).
+`pipeline.last.insertDB.status.StatusDB` ([+status/README.md](obsolete/+status/README.md)).
 
 Only the four catalog rows above insert **source detections**. Image and asteroid scripts use different helpers and XLS sheets.
 
-See [MIGRATION.md](docs/MIGRATION.md) for switching coadd/proc ingest from direct ClickHouse to `SourcesClient`.
+See [MIGRATION.md](docs/MIGRATION.md) for switching coadd/proc ingest from direct ClickHouse to `ApiClient`.
 
 ## FITS catalog -> ClickHouse sources (direct path)
 
@@ -136,14 +149,14 @@ Real-time pipeline helper: accepts in-memory transient catalog + headers, splits
 
 One-shot legacy loader from `TranDB.mat` -> `diff_src`.
 
-## SourcesClient twins
+## ApiClient twins
 
 | Original | Twin | API target |
 |----------|------|------------|
 | `insertArchiveCoaddCatalogs2DB` | `insertArchiveCoaddCatalogs2DB_client` | `DetectionTable='visit_src'` |
 | `insertArchiveCatalogs2DB` | `insertArchiveCatalogs2DB_client` | `DetectionTable='proc_src'` |
 
-Twins reuse the same FITS read and table build (`insertCatalog` with empty `DbTable`) but POST the full table through [`db.sources.SourcesClient`](../../../util/+db/+sources/SourcesClient.m) instead of opening ClickHouse from MATLAB.
+Twins reuse the same FITS read and table build (`insertCatalog` with empty `DbTable`) but POST the full table through [`db.object_matcher.ApiClient`](../../../../util/+db/+object_matcher/ApiClient.m) instead of opening ClickHouse from MATLAB.
 
 Environment: `US_BASE_URL`, `US_API_KEY`, `ASTROPACK_DATA_PATH` (outbox). See [MIGRATION.md](docs/MIGRATION.md).
 
@@ -156,10 +169,10 @@ Environment: `US_BASE_URL`, `US_API_KEY`, `ASTROPACK_DATA_PATH` (outbox). See [M
 | `imProc.db.insertImages` | Image header insert |
 | `db.util.read_xls2tableFormat` | XLS -> column dictionary |
 | `db.mex.ClickHouseClient` / `db.Db` | Direct ClickHouse (original scripts) |
-| `db.sources.SourcesClient` | HTTP insert (`*_client` scripts) |
+| `db.object_matcher.ApiClient` | HTTP insert (`*_client` scripts) |
 | `PasswordsManager` | ClickHouse credentials (direct scripts only) |
 
 ## Related documentation
 
-- [MIGRATION.md](docs/MIGRATION.md) -- direct ClickHouse vs SourcesClient
-- [db.sources README](../../../util/+db/+sources/README.md) -- Unique Sources HTTP client
+- [MIGRATION.md](docs/MIGRATION.md) -- direct ClickHouse vs ApiClient
+- [db.object_matcher README](../../../../util/+db/+object_matcher/README.md) -- Object Matcher clients

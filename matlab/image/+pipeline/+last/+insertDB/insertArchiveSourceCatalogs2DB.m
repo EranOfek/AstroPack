@@ -8,6 +8,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %     ingestion_time_jd, poisson_bias_mag), inserts the rows and writes a stamp
     %     line per table to the visit StampFile. The logic follows
     %     pipeline.last.insertDB.insertArchiveImageHeaders2DB.
+    %     Stages: (1) load the column specifications, the ephemeris and, unless
+    %     DryRun, connect to the DB and check the table columns; (2) find the
+    %     visit dirs; (3) per visit: gate on .status and the stamps, read,
+    %     convert, add bjd/baryvel, insert, stamp; (4) log the totals.
+    %     An error while reading a visit skips that visit; a DB or stamp error
+    %     stops the run.
     %     - src_visit: the coadd catalogues (*coadd_Cat_1.fits), header from HDU 3
     %     - src_proc : the epoch catalogues, from the visit's *proc_Cat_1.mat and
     %                  *proc_Head_1.mat if there are such (issue #1417), else from
@@ -23,16 +29,31 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                reductions of a visit are skipped. Default is 1.
     %            'ExcludeFolder'   - Skip visit dirs whose folder contains it. Default is '_re'.
     %            'Tables'          - Tables to fill. Default is ["src_visit", "src_proc"].
-    %            'Spec'            - Discussion number or markdown file of the two tables.
-    %                                For production runs pass the frozen .md file the tables
-    %                                were created from. Default is 1411.
+    %            'Spec'            - Source of the columns of the two tables:
+    %                                [] - production: the columns file
+    %                                     config/src_tables_columns.csv of this package;
+    %                                a .csv file - another columns file;
+    %                                a .md file - a saved discussion text;
+    %                                a number - development only: the live GitHub
+    %                                     discussion (needs gh and network).
+    %                                Write a columns file with
+    %                                pipeline.last.insertDB.util.discussion2csv.
+    %                                Default is [].
     %            'VisitTemplate'   - File template of the coadd catalogues. Default is 'LAST*coadd_Cat_1.fits'.
     %            'ProcTemplate'    - File template of the epoch catalogues. Default is 'LAST*proc_Cat_1.fits'.
     %            'HeadHDU'         - HDU of the image header in the catalogue FITS files. Default is 3.
     %            'ProcCatMat'      - File template of the epoch catalogue MAT file. Default is '*_sci_proc_Cat_1.mat'.
     %            'ProcHeadMat'     - File template of the epoch header MAT file. Default is '*_sci_proc_Head_1.mat'.
     %            'Db*'             - Database parameters. DbName default is 'last_test'.
+    %            'DbConnector'     - "mex": db.mex.ClickHouseClient, native protocol
+    %                                (production, Linux); "http":
+    %                                db.http.ClickHouseHttpClient (where there is no
+    %                                MEX, e.g. Windows). Default is "mex".
+    %            'DbPort'          - If empty, 9000 for "mex" and 8123 for "http".
+    %                                'ConnectorOpts' is used by "mex" only. Default is [].
     %            'PassKey'         - Passwords.yml entry of the DB password. Default is 'last'.
+    %            'DbPass'          - DB password. If not empty, it is used instead of
+    %                                the Passwords.yml entry (never logged). Default is "".
     %            'StatusStamp*'    - Stamp lines of the two tables. If empty,
     %                                "Injected into <DbName>.src_visit" / ".src_proc". Default is "".
     %            'StampFile'       - File in the visit dir where the stamps are written and looked
@@ -51,7 +72,11 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                real archive dirs; a later run inserts the visits again). Default is true.
     %            'DryRun'          - If true, build the tables but do not insert or stamp. Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
-    %            'Logger'          - A MsgLogger (pipeline.last.insertDB.ingestLogger) for the run
+    %            'Perf'            - If true, also write the time of every stage to
+    %                                ~/matlab/log/last/insertArchive/insertDB_perf.log
+    %                                (pipeline.last.insertDB.perf.perfLog). A failure to
+    %                                write it does not stop the run. Default is true.
+    %            'Logger'          - A MsgLogger (pipeline.last.insertDB.util.ingestLogger) for the run
     %                                start and end, each visit and each error. If empty, create one:
     %                                ~/matlab/log/last/insertDB/<yyyy>/<yyyy-mm-dd>/insertDB_tables.log.
     %                                Default is [].
@@ -61,7 +86,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            and with DryRun also .Visit and .Proc (the tables built).
     % Author : A.M. Krassilchtchikov (2026 Oct)
     % Example: R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB('/bigdata3/projects/last/data/LAST.01.04.02/2026/10/20/', 'DryRun',true, 'MaxVisits',1);
-    %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Spec','src_tables_1411.md', 'StampStatus',false)
+    %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Spec',1411, 'StampStatus',false)
 
     arguments
         RootDir                = '/mnt/marvin/LAST.01*/';
@@ -70,7 +95,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.ExcludeFolder     = '_re';
         Args.Tables            = ["src_visit", "src_proc"];
 
-        Args.Spec              = 1411;
+        Args.Spec              = [];
         Args.VisitTemplate     = 'LAST*coadd_Cat_1.fits';
         Args.ProcTemplate      = 'LAST*proc_Cat_1.fits';
         Args.HeadHDU           = 3;
@@ -80,8 +105,10 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.DbHost            = 'euclid';
         Args.DbName            = 'last_test';
         Args.DbUser            = 'default';
-        Args.DbPort            = 9000;
+        Args.DbPort            = [];
+        Args.DbConnector       = "mex";
         Args.PassKey           = 'last';
+        Args.DbPass            = "";
         Args.AstroDBPassFile   = '~/.astropack/Passwords.yml';
         Args.ConnectorOpts     = struct('compression', db.mex.Compression.ZSTD);
 
@@ -93,58 +120,96 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.StampStatus logical = true;
         Args.DryRun logical    = false;
         Args.MaxVisits         = Inf;
+        Args.Perf logical      = true;
         Args.Logger            = [];
     end
 
+    FnName = 'insertArchiveSourceCatalogs2DB';
+    TRun   = tic;
+    Perf   = Args.Perf;
+    perfStart(Perf, FnName);
+    PerfEnd = onCleanup(@() perfLog(Perf, 'FINISH', toc(TRun)));   % on every exit, errors included
+
+    % which of the two tables this run fills
     DoVisit = ismember("src_visit", Args.Tables);
     DoProc  = ismember("src_proc",  Args.Tables);
+
+    % columns file of this package unless the caller chose another source
+    if isempty(Args.Spec)
+        Args.Spec = fullfile(fileparts(mfilename('fullpath')), 'config', 'src_tables_columns.csv');
+    end
+    % each connector has its own server port
+    if isempty(Args.DbPort)
+        if strcmpi(Args.DbConnector, "http")
+            Args.DbPort = 8123;
+        else
+            Args.DbPort = 9000;
+        end
+    end
+
+    % default stamp lines
     if strlength(Args.StatusStampVisit) == 0
         Args.StatusStampVisit = "Injected into " + Args.DbName + ".src_visit";
     end
     if strlength(Args.StatusStampProc) == 0
         Args.StatusStampProc  = "Injected into " + Args.DbName + ".src_proc";
     end
+    % computed columns this function knows how to build
     Known   = ["id_coadd", "id_proc", "id_visit_src", "id_proc_src", "jd", "bjd", "baryvel", ...
                "ingestion_time_jd", "poisson_bias_mag"];
 
     if isempty(Args.Logger)
-        Args.Logger = pipeline.last.insertDB.ingestLogger;
+        Args.Logger = pipeline.last.insertDB.util.ingestLogger;
     end
-    Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.ingestLog(Args.Logger, Level, ['insertArchiveSourceCatalogs2DB ' Fmt], varargin{:});
-    TRun = tic;
-    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s:%d/%s; spec %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
+    Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.util.ingestLog(Args.Logger, Level, [FnName ' ' Fmt], varargin{:});
+    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s:%d/%s (%s); spec %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
         hostName, RootDir, Args.ProcDirTemplate, strjoin(Args.Tables, ','), Args.DbHost, Args.DbPort, Args.DbName, ...
-        string(Args.Spec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
+        Args.DbConnector, string(Args.Spec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
+    perfLog(Perf, sprintf('START RootDir=%s connector=%s db=%s:%d/%s DryRun=%d Version=%d MaxVisits=%g', ...
+        RootDir, Args.DbConnector, Args.DbHost, Args.DbPort, Args.DbName, Args.DryRun, Args.Version, Args.MaxVisits));
 
     try
-        % column specifications from the discussion text
+        if ~ismember(lower(string(Args.DbConnector)), ["mex", "http"])
+            error('insertArchiveSourceCatalogs2DB:connector', 'Unknown DbConnector "%s" (mex or http)', Args.DbConnector);
+        end
+
+        % column specifications (columns file, or a discussion text for development)
+        T0 = tic;
         if DoVisit
-            [~, SpecVisit, InfoVisit] = pipeline.last.insertDB.discussion2sql(Args.Spec, 'DbName',Args.DbName, ...
-                                            'TableName','src_visit', 'TableTag',"visit");
+            [SpecVisit, InfoVisit] = pipeline.last.insertDB.util.loadColumnSpec(Args.Spec, 'TableName',"src_visit", ...
+                                            'TableTag',"visit", 'DbName',Args.DbName, 'Log',Log);
             checkComputed(SpecVisit, Known);
         end
         if DoProc
-            [~, SpecProc, InfoProc] = pipeline.last.insertDB.discussion2sql(Args.Spec, 'DbName',Args.DbName, ...
-                                            'TableName','src_proc', 'TableTag',"proc");
+            [SpecProc, InfoProc] = pipeline.last.insertDB.util.loadColumnSpec(Args.Spec, 'TableName',"src_proc", ...
+                                            'TableTag',"proc", 'DbName',Args.DbName, 'Log',Log);
             checkComputed(SpecProc, Known);
         end
+        perfLog(Perf, 'loadSpec', toc(T0));
 
         % ephemeris for the barycentric correction, loaded once
+        T0 = tic;
         IP = celestial.INPOP;
         IP.populateTables('Ear', 'FileData','pos');
         IP.populateTables('Ear', 'FileData','vel');
         IP.populateTables('TT');
+        perfLog(Perf, 'loadEphemeris', toc(T0));
 
         % connect to the DB
         if ~Args.DryRun
-            Configuration.getSingleton().loadFile(Args.AstroDBPassFile); % tell the PM where to look for passwords
-            PM  = PasswordsManager;
-            Pwd = PM.search(Args.PassKey).Pass;
-            DB  = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, Args.DbUser, Pwd, Args.ConnectorOpts);
+            T0 = tic;
+            Pwd = Args.DbPass;
+            if strlength(Pwd) == 0
+                Configuration.getSingleton().loadFile(Args.AstroDBPassFile); % tell the PM where to look for passwords
+                PM  = PasswordsManager;
+                Pwd = PM.search(Args.PassKey).Pass;
+            end
+            DB  = openDb(Args, Pwd);
             % full table names, not 'use': the mex reopens the connection after some
             % errors, and a reopened connection is on the default database
             if DoVisit, InfoVisit.TableName = sprintf('%s.%s', Args.DbName, InfoVisit.TableName); end
             if DoProc,  InfoProc.TableName  = sprintf('%s.%s', Args.DbName, InfoProc.TableName);  end
+            % the table columns must be those of the specification
             if DoVisit
                 SchemaVisit = DB.describe(InfoVisit.TableName);
                 checkSchema(SpecVisit, SchemaVisit, InfoVisit.TableName);
@@ -153,19 +218,25 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                 SchemaProc  = DB.describe(InfoProc.TableName);
                 checkSchema(SpecProc, SchemaProc, InfoProc.TableName);
             end
+            Log(LogLevel.Info, 'connected to %s:%d (%s) and checked the table columns, %.1f s', ...
+                Args.DbHost, Args.DbPort, Args.DbConnector, toc(T0));
+            perfLog(Perf, 'dbConnect', toc(T0));
         end
     catch ME
         Log(LogLevel.Error, 'stopped before the first visit: %s%s', strtrim(ME.message), errWhere(ME));
+        perfLog(Perf, sprintf('setupError %s', ME.message), toc(TRun));
         rethrow(ME)
     end
 
     % find all the visit directories according to the template
+    T0   = tic;
     D    = dir(fullfile(RootDir, Args.ProcDirTemplate));
     Dirs = D([D.isdir]);
     if ~isempty(Args.ExcludeFolder)
         Dirs = Dirs(~contains({Dirs.folder}, Args.ExcludeFolder));
     end
     [Dirs, Nother] = selectVersion(Dirs, Args.Version);
+    perfLog(Perf, sprintf('findDirs n=%d otherVersions=%d', numel(Dirs), Nother), toc(T0));
     Log(LogLevel.Info, '%d visit dirs (v%d); %d dirs of other reductions skipped', numel(Dirs), Args.Version, Nother);
 
     Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'Status',{}, 'Time',{}, 'Visit',{}, 'Proc',{});
@@ -176,6 +247,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             break
         end
         DataDir = fullfile(Dirs(Idir).folder, Dirs(Idir).name);
+        TVisit  = tic;
 
         % skip visits without .status, or already injected into all the requested tables
         try
@@ -201,39 +273,51 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Time = struct('ReadVisit',0, 'ReadProc',0, 'ConvertVisit',0, 'ConvertProc',0, 'BjdVisit',0, 'BjdProc',0, ...
                       'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
         R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[]);
+        perfLog(Perf, sprintf('visitStart %s', DataDir));
+
+        % read and convert: an error here skips this visit only
         try
             JDnow = posixtime(datetime('now', 'TimeZone','UTC'))./86400 + 2440587.5;
             if NeedVisit
                 T0 = tic;
                 [CatV, HeadV] = readFitsCatalogs(DataDir, Args.VisitTemplate, Args.HeadHDU);
                 R.Time.ReadVisit = toc(T0);
+                perfLog(Perf, sprintf('readVisit source=fits catalogs=%d', numel(CatV)), R.Time.ReadVisit);
                 if isempty(CatV)
                     error('insertArchiveSourceCatalogs2DB:noCoadd', 'no coadd catalogues');
                 end
                 T0 = tic;
-                TV = catalogs2columns(CatV, HeadV, SpecVisit, "id_coadd", "ID_COADD", "id_visit_src", JDnow);
+                [TV, Missing] = catalogs2columns(CatV, HeadV, SpecVisit, "id_coadd", "ID_COADD", "id_visit_src", JDnow);
                 R.Time.ConvertVisit = toc(T0);
                 T0 = tic;
                 TV = addBarycentric(TV, SpecVisit, IP);
                 R.Time.BjdVisit = toc(T0);
                 R.Nvisit = numel(TV.ingestion_time_jd);
+                logMissing(Log, DataDir, 'src_visit', "ID_COADD", Missing);
+                perfLog(Perf, sprintf('convertVisit rows=%d', R.Nvisit), R.Time.ConvertVisit);
+                perfLog(Perf, sprintf('bjdVisit rows=%d', R.Nvisit), R.Time.BjdVisit);
             end
             if NeedProc
                 T0 = tic;
-                [CatP, HeadP] = readEpochCatalogs(DataDir, Args);
+                [CatP, HeadP, Source] = readEpochCatalogs(DataDir, Args);
                 R.Time.ReadProc = toc(T0);
+                perfLog(Perf, sprintf('readProc source=%s catalogs=%d', Source, numel(CatP)), R.Time.ReadProc);
                 if isempty(CatP)
                     error('insertArchiveSourceCatalogs2DB:noProc', 'no epoch catalogues');
                 end
                 T0 = tic;
-                TP = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
+                [TP, Missing] = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
                 R.Time.ConvertProc = toc(T0);
                 T0 = tic;
                 TP = addBarycentric(TP, SpecProc, IP);
                 R.Time.BjdProc = toc(T0);
                 R.Nproc = numel(TP.ingestion_time_jd);
+                logMissing(Log, DataDir, 'src_proc', "ID_PROC", Missing);
+                perfLog(Perf, sprintf('convertProc rows=%d', R.Nproc), R.Time.ConvertProc);
+                perfLog(Perf, sprintf('bjdProc rows=%d', R.Nproc), R.Time.BjdProc);
             end
         catch ME
+            perfLog(Perf, sprintf('visitEnd readError %s %s', DataDir, ME.message), toc(TVisit));
             Log(LogLevel.Warning, 'skipped %s: %s%s', DataDir, strtrim(ME.message), errWhere(ME));
             R.Status = "read error: " + strtrim(ME.message) + errWhere(ME);
             Result(end+1) = R; %#ok<AGROW>
@@ -251,10 +335,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                     T0 = tic;
                     DB.insert(InfoVisit.TableName, TV, SchemaVisit);
                     R.Time.InsertVisit = toc(T0);
+                    perfLog(Perf, sprintf('insertVisit rows=%d rowsPerSec=%.0f', R.Nvisit, rowRate(R.Nvisit, R.Time.InsertVisit)), R.Time.InsertVisit);
                     if Args.StampStatus
                         T0 = tic;
                         appendStamp(DataDir, Args.StampFile, Args.StatusStampVisit, Args.RemoteUser);
                         R.Time.Stamp = toc(T0);
+                        perfLog(Perf, 'stampVisit', R.Time.Stamp);
                         Log(LogLevel.Verbose, 'stamped %s: %s', DataDir, Args.StatusStampVisit);
                     end
                 end
@@ -262,28 +348,33 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                     T0 = tic;
                     DB.insert(InfoProc.TableName, TP, SchemaProc);
                     R.Time.InsertProc = toc(T0);
+                    perfLog(Perf, sprintf('insertProc rows=%d rowsPerSec=%.0f', R.Nproc, rowRate(R.Nproc, R.Time.InsertProc)), R.Time.InsertProc);
                     if Args.StampStatus
                         T0 = tic;
                         appendStamp(DataDir, Args.StampFile, Args.StatusStampProc, Args.RemoteUser);
                         R.Time.Stamp = R.Time.Stamp + toc(T0);
+                        perfLog(Perf, 'stampProc', toc(T0));
                         Log(LogLevel.Verbose, 'stamped %s: %s', DataDir, Args.StatusStampProc);
                     end
                 end
             catch ME
                 Log(LogLevel.Error, 'stopped at %s: %s%s', DataDir, strtrim(ME.message), errWhere(ME));
-                logSummary(Log, Result, Count, toc(TRun), Args.Logger);
+                perfLog(Perf, sprintf('visitEnd dbError %s %s', DataDir, ME.message), toc(TVisit));
+                logSummary(Log, Perf, Result, Count, toc(TRun), Args.Logger);
                 rethrow(ME)
             end
             R.Status = "injected";
         end
         Log(LogLevel.Info, ['%s %s: %d coadd, %d epoch rows; read %.2f+%.2f s, convert %.2f+%.2f s, bjd %.2f+%.2f s, ' ...
-            'insert %.2f+%.2f s, stamp %.2f s'], R.Status, DataDir, R.Nvisit, R.Nproc, R.Time.ReadVisit, R.Time.ReadProc, ...
-            R.Time.ConvertVisit, R.Time.ConvertProc, R.Time.BjdVisit, R.Time.BjdProc, ...
-            R.Time.InsertVisit, R.Time.InsertProc, R.Time.Stamp);
+            'insert %.2f+%.2f s (%.0f+%.0f rows/s), stamp %.2f s, total %.2f s'], R.Status, DataDir, R.Nvisit, R.Nproc, ...
+            R.Time.ReadVisit, R.Time.ReadProc, R.Time.ConvertVisit, R.Time.ConvertProc, R.Time.BjdVisit, R.Time.BjdProc, ...
+            R.Time.InsertVisit, R.Time.InsertProc, rowRate(R.Nvisit, R.Time.InsertVisit), rowRate(R.Nproc, R.Time.InsertProc), ...
+            R.Time.Stamp, toc(TVisit));
+        perfLog(Perf, sprintf('visitEnd %s %s', R.Status, DataDir), toc(TVisit));
         Result(end+1) = R; %#ok<AGROW>
         Ndone = Ndone + 1;
     end
-    logSummary(Log, Result, Count, toc(TRun), Args.Logger);
+    logSummary(Log, Perf, Result, Count, toc(TRun), Args.Logger);
 
     if ~Args.DryRun
         DB.delete;
@@ -292,13 +383,76 @@ end
 
 % internal functions
 
-function logSummary(Log, Result, Count, Seconds, Logger)
+function DB = openDb(Args, Pwd)
+    % ClickHouse client of the requested connector
+    if strcmpi(Args.DbConnector, "http")
+        DB = db.http.ClickHouseHttpClient(Args.DbHost, Args.DbPort, Args.DbUser, Pwd);
+    else
+        DB = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, Args.DbUser, Pwd, Args.ConnectorOpts);
+    end
+end
+
+function perfStart(Perf, FnName)
+    % Banner of a run in the performance log
+    if ~Perf
+        return
+    end
+    try
+        pipeline.last.insertDB.perf.perfLogRunBanner(FnName);
+    catch ME
+        warning('insertArchiveSourceCatalogs2DB:perfLog', 'Performance log not written: %s', ME.message);
+    end
+end
+
+function perfLog(Perf, Message, Seconds)
+    % One line of the performance log; never stops the ingestion
+    if ~Perf
+        return
+    end
+    Message = ['insertArchiveSourceCatalogs2DB ' regexprep(strtrim(char(Message)), '\s*\n\s*', ' / ')];
+    try
+        if nargin < 3
+            pipeline.last.insertDB.perf.perfLog(Message);
+        else
+            pipeline.last.insertDB.perf.perfLog(Message, Seconds);
+        end
+    catch ME
+        warning('insertArchiveSourceCatalogs2DB:perfLog', 'Performance log not written: %s', ME.message);
+    end
+end
+
+function Rate = rowRate(Nrow, Seconds)
+    % Rows per second, 0 if nothing was timed
+    Rate = 0;
+    if Seconds > 0
+        Rate = Nrow ./ Seconds;
+    end
+end
+
+function logMissing(Log, DataDir, TableName, IdKey, Missing)
+    % Report the values that were filled with defaults while converting a visit
+    if ~isempty(Missing.Columns)
+        Log(LogLevel.Warning, '%s %s: catalogue column(s) missing in some catalogs, filled with defaults: %s', ...
+            DataDir, TableName, strjoin(Missing.Columns + " (" + string(Missing.Ncat) + ")", ', '));
+    end
+    if Missing.NoId > 0
+        Log(LogLevel.Warning, '%s %s: %d catalog(s) without %s, rows get ID 0', DataDir, TableName, Missing.NoId, IdKey);
+    end
+    if Missing.NoJd > 0
+        Log(LogLevel.Warning, '%s %s: %d catalog(s) without MIDJD, rows get jd NaN', DataDir, TableName, Missing.NoJd);
+    end
+end
+
+function logSummary(Log, Perf, Result, Count, Seconds, Logger)
     % Log the totals of the run, and send them to the ClickHouse log at once
     St = string({Result.Status});
     Ok = ismember(St, ["injected", "dry run"]);
     Log(LogLevel.Info, 'end: %d visits injected, %d dry run, %d skipped (read errors), %d without .status, %d transfer not finished, %d done before; %d coadd + %d epoch rows; %.1f s', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, Count.Already, ...
         sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc]), Seconds);
+    perfLog(Perf, sprintf('SUMMARY injected=%d dryRun=%d readError=%d noStatus=%d notTransferred=%d already=%d visitRows=%d procRows=%d', ...
+        sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, ...
+        Count.Already, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc])), Seconds);
     if ~isempty(Logger) && ~isempty(Logger.ChLog)
         Logger.ChLog.flush();
     end
@@ -362,10 +516,13 @@ function [Cat, Head] = readFitsCatalogs(DataDir, Template, HDU)
     Head  = AstroHeader(Files, HDU);
 end
 
-function [Cat, Head] = readEpochCatalogs(DataDir, Args)
+function [Cat, Head, Source] = readEpochCatalogs(DataDir, Args)
     % Read the epoch catalogues and headers of a visit: from the proc_Cat/proc_Head
-    % MAT files if there are such, else from the proc_Cat FITS files
+    % MAT files if there are such, else from the proc_Cat FITS files.
+    % Source is "mat" or "fits".
+    Source = "mat";
     if isempty(dir(fullfile(DataDir, Args.ProcHeadMat))) || isempty(dir(fullfile(DataDir, Args.ProcCatMat)))
+        Source = "fits";
         [Cat, Head] = readFitsCatalogs(DataDir, Args.ProcTemplate, Args.HeadHDU);
     else
         [Cat, Head] = pipeline.last.load.loadEpochCatMat(DataDir, 'Read',"both", ...
@@ -375,9 +532,12 @@ function [Cat, Head] = readEpochCatalogs(DataDir, Args)
     end
 end
 
-function T = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, JDnow)
+function [T, Missing] = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, JDnow)
     % Concatenate the catalogues into a struct of column arrays, as selected and typed in Spec,
-    % and add the computed columns (except bjd and baryvel)
+    % and add the computed columns (except bjd and baryvel).
+    % Missing reports what was filled with defaults, among the catalogs with rows:
+    % .Columns (catalogue column names) and .Ncat (in how many catalogs each),
+    % .NoId and .NoJd (catalogs without the ID or MIDJD header value).
     Ncat  = numel(Cat);
     Nrow  = arrayfun(@(C) size(C.Catalog, 1), Cat(:));
     Ntot  = sum(Nrow);
@@ -388,6 +548,7 @@ function T = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, JDnow)
     end
     ID  = zeros(Ncat, 1, 'uint64');
     JD  = nan(Ncat, 1);
+    Nabsent = zeros(numel(IsCat), 1);
     Pos = 0;
     for Ic = 1:Ncat
         if Nrow(Ic) == 0
@@ -399,6 +560,7 @@ function T = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, JDnow)
             Data = table2array(Data);
         end
         [Found, Ind] = ismember(lower(Spec.Keyword(IsCat)), lower(string(Cat(Ic).ColNames)));
+        Nabsent = Nabsent + ~Found(:);
         for Ik = find(Found(:))'
             Icol = IsCat(Ik);
             T.(Spec.Column(Icol))(Rows) = castColumn(Data(:, Ind(Ik)), Spec.Type(Icol));
@@ -410,6 +572,9 @@ function T = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, JDnow)
         end
         Pos = Pos + Nrow(Ic);
     end
+    Used    = Nrow > 0;
+    Missing = struct('Columns',reshape(Spec.Keyword(IsCat(Nabsent > 0)), [], 1), 'Ncat',Nabsent(Nabsent > 0), ...
+                     'NoId',sum(ID(Used) == 0), 'NoJd',sum(isnan(JD(Used))));
     if isfield(T, IdCol)
         T.(IdCol) = repelem(ID, Nrow);
     end

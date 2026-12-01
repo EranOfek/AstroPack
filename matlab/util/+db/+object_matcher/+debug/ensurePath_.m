@@ -1,7 +1,7 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : AstroPack
-% File        : db.sources.debug.ensurePath_.m
+% File        : db.object_matcher.debug.ensurePath_.m
 % Author      : Chen Tishler
 % Created     : 07/09/2026
 % Updated     : 09/09/2026
@@ -15,7 +15,7 @@ function ensurePath_()
 %   No-op when ASTROPACK_PATH is unset (caller must have run startup).
 %
 % Example:
-%   db.sources.debug.ensurePath_();
+%   db.object_matcher.debug.ensurePath_();
 
     astroPath = getenv('ASTROPACK_PATH');
     if isempty(astroPath)

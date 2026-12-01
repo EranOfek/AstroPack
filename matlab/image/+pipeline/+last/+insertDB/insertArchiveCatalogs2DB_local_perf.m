@@ -30,7 +30,7 @@ function insertArchiveCatalogs2DB_local_perf(RootDir, FileNameTemplate, Args)
 
     Columns = db.util.read_xls2tableFormat(Args.Template, 'Sheet', 'Sources', ...
         'TableName', Args.DbTable);
-    Client = db.sources.SourcesClientLocal('DataDir', Args.DataDir, 'JobsDir', Args.JobsDir);
+    Client = db.object_matcher.FileDropClient('DataDir', Args.DataDir, 'JobsDir', Args.JobsDir);
     Client.Verbose = Args.Verbose;
     Client.Perf = true;
 
@@ -63,8 +63,8 @@ function insertArchiveCatalogs2DB_local_perf(RootDir, FileNameTemplate, Args)
         try
             StatusText = fileread('.status');
             Injected = contains(StatusText, "injected into the proc catalog DB") ...
-                | contains(StatusText, "injected into the proc catalog DB via SourcesClient") ...
-                | contains(StatusText, "injected into the proc catalog DB via SourcesClientLocal");
+                | contains(StatusText, "injected into the proc catalog DB via ApiClient") ...
+                | contains(StatusText, "injected into the proc catalog DB via FileDropClient");
         catch
             cd(Dir);
             continue
@@ -132,7 +132,7 @@ function insertArchiveCatalogs2DB_local_perf(RootDir, FileNameTemplate, Args)
         StatusSec = 0;
         if Args.UpdateStatus
             StT0 = tic;
-            UpdateStatus = sprintf(['su %s -c "echo ''%s injected into the proc catalog DB via SourcesClientLocal'' >> %s/.status"'], ...
+            UpdateStatus = sprintf(['su %s -c "echo ''%s injected into the proc catalog DB via FileDropClient'' >> %s/.status"'], ...
                 Args.RemoteUser, tools.timeStamp.getTimeStamp, DataDir);
             system(UpdateStatus);
             StatusSec = toc(StT0);

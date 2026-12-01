@@ -25,6 +25,7 @@ Measurement entry points: `+perf/*_perf.m` clones and host wrappers under `scrip
 
 ## Related docs
 
+- [HANDOFF_euclid.md](HANDOFF_euclid.md) -- table-design ingest: current state, tests on euclid, open items
 - [changes.md](changes.md) -- what was added and why
 - [logging.md](logging.md) -- `perfLog` format and flags
 - [hosts_and_matlab.md](hosts_and_matlab.md) -- WRX80 vs euclid, R2025b, wrapper scripts

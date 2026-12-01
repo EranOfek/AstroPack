@@ -1,7 +1,7 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : AstroPack
-% File        : db.sources.debug.debugOutboxStatus_.m
+% File        : db.object_matcher.debug.debugOutboxStatus_.m
 % Author      : Chen Tishler
 % Created     : 07/09/2026
 % Updated     : 09/09/2026
@@ -12,13 +12,13 @@ function summary = debugOutboxStatus_(logFile)
 %DEBUGOUTBOXSTATUS_  Print and return outbox pending/failed counts and paths.
 %
 % Example:
-%   s = db.sources.debug.debugOutboxStatus_(logFile);
+%   s = db.object_matcher.debug.debugOutboxStatus_(logFile);
 
     arguments
         logFile (1,:) char = ''
     end
 
-    C = db.sources.debug.debugConstants_();
+    C = db.object_matcher.debug.debugConstants_();
     dataRoot = tools.os.getAstroPackDataPath();
     summary = struct();
     summary.pendingRoot = fullfile(dataRoot, 'sources', 'outbox', 'pending');
@@ -42,18 +42,18 @@ function summary = debugOutboxStatus_(logFile)
         summary.failedCount = numel(summary.failedNames);
     end
 
-    db.sources.debug.debug_log('info', sprintf('outbox pending: %s', summary.pendingRoot), logFile);
-    db.sources.debug.debug_log('info', sprintf('outbox failed:  %s', summary.failedRoot), logFile);
-    db.sources.debug.debug_log('info', sprintf('pending folders: %d  failed folders: %d', ...
+    db.object_matcher.debug.debug_log('info', sprintf('outbox pending: %s', summary.pendingRoot), logFile);
+    db.object_matcher.debug.debug_log('info', sprintf('outbox failed:  %s', summary.failedRoot), logFile);
+    db.object_matcher.debug.debug_log('info', sprintf('pending folders: %d  failed folders: %d', ...
         summary.pendingCount, summary.failedCount), logFile);
 
     maxShow = C.OutboxPreviewMax;
     if summary.pendingCount > 0
         showNames = summary.pendingNames(1:min(maxShow, summary.pendingCount));
-        db.sources.debug.debug_log('info', sprintf('pending (up to %d): %s', ...
+        db.object_matcher.debug.debug_log('info', sprintf('pending (up to %d): %s', ...
             numel(showNames), strjoin(showNames, ', ')), logFile);
         if summary.pendingCount > maxShow
-            db.sources.debug.debug_log('info', sprintf('... and %d more pending folder(s)', ...
+            db.object_matcher.debug.debug_log('info', sprintf('... and %d more pending folder(s)', ...
                 summary.pendingCount - maxShow), logFile);
         end
     end

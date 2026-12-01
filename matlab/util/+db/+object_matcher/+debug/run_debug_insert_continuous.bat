@@ -22,10 +22,10 @@ echo MATLAB_ROOT=%MATLAB_ROOT%
 echo OM_BASE_URL=%OM_BASE_URL%
 if defined ASTROPACK_PATH echo ASTROPACK_PATH=%ASTROPACK_PATH%
 echo US_INTERVAL_SEC=%US_INTERVAL_SEC% US_ROWS=%US_ROWS% US_MAX_ROUNDS=%US_MAX_ROUNDS%
-echo Starting db.sources.debug.debug_insert_continuous...
+echo Starting db.object_matcher.debug.debug_insert_continuous...
 
 set "UTIL_PATH="
 if defined ASTROPACK_PATH set "UTIL_PATH=addpath(''%ASTROPACK_PATH%\matlab\util'');"
 
-"%MATLAB_EXE%" -batch "%UTIL_PATH% db.sources.debug.debug_insert_continuous('IntervalSec', %US_INTERVAL_SEC%, 'Rows', %US_ROWS%, 'MaxRounds', %US_MAX_ROUNDS%);"
+"%MATLAB_EXE%" -batch "%UTIL_PATH% db.object_matcher.debug.debug_insert_continuous('IntervalSec', %US_INTERVAL_SEC%, 'Rows', %US_ROWS%, 'MaxRounds', %US_MAX_ROUNDS%);"
 exit /b %ERRORLEVEL%

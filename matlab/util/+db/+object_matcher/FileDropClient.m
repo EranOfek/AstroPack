@@ -1,22 +1,26 @@
 %% SYNCED from astro-clickhouse — edit SoT, then re-run sync
 %==========================================================================
 % Project     : Object Matcher Service
-% File        : client_matlab/SourcesClientLocal.m
+% File        : client_matlab/FileDropClient.m
 % Author      : Chen Tishler
 % Created     : 21/10/2026
 % Updated     : 21/10/2026
 % Description : Local filedrop client for Object Matcher insert jobs (Route B).
 %==========================================================================
 
-classdef SourcesClientLocal < handle
-%SOURCESCLIENTLOCAL  Enqueue insert jobs on Euclid NVMe without HTTP.
+classdef FileDropClient < handle
+%FILEDROPCLIENT  Enqueue insert jobs on Euclid NVMe without HTTP.
 %
 %   Writes staged Parquet, incoming manifest, and pending job JSON matching
 %   object_matcher service/jobstore.py. Fire-and-forget: no waitJob or outbox.
 %
-%   client = db.sources.SourcesClientLocal();
+%   client = db.object_matcher.FileDropClient();
 %   resp = client.insertSources(tbl, 'RequestId', 'last-proc_src-visit1', ...
 %       'Domain', 'last', 'DetectionTable', 'last.proc_src', 'Family', 'proc');
+%
+%   resp.submit_status is 'submitted': the job is in the manager's pending
+%   folder. (resp.queued is also true here; unlike ApiClient it does not mean
+%   that the service is unreachable. Use submit_status.)
 %
 %   Environment: OM_DATA_DIR, OM_JOBS_DIR (optional OM pending via PendingDir).
 
@@ -36,8 +40,8 @@ classdef SourcesClientLocal < handle
 
 
     methods
-        function obj = SourcesClientLocal(varargin)
-            % SourcesClientLocal  Load paths from env and optional name-value args.
+        function obj = FileDropClient(varargin)
+            % FileDropClient  Load paths from env and optional name-value args.
             %
             %   Name-value: DataDir, JobsDir, PendingDir, Backend ('filedrop'|'shm').
 
@@ -50,11 +54,11 @@ classdef SourcesClientLocal < handle
 
             obj.backend_ = lower(strtrim(char(p.Results.Backend)));
             if strcmp(obj.backend_, 'shm')
-                error('SourcesClientLocal:BackendNotReady', ...
+                error('FileDropClient:BackendNotReady', ...
                     'Backend ''shm'' is not implemented yet; use ''filedrop''.');
             end
             if ~strcmp(obj.backend_, 'filedrop')
-                error('SourcesClientLocal:BadBackend', ...
+                error('FileDropClient:BadBackend', ...
                     'Backend must be ''filedrop'' or ''shm'' (got ''%s'')', obj.backend_);
             end
 
@@ -79,10 +83,10 @@ classdef SourcesClientLocal < handle
             p = obj.parseInsertParams_(varargin{:});
             reqId = char(p.Results.RequestId);
             if isempty(reqId)
-                error('SourcesClientLocal:MissingRequestId', 'RequestId is required');
+                error('FileDropClient:MissingRequestId', 'RequestId is required');
             end
             if ~isfile(pqPath)
-                error('SourcesClientLocal:FileNotFound', 'Parquet file not found: %s', pqPath);
+                error('FileDropClient:FileNotFound', 'Parquet file not found: %s', pqPath);
             end
 
             obj.ensureDirs_();
@@ -105,12 +109,12 @@ classdef SourcesClientLocal < handle
             p = obj.parseInsertParams_(varargin{:});
             reqId = char(p.Results.RequestId);
             if isempty(reqId)
-                error('SourcesClientLocal:MissingRequestId', 'RequestId is required');
+                error('FileDropClient:MissingRequestId', 'RequestId is required');
             end
             obj.ensureDirs_();
 
             prepT0 = tic;
-            uploadTable = db.sources.prepareTable(srcTable, p.Results.LowercaseColumns);
+            uploadTable = db.object_matcher.prepareTable(srcTable, p.Results.LowercaseColumns);
             prepareMs = toc(prepT0) * 1000.0;
             nRows = height(uploadTable);
 
@@ -152,11 +156,11 @@ classdef SourcesClientLocal < handle
             % ensureDirs_  Verify incoming and pending directories exist.
 
             if isempty(obj.data_dir_) || ~isfolder(obj.data_dir_)
-                error('SourcesClientLocal:MissingDataDir', ...
+                error('FileDropClient:MissingDataDir', ...
                     'OM_DATA_DIR / DataDir is missing or not a folder: %s', obj.data_dir_);
             end
             if isempty(obj.pending_dir_) || ~isfolder(obj.pending_dir_)
-                error('SourcesClientLocal:MissingPendingDir', ...
+                error('FileDropClient:MissingPendingDir', ...
                     'Pending jobs folder missing: %s', obj.pending_dir_);
             end
         end
@@ -228,7 +232,8 @@ classdef SourcesClientLocal < handle
                 'content_hash', contentHash, ...
                 'parquet_path', pqFinal, ...
                 'queued', true, ...
-                'rows', nRows);
+                'rows', nRows, ...
+                'submit_status', 'submitted');
             obj.log_(sprintf('enqueued job_id=%s request_id=%s', jobId, requestId));
         end
 
@@ -322,7 +327,7 @@ classdef SourcesClientLocal < handle
 
             fid = fopen(path, 'rb');
             if fid < 0
-                error('SourcesClientLocal:ReadFailed', 'Cannot read %s', path);
+                error('FileDropClient:ReadFailed', 'Cannot read %s', path);
             end
             data = fread(fid, inf, 'uint8=>uint8');
             fclose(fid);
@@ -341,7 +346,7 @@ classdef SourcesClientLocal < handle
             txt = jsonencode(payload);
             fid = fopen(tmpPath, 'w');
             if fid < 0
-                error('SourcesClientLocal:JsonWriteFailed', 'Cannot write %s', tmpPath);
+                error('FileDropClient:JsonWriteFailed', 'Cannot write %s', tmpPath);
             end
             fprintf(fid, '%s\n', txt);
             fclose(fid);
@@ -386,7 +391,7 @@ classdef SourcesClientLocal < handle
             else
                 writeMbps = 0;
             end
-            msg = sprintf(['SourcesClientLocal perf request_id=%s backend=%s rows=%d ' ...
+            msg = sprintf(['FileDropClient perf request_id=%s backend=%s rows=%d ' ...
                 'prepare_ms=%.0f write_ms=%.0f bytes=%d write_MBps=%.1f handoff_ms=%.0f total_ms=%.0f'], ...
                 char(requestId), timing.outcome, timing.rows, ...
                 timing.prepare_ms, timing.write_ms, timing.bytes, writeMbps, ...
@@ -415,7 +420,7 @@ classdef SourcesClientLocal < handle
                 return;
             end
             ts = datestr(now, 'yyyy-mm-dd HH:MM:SS.FFF');
-            line = sprintf('[%s] SourcesClientLocal: %s\n', ts, msg);
+            line = sprintf('[%s] FileDropClient: %s\n', ts, msg);
             if obj.Verbose || forcePrint
                 fprintf('%s', line);
             end
