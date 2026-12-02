@@ -41,4 +41,5 @@
 % VO.prep.prepSpefic_catsHTM.prep_gaiadr3_htm - SHORT DESCRIPTION HERE
 % VO.prep.prepSpefic_catsHTM.prep_gaiadre3_htm - SHORT DESCRIPTION HERE
 % VO.prep.prepSpefic_catsHTM.prep_unWISE_htm - SHORT DESCRIPTION HERE
+% VO.prep.addCatToMergedCat - Append the sources of one catsHTM catalog to the MergedCat catalog.
  help VO.prep.allFunList

@@ -1964,11 +1964,15 @@ classdef catsHTM
             % Package: @catsHTM
             % Description: Add sources to an existing catsHTM catalog. The
             %              source catalog at BaseDir is read but never
-            %              modified. All affected data files are copied
-            %              from BaseDir to OutDir, then their HTM cell
-            %              datasets are rewritten with the new sources
-            %              merged in. The index file is rewritten in full
-            %              with updated Nsrc values.
+            %              modified. Every affected data file is written
+            %              fresh in OutDir: the cells that receive new
+            %              sources are rewritten (sorted, new _Ind), the
+            %              other cells of the file are copied verbatim.
+            %              The index file is a copy of the source index
+            %              with the Nsrc column updated.
+            %              Scales to full-sky inputs (sources are
+            %              assigned to cells in one vectorized pass and
+            %              each data file is written once).
             %
             %              Intended for catalogs on read-only mounts
             %              (e.g., /euclid/catsHTM): the modified files in
@@ -2004,16 +2008,27 @@ classdef catsHTM
             %                              Default 0 (no dedup).
             %                       'OnDuplicate'     - 'error'|'skip'|'replace'.
             %                              Default 'error'.
+            %                       'SkipExisting'    - Resume an interrupted run: a
+            %                              data file already in OutDir is
+            %                              taken as done (files are
+            %                              completed via <file>.part + move)
+            %                              and only its cell sizes are read
+            %                              for the index. Default false.
             %                       'DryRun'          - List affected files without
             %                              writing. Default false.
-            %                       'Verbose'         - Print progress. Default false.
+            %                       'Verbose'         - Print per-file progress.
+            %                              Default false.
             % Output : - Result struct with fields:
             %            .OutDir          - target directory
             %            .ModifiedFiles   - cellstr of files written in OutDir
             %                               (relative to OutDir)
             %            .CellsTouched    - number of HTM cells modified
             %            .SourcesAdded    - number of new rows inserted
+            %                               (for resumed files: net change
+            %                               in the cell sizes)
             %            .SourcesSkipped  - number rejected by dedup
+            %            .FilesSkipped    - data files taken from an earlier
+            %                               run (SkipExisting)
             % Author : Dana Kovaleva (May 2026)
             % Example:
             %   AC = AstroCatalog;
@@ -2033,6 +2048,7 @@ classdef catsHTM
                 Args.NfilesInHDF          (1,1) double  = 100
                 Args.DuplicateRadius      (1,1) double  = 0
                 Args.OnDuplicate          (1,:) char    {mustBeMember(Args.OnDuplicate,{'error','skip','replace'})} = 'error'
+                Args.SkipExisting         (1,1) logical = false
                 Args.DryRun               (1,1) logical = false
                 Args.Verbose              (1,1) logical = false
             end
@@ -2079,118 +2095,154 @@ classdef catsHTM
             HTM     = celestial.htm.htm_build(Level);
 
             % --- Find target HTM cell for each new source -----------
-            CellPerRow = zeros(Nnew, 1);
-            for Inew = 1:Nnew
-                CellPerRow(Inew) = celestial.htm.htm_search_point(HTM, NewMat(Inew, [1 2]));
+            CellPerRow = catsHTM.htm_cell_of_points(HTM, NewMat(:, [1 2]));
+            if any(isnan(CellPerRow))
+                error('catsHTM:addSource:NoCell', ...
+                    '%d source(s) could not be assigned to an HTM cell.', sum(isnan(CellPerRow)));
             end
-            [UCells, ~, GroupIdx] = unique(CellPerRow);
-            Ngroup = numel(UCells);
 
-            ModifiedFiles  = {};
+            % --- Group rows by data file, then by cell (sorted runs) -
+            [CellPerRow, Isort] = sort(CellPerRow);
+            NewMat    = NewMat(Isort, :);
+            FileID    = floor(CellPerRow ./ Args.NfilesInHDF);
+            FileStart = [find([true; diff(FileID) ~= 0]); Nnew + 1];
+            Nfile     = numel(FileStart) - 1;
+
             DirtyFiles     = containers.Map('KeyType','char','ValueType','any');
             DirtyCells     = false(Nhtm, 1);
-            NewNsrc        = DataHTM(:, 13);
+            OldNsrc        = DataHTM(:, 13);
+            NewNsrc        = OldNsrc;
             SourcesAdded   = 0;
             SourcesSkipped = 0;
+            FilesSkipped   = 0;
+            T0             = tic;
 
-            for Igroup = 1:Ngroup
-                CellID = UCells(Igroup);
-                Rows   = NewMat(GroupIdx == Igroup, :);
+            for Ifile = 1:Nfile
+                RowsF  = (FileStart(Ifile):FileStart(Ifile+1)-1).';
+                CellsF = CellPerRow(RowsF);
+                MatF   = NewMat(RowsF, :);
+                [DataFileName, ~] = catsHTM.get_file_var_from_htmid(CatName, CellsF(1), Args.NfilesInHDF);
+                SrcFile  = fullfile(SrcDir, DataFileName);
+                DstFile  = fullfile(DstDir, DataFileName);
+                WorkFile = [DstFile '.part'];
 
-                [DataFileName, DataSetName] = ...
-                    catsHTM.get_file_var_from_htmid(CatName, CellID, Args.NfilesInHDF);
-                SrcFile = fullfile(SrcDir, DataFileName);
-                DstFile = fullfile(DstDir, DataFileName);
-
-                % Existing rows for this cell (if any)
-                Existing = zeros(0, Ncol);
+                SrcNames = {};
                 if isfile(SrcFile)
-                    try
-                        Existing = HDF5.load(SrcFile, ['/' DataSetName]);
-                    catch
-                        Existing = zeros(0, Ncol);
-                    end
+                    InfoS    = h5info(SrcFile);
+                    SrcNames = {InfoS.Datasets.Name};
                 end
 
-                % Optional duplicate check
-                if Args.DuplicateRadius > 0 && ~isempty(Existing)
-                    DupRadRad = Args.DuplicateRadius ./ (3600 .* RAD);
-                    KeepRow = true(size(Rows,1), 1);
-                    for Irow = 1:size(Rows,1)
-                        D = celestial.coo.sphere_dist_fast( ...
-                            Rows(Irow,1), Rows(Irow,2), ...
-                            Existing(:,1), Existing(:,2));
-                        IsDup = any(D <= DupRadRad);
-                        if IsDup
-                            switch Args.OnDuplicate
-                                case 'error'
-                                    error('catsHTM:addSource:Duplicate', ...
-                                        ['Source at RA=%g, Dec=%g (rad) matches an ', ...
-                                         'existing row in HTM cell %d within %g arcsec.'], ...
-                                        Rows(Irow,1), Rows(Irow,2), CellID, Args.DuplicateRadius);
-                                case 'skip'
-                                    KeepRow(Irow) = false;
-                                    SourcesSkipped = SourcesSkipped + 1;
-                                case 'replace'
-                                    Existing(D <= DupRadRad, :) = [];
+                CellStart = [find([true; diff(CellsF) ~= 0]); numel(CellsF) + 1];
+                NcellF    = numel(CellStart) - 1;
+
+                if Args.SkipExisting && ~Args.DryRun && isfile(DstFile)
+                    % Written by an earlier run (files are completed via
+                    % .part + move): take the cell sizes from it.
+                    InfoD  = h5info(DstFile);
+                    NamesD = {InfoD.Datasets.Name};
+                    for Ic = 1:NcellF
+                        CellID = CellsF(CellStart(Ic));
+                        [~, DataSetName] = catsHTM.get_file_var_from_htmid(CatName, CellID, Args.NfilesInHDF);
+                        Id = find(strcmp(NamesD, DataSetName), 1);
+                        if ~isempty(Id)
+                            Old = double(OldNsrc(CellID));
+                            if isnan(Old)
+                                Old = 0;   % empty leaf cells may hold NaN
                             end
+                            NewNsrc(CellID)    = InfoD.Datasets(Id).Dataspace.Size(1);
+                            DirtyCells(CellID) = double(NewNsrc(CellID)) ~= Old;
+                            SourcesAdded       = SourcesAdded + double(NewNsrc(CellID)) - Old;
                         end
                     end
-                    Rows = Rows(KeepRow, :);
-                end
-
-                if isempty(Rows)
-                    continue;
-                end
-
-                Combined = [Existing; Rows];
-                Combined = sortrows(Combined, Args.SortCol);
-
-                if Args.DryRun
                     DirtyFiles(DstFile) = true;
-                    DirtyCells(CellID)  = true;
-                    NewNsrc(CellID)     = size(Combined, 1);
-                    SourcesAdded        = SourcesAdded + size(Rows, 1);
-                    if Args.Verbose
-                        fprintf('  [dry-run] cell %d: %d -> %d rows in %s\n', ...
-                            CellID, size(Existing,1), size(Combined,1), DataFileName);
+                    FilesSkipped = FilesSkipped + 1;
+                else
+                    if ~Args.DryRun && isfile(WorkFile)
+                        delete(WorkFile);
                     end
-                    continue;
-                end
+                    TouchedNames = {};
+                    for Ic = 1:NcellF
+                        CellID = CellsF(CellStart(Ic));
+                        Rows   = MatF(CellStart(Ic):CellStart(Ic+1)-1, :);
+                        [~, DataSetName] = catsHTM.get_file_var_from_htmid(CatName, CellID, Args.NfilesInHDF);
 
-                % Copy data file from BaseDir on first touch (preserves
-                % the other 99 cells in the same file)
-                if ~DirtyFiles.isKey(DstFile)
-                    if isfile(SrcFile)
-                        copyfile(SrcFile, DstFile);
+                        % Existing rows for this cell (if any)
+                        Existing = zeros(0, Ncol);
+                        if any(strcmp(SrcNames, DataSetName))
+                            Existing = HDF5.load(SrcFile, ['/' DataSetName]);
+                        end
+
+                        % Optional duplicate check
+                        if Args.DuplicateRadius > 0 && ~isempty(Existing)
+                            DupRadRad = Args.DuplicateRadius ./ (3600 .* RAD);
+                            KeepRow = true(size(Rows,1), 1);
+                            for Irow = 1:size(Rows,1)
+                                D = celestial.coo.sphere_dist_fast( ...
+                                    Rows(Irow,1), Rows(Irow,2), ...
+                                    Existing(:,1), Existing(:,2));
+                                IsDup = any(D <= DupRadRad);
+                                if IsDup
+                                    switch Args.OnDuplicate
+                                        case 'error'
+                                            error('catsHTM:addSource:Duplicate', ...
+                                                ['Source at RA=%g, Dec=%g (rad) matches an ', ...
+                                                 'existing row in HTM cell %d within %g arcsec.'], ...
+                                                Rows(Irow,1), Rows(Irow,2), CellID, Args.DuplicateRadius);
+                                        case 'skip'
+                                            KeepRow(Irow) = false;
+                                            SourcesSkipped = SourcesSkipped + 1;
+                                        case 'replace'
+                                            Existing(D <= DupRadRad, :) = [];
+                                    end
+                                end
+                            end
+                            Rows = Rows(KeepRow, :);
+                        end
+
+                        if ~isempty(Rows)
+                            Combined = sortrows([Existing; Rows], Args.SortCol);
+                            if ~Args.DryRun
+                                catsHTM.save_cat(WorkFile, DataSetName, Combined, Args.SortCol, Args.StepRows);
+                            end
+                            TouchedNames       = [TouchedNames, {DataSetName, [DataSetName '_Ind']}]; %#ok<AGROW>
+                            DirtyCells(CellID) = true;
+                            NewNsrc(CellID)    = size(Combined, 1);
+                            SourcesAdded       = SourcesAdded + size(Rows, 1);
+                        end
                     end
-                    DirtyFiles(DstFile) = true;
+
+                    if ~isempty(TouchedNames)
+                        if ~Args.DryRun
+                            % the other cells of this file are copied verbatim
+                            catsHTM.copy_datasets(SrcFile, WorkFile, setdiff(SrcNames, TouchedNames, 'stable'));
+                            movefile(WorkFile, DstFile, 'f');
+                        end
+                        DirtyFiles(DstFile) = true;
+                    end
                 end
-
-                % Replace dataset and its companion _Ind in the local copy
-                catsHTM.delete_dataset(DstFile, ['/' DataSetName]);
-                catsHTM.delete_dataset(DstFile, ['/' DataSetName '_Ind']);
-                catsHTM.save_cat(DstFile, DataSetName, Combined, Args.SortCol, Args.StepRows);
-
-                DirtyCells(CellID) = true;
-                NewNsrc(CellID)    = size(Combined, 1);
-                SourcesAdded       = SourcesAdded + size(Rows, 1);
 
                 if Args.Verbose
-                    fprintf('  cell %d: %d -> %d rows in %s\n', ...
-                        CellID, size(Existing,1), size(Combined,1), DataFileName);
+                    fprintf('  [%d/%d] %s: %d cell(s), %d new row(s), %.0f s elapsed%s\n', ...
+                        Ifile, Nfile, DataFileName, NcellF, numel(RowsF), toc(T0), ...
+                        repmat(' (dry-run)', 1, double(Args.DryRun)));
                 end
             end
 
-            % --- Rewrite index file in OutDir with updated Nsrc -----
+            % --- Write index file in OutDir with updated Nsrc --------
+            % (copy of the source index; only the Nsrc column changes)
             DstIndex = fullfile(DstDir, IndexFileName);
             if any(DirtyCells)
                 if ~Args.DryRun
                     if isfile(DstIndex)
                         delete(DstIndex);
                     end
-                    DataHTM(:, 13) = NewNsrc;
-                    HDF5.save(single(DataHTM), DstIndex, IndexVarName);
+                    copyfile(SrcIndex, DstIndex);
+                    fileattrib(DstIndex, '+w');
+                    IndexDataset = IndexVarName;
+                    if ~startsWith(IndexDataset, '/')
+                        IndexDataset = ['/' IndexDataset];
+                    end
+                    h5write(DstIndex, IndexDataset, cast(NewNsrc, class(DataHTM)), [1 13], [Nhtm 1]);
                 end
                 DirtyFiles(DstIndex) = true;
             end
@@ -2207,16 +2259,14 @@ classdef catsHTM
                 'ModifiedFiles',  {ModifiedFiles}, ...
                 'CellsTouched',   sum(DirtyCells), ...
                 'SourcesAdded',   SourcesAdded, ...
-                'SourcesSkipped', SourcesSkipped);
+                'SourcesSkipped', SourcesSkipped, ...
+                'FilesSkipped',   FilesSkipped);
 
             if Args.Verbose
-                fprintf('addSource: %d source(s) added across %d cell(s)%s\n', ...
-                    SourcesAdded, sum(DirtyCells), ...
+                fprintf('addSource: %d source(s) added across %d cell(s), %d file(s) (%d resumed)%s\n', ...
+                    SourcesAdded, sum(DirtyCells), numel(ModifiedFiles), FilesSkipped, ...
                     repmat(' (dry-run)', 1, double(Args.DryRun)));
-                fprintf('  Files written under %s:\n', OutDir);
-                for If = 1:numel(ModifiedFiles)
-                    fprintf('    %s\n', ModifiedFiles{If});
-                end
+                fprintf('  Files written under %s\n', OutDir);
             end
         end
 
@@ -3230,6 +3280,83 @@ classdef catsHTM
                 Iy = find(strcmp(SrcNames, ColCell{2}), 1);
                 if ~isempty(Iy) && numel(CU) >= Iy && strcmpi(CU{Iy}, 'deg')
                     Mat(:, 2) = Mat(:, 2) .* (pi/180);
+                end
+            end
+        end
+
+
+        function CellID = htm_cell_of_points(HTM, Coo)
+            % Leaf HTM cell containing each position (vectorized descent).
+            % Input  : - HTM structure array from celestial.htm.htm_build.
+            %          - [RA, Dec] in radians, one row per position.
+            % Output : - Column vector of HTM indices (leaf level), NaN
+            %            for a position found in no cell. A position on
+            %            a cell edge goes to the first cell that contains
+            %            it, so every position gets exactly one cell.
+            % Author : Dana Kovaleva (Dec 2026)
+            % Example: HTM = celestial.htm.htm_build(5);
+            %          ID  = catsHTM.htm_cell_of_points(HTM, [1 0.5; 2 -0.3]);
+
+            Npt = size(Coo, 1);
+            CD  = zeros(Npt, 3);
+            [CD(:,1), CD(:,2), CD(:,3)] = celestial.coo.coo2cosined(Coo(:,1), Coo(:,2));
+
+            % level 1: the 8 root cells are HTM(1:8)
+            Node = nan(Npt, 1);
+            for Ir = 1:8
+                Left = find(isnan(Node));
+                if ~isempty(Left)
+                    In = celestial.htm.in_polysphere(CD(Left,:), HTM(Ir).cosd, 2);
+                    Node(Left(In)) = Ir;
+                end
+            end
+
+            % descend: positions are grouped by their current cell
+            HasSon = Npt > 0 && ~isempty(HTM(1).son);
+            while HasSon
+                Ok = find(~isnan(Node));
+                [SNode, Is] = sort(Node(Ok));
+                Ok    = Ok(Is);
+                Edges = [find([true; diff(SNode) ~= 0]); numel(SNode) + 1];
+                NewNode = nan(Npt, 1);
+                for Ig = 1:numel(Edges) - 1
+                    Left = Ok(Edges(Ig):Edges(Ig+1)-1);
+                    Sons = HTM(SNode(Edges(Ig))).son;
+                    for Is2 = 1:numel(Sons)
+                        if ~isempty(Left)
+                            In = celestial.htm.in_polysphere(CD(Left,:), HTM(Sons(Is2)).cosd, 2);
+                            NewNode(Left(In)) = Sons(Is2);
+                            Left = Left(~In);
+                        end
+                    end
+                end
+                Node   = NewNode;
+                First  = find(~isnan(Node), 1);
+                HasSon = ~isempty(First) && ~isempty(HTM(Node(First)).son);
+            end
+            CellID = Node;
+        end
+
+
+        function copy_datasets(SrcFile, DstFile, Names)
+            % Copy HDF5 datasets verbatim (data and attributes) between files.
+            % Input  : - Source HDF5 file name.
+            %          - Destination HDF5 file name (created if missing).
+            %          - Cellstr of dataset names (relative to the root).
+            % Author : Dana Kovaleva (Dec 2026)
+            % Example: catsHTM.copy_datasets('a.hdf5', 'b.hdf5', {'htm_010921','htm_010921_Ind'});
+
+            if ~isempty(Names)
+                FidS   = H5F.open(SrcFile, 'H5F_ACC_RDONLY', 'H5P_DEFAULT');
+                CloseS = onCleanup(@() H5F.close(FidS));
+                if isfile(DstFile)
+                    FidD = H5F.open(DstFile, 'H5F_ACC_RDWR', 'H5P_DEFAULT');
+                else
+                    FidD = H5F.create(DstFile, 'H5F_ACC_TRUNC', 'H5P_DEFAULT', 'H5P_DEFAULT');
+                end
+                CloseD = onCleanup(@() H5F.close(FidD));
+                for In = 1:numel(Names)
+                    H5O.copy(FidS, Names{In}, FidD, Names{In}, 'H5P_DEFAULT', 'H5P_DEFAULT');
                 end
             end
         end
