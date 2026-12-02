@@ -1,0 +1,262 @@
+{
+ "generated_by": "sql/pipeline1/tools/export_column_schema.py (do not edit)",
+ "table": "src_visit",
+ "family": "visit",
+ "image_id": "id_coadd",
+ "source_id": "id_visit_src",
+ "required": [
+  "ra",
+  "dec",
+  "jd"
+ ],
+ "matcher_columns": [
+  "id_object",
+  "ingestion_time"
+ ],
+ "columns": [
+  {
+   "name": "ra",
+   "type": "Float64"
+  },
+  {
+   "name": "dec",
+   "type": "Float64"
+  },
+  {
+   "name": "x",
+   "type": "Float32"
+  },
+  {
+   "name": "y",
+   "type": "Float32"
+  },
+  {
+   "name": "xfull",
+   "type": "Float32"
+  },
+  {
+   "name": "yfull",
+   "type": "Float32"
+  },
+  {
+   "name": "xpeak",
+   "type": "Float32"
+  },
+  {
+   "name": "ypeak",
+   "type": "Float32"
+  },
+  {
+   "name": "x1",
+   "type": "Float32"
+  },
+  {
+   "name": "y1",
+   "type": "Float32"
+  },
+  {
+   "name": "x2",
+   "type": "Float32"
+  },
+  {
+   "name": "y2",
+   "type": "Float32"
+  },
+  {
+   "name": "xy",
+   "type": "Float32"
+  },
+  {
+   "name": "flux_psf",
+   "type": "Float32"
+  },
+  {
+   "name": "mag_psf",
+   "type": "Float32"
+  },
+  {
+   "name": "magerr_psf",
+   "type": "Float32"
+  },
+  {
+   "name": "sn",
+   "type": "Float32"
+  },
+  {
+   "name": "psf_chi2dof",
+   "type": "Float32"
+  },
+  {
+   "name": "sn_1",
+   "type": "Float32"
+  },
+  {
+   "name": "sn_2",
+   "type": "Float32"
+  },
+  {
+   "name": "sn_iter1",
+   "type": "Float32"
+  },
+  {
+   "name": "miter",
+   "type": "UInt8"
+  },
+  {
+   "name": "flux_aper_1",
+   "type": "Float32"
+  },
+  {
+   "name": "flux_aper_2",
+   "type": "Float32"
+  },
+  {
+   "name": "flux_aper_3",
+   "type": "Float32"
+  },
+  {
+   "name": "flux_aper_4",
+   "type": "Float32"
+  },
+  {
+   "name": "fluxerr_aper_1",
+   "type": "Float32"
+  },
+  {
+   "name": "fluxerr_aper_2",
+   "type": "Float32"
+  },
+  {
+   "name": "fluxerr_aper_3",
+   "type": "Float32"
+  },
+  {
+   "name": "fluxerr_aper_4",
+   "type": "Float32"
+  },
+  {
+   "name": "mag_aper_1",
+   "type": "Float32"
+  },
+  {
+   "name": "mag_aper_2",
+   "type": "Float32"
+  },
+  {
+   "name": "mag_aper_3",
+   "type": "Float32"
+  },
+  {
+   "name": "mag_aper_4",
+   "type": "Float32"
+  },
+  {
+   "name": "magerr_aper_1",
+   "type": "Float32"
+  },
+  {
+   "name": "magerr_aper_2",
+   "type": "Float32"
+  },
+  {
+   "name": "magerr_aper_3",
+   "type": "Float32"
+  },
+  {
+   "name": "magerr_aper_4",
+   "type": "Float32"
+  },
+  {
+   "name": "back_im",
+   "type": "Float32"
+  },
+  {
+   "name": "var_im",
+   "type": "Float32"
+  },
+  {
+   "name": "back_annulus",
+   "type": "Float32"
+  },
+  {
+   "name": "std_annulus",
+   "type": "Float32"
+  },
+  {
+   "name": "flux_xypeak",
+   "type": "Float32"
+  },
+  {
+   "name": "ab_zp",
+   "type": "Float32"
+  },
+  {
+   "name": "airmass",
+   "type": "Float32"
+  },
+  {
+   "name": "bp_rp",
+   "type": "Float32"
+  },
+  {
+   "name": "flags",
+   "type": "UInt32"
+  },
+  {
+   "name": "is_primary",
+   "type": "UInt8"
+  },
+  {
+   "name": "mergedcatmask",
+   "type": "UInt32"
+  },
+  {
+   "name": "n_det",
+   "type": "UInt8"
+  },
+  {
+   "name": "distmp",
+   "type": "Float32"
+  },
+  {
+   "name": "upix_par",
+   "type": "UInt16"
+  },
+  {
+   "name": "upix_low",
+   "type": "UInt32"
+  },
+  {
+   "name": "upix_hig",
+   "type": "UInt64"
+  },
+  {
+   "name": "id_coadd",
+   "type": "UInt64"
+  },
+  {
+   "name": "id_visit_src",
+   "type": "UInt32"
+  },
+  {
+   "name": "jd",
+   "type": "Float64"
+  },
+  {
+   "name": "bjd",
+   "type": "Float64"
+  },
+  {
+   "name": "baryvel",
+   "type": "Float32"
+  },
+  {
+   "name": "ingestion_time_jd",
+   "type": "Float64"
+  },
+  {
+   "name": "poisson_bias_mag",
+   "type": "Float32"
+  }
+ ]
+}

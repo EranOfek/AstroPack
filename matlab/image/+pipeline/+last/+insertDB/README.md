@@ -16,6 +16,12 @@ Production reads the column lists from `config/` (see [config/README.md](config/
 discussions is for development only. Current state, tests on euclid and open items:
 [docs/HANDOFF_euclid.md](docs/HANDOFF_euclid.md).
 
+Sources are stored only through the object matcher: by default (`Route="matcher"`)
+`insertArchiveSourceCatalogs2DB` publishes each table to the matcher's folder queue
+(`db.object_matcher.MatcherQueueClient`, domain `MatcherDomain`, default `last1`), whose manager adds the object
+ids and inserts the rows. The manager must run on the same machine. `Route="db"` (the `Db*` arguments) inserts
+straight into ClickHouse and is for test databases.
+
 ## Package layout
 
 | Path | Role |

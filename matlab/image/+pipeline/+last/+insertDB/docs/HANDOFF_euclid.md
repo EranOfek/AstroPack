@@ -30,8 +30,10 @@ Rules for the work on euclid:
 `db.sources` is now `db.object_matcher`: `TableDumpClient` (new, primary on euclid), `FileDropClient`
 (was `SourcesClientLocal`), `ApiClient` (was `SourcesClient`). All reply with `resp.submit_status`.
 The source of truth is astro-clickhouse `python/services/object_matcher/client_matlab/`; see
-[the client README](../../../../../util/+db/+object_matcher/README.md). No ingest function of the
-`src_visit` / `src_proc` tables calls these clients yet.
+[the client README](../../../../../util/+db/+object_matcher/README.md).
+`insertArchiveSourceCatalogs2DB` sends the `src_visit` / `src_proc` tables through the object matcher by
+default (`Route="matcher"`, `MatcherQueueClient`); `Route="db"` is the direct ClickHouse insert, which any
+test with a `DbName` must ask for.
 
 ## What was tested, and where
 
@@ -98,7 +100,7 @@ for Table = ["src_visit", "src_proc"]
     Sql = regexprep(fileread(fullfile(Pkg, 'sql', char(Table + ".sql"))), ';\s*$', '');
     DB.query(string(strrep(Sql, 'last_test.', char(Db + "."))));
 end
-R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(Root, Opt{:}, 'DbName',char(Db), ...
+R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(Root, Opt{:}, 'Route',"db", 'DbName',char(Db), ...
         'DbPass',Pass, 'StampStatus',false, 'Logger',L);
 DB.query("SELECT count() AS n FROM " + Db + ".src_visit")
 DB.query("SELECT count() AS n FROM " + Db + ".src_proc")

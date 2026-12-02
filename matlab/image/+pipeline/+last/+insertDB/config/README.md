@@ -29,7 +29,7 @@ R = pipeline.last.insertDB.runInsertSourceCatalogsTest;
 
 It needs the INPOP ephemeris (`SolarSystem/INPOP`) and the Earth orientation
 tables (`SolarSystem/Time`) on the MATLAB path. On Windows there is no ClickHouse
-MEX: use `'DbConnector',"http"` (the runner does). When inserting from Windows,
+MEX: use `'Route',"db", 'DbConnector',"http"` (the runner does). When inserting from Windows,
 also give `'RemoteUser',''`, as the stamps cannot be written with `su`.
 
 ## Image tables (`image_visit`, `image_proc`)

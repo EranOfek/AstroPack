@@ -5,13 +5,15 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %     epoch catalogues, keeps and converts the columns selected in the
     %     table-design discussion #1411, adds the computed columns (id_coadd /
     %     id_proc, id_visit_src / id_proc_src, jd, bjd, baryvel,
-    %     ingestion_time_jd, poisson_bias_mag), inserts the rows and writes a stamp
+    %     ingestion_time_jd, poisson_bias_mag), sends the rows to the object matcher
+    %     (or inserts them, see 'Route') and writes a stamp
     %     line per table to the visit StampFile. The logic follows
     %     pipeline.last.insertDB.insertArchiveImageHeaders2DB.
     %     Stages: (1) load the column specifications, the ephemeris and, unless
-    %     DryRun, connect to the DB and check the table columns; (2) find the
-    %     visit dirs; (3) per visit: gate on .status and the stamps, read,
-    %     convert, add bjd/baryvel, insert, stamp; (4) log the totals.
+    %     DryRun, set up the matcher client (or connect to the DB) and check the
+    %     table columns; (2) find the visit dirs; (3) per visit: gate on .status
+    %     and the stamps, read, convert, add bjd/baryvel, send, stamp; (4) log
+    %     the totals.
     %     An error while reading a visit skips that visit; a DB or stamp error
     %     stops the run.
     %     - src_visit: the coadd catalogues (*coadd_Cat_1.fits), header from HDU 3
@@ -21,6 +23,18 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %     bjd and baryvel are computed for every source from jd, ra and dec
     %     (celestial.time.barycentricJD, jd in UTC, geocentric, as in
     %     imProc.db.insertCatalog); rows without ra/dec keep NaN.
+    %     With Route "matcher" (the default: sources are stored only through the
+    %     object matcher) the tables are not inserted from here: each one is
+    %     published as one matlab_table_dump batch into the folder queue of the
+    %     object matcher (db.object_matcher.MatcherQueueClient), whose manager adds
+    %     the object id, inserts the rows and answers; the run waits for the answer.
+    %     It needs no DB connection, and the manager of MatcherDomain must run on
+    %     this machine. A failed batch stops the run, like a DB error. The same
+    %     visit sent again is not answered "duplicate": ingestion_time_jd differs,
+    %     so the batch is rejected (BATCH_TAG_CONFLICT) and nothing is stored;
+    %     'MatcherBatchSuffix' sends it again on purpose, as new detections.
+    %     Route "db" inserts straight into ClickHouse, without object ids, for
+    %     tables that have no matcher columns (e.g. test databases).
     % Input  : - Root directory from where to inject the data.
     %          * ...,key,val,...
     %            'ProcDirTemplate' - Template of the visit dirs under RootDir. Default is '/proc/*'.
@@ -55,7 +69,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            'DbPass'          - DB password. If not empty, it is used instead of
     %                                the Passwords.yml entry (never logged). Default is "".
     %            'StatusStamp*'    - Stamp lines of the two tables. If empty,
-    %                                "Injected into <DbName>.src_visit" / ".src_proc". Default is "".
+    %                                "Injected into <DbName>.src_visit" / ".src_proc"
+    %                                (<MatcherDomain> instead of <DbName> with "matcher"). Default is "".
     %            'StampFile'       - File in the visit dir where the stamps are written and looked
     %                                for. Not .status: the daily last-backup --remove on the
     %                                nodes replaces the archive .status with the node's copy.
@@ -71,6 +86,21 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            'StampStatus'     - If false, insert without writing the stamps (for tests on
     %                                real archive dirs; a later run inserts the visits again). Default is true.
     %            'DryRun'          - If true, build the tables but do not insert or stamp. Default is false.
+    %            'Route'           - "matcher": publish to the object matcher folder queue
+    %                                (the Db* arguments are not used);
+    %                                "db": insert into ClickHouse (the Db* arguments).
+    %                                Default is "matcher".
+    %            'MatcherDomain'   - Matcher domain; it decides the target database. Default is 'last1'.
+    %            'MatcherQueue'    - "auto" (shared memory while it has room, else disk),
+    %                                "shm" or "disk". Default is "auto".
+    %            'MatcherTimeout'  - Seconds to wait for room in the queue, and then for the
+    %                                answer of each batch. Default is 600.
+    %            'MatcherBatchSuffix' - If not empty, "_<suffix>" is added to the batch ids
+    %                                (letters, digits, . _ -). The matcher then takes a visit
+    %                                it has already stored as new data: its detections are
+    %                                stored once more. Default is "".
+    %            'KeepTables'      - If true, also return .Visit and .Proc (the tables built)
+    %                                of an inserted visit. Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
     %            'Perf'            - If true, also write the time of every stage to
     %                                ~/matlab/log/last/insertArchive/insertDB_perf.log
@@ -83,10 +113,13 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc
     %            (numbers of rows), .Status, .Time (seconds per stage: ReadVisit, ReadProc,
     %            ConvertVisit, ConvertProc, BjdVisit, BjdProc, InsertVisit, InsertProc, Stamp),
-    %            and with DryRun also .Visit and .Proc (the tables built).
+    %            and with DryRun or KeepTables also .Visit and .Proc (the tables built).
+    %            With Route "matcher" .Matcher.Visit and .Matcher.Proc are the answers of
+    %            the manager (batch_id, status, n_rows, n_new, n_matched, n_unmatched, ...).
     % Author : A.M. Krassilchtchikov (2026 Oct)
     % Example: R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB('/bigdata3/projects/last/data/LAST.01.04.02/2026/10/20/', 'DryRun',true, 'MaxVisits',1);
-    %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Spec',1411, 'StampStatus',false)
+    %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Tables',"src_visit")
+    %          pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(RootDir, 'Route',"db", 'DbName','my_test_db', 'StampStatus',false)
 
     arguments
         RootDir                = '/mnt/marvin/LAST.01*/';
@@ -119,6 +152,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.TransferStamp     = "transfered";
         Args.StampStatus logical = true;
         Args.DryRun logical    = false;
+        Args.Route             = "matcher";
+        Args.MatcherDomain     = 'last1';
+        Args.MatcherQueue      = "auto";
+        Args.MatcherTimeout    = 600;
+        Args.MatcherBatchSuffix = "";
+        Args.KeepTables logical = false;
         Args.MaxVisits         = Inf;
         Args.Perf logical      = true;
         Args.Logger            = [];
@@ -133,6 +172,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     % which of the two tables this run fills
     DoVisit = ismember("src_visit", Args.Tables);
     DoProc  = ismember("src_proc",  Args.Tables);
+    % rows go to the object matcher queue instead of ClickHouse
+    UseMatcher = strcmpi(Args.Route, "matcher");
 
     % columns file of this package unless the caller chose another source
     if isempty(Args.Spec)
@@ -148,11 +189,18 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     end
 
     % default stamp lines
+    if UseMatcher
+        StampDb = string(Args.MatcherDomain);
+        Target  = sprintf('object matcher domain %s, queue %s', Args.MatcherDomain, Args.MatcherQueue);
+    else
+        StampDb = string(Args.DbName);
+        Target  = sprintf('%s:%d/%s (%s)', Args.DbHost, Args.DbPort, Args.DbName, Args.DbConnector);
+    end
     if strlength(Args.StatusStampVisit) == 0
-        Args.StatusStampVisit = "Injected into " + Args.DbName + ".src_visit";
+        Args.StatusStampVisit = "Injected into " + StampDb + ".src_visit";
     end
     if strlength(Args.StatusStampProc) == 0
-        Args.StatusStampProc  = "Injected into " + Args.DbName + ".src_proc";
+        Args.StatusStampProc  = "Injected into " + StampDb + ".src_proc";
     end
     % computed columns this function knows how to build
     Known   = ["id_coadd", "id_proc", "id_visit_src", "id_proc_src", "jd", "bjd", "baryvel", ...
@@ -162,14 +210,17 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.Logger = pipeline.last.insertDB.util.ingestLogger;
     end
     Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.util.ingestLog(Args.Logger, Level, [FnName ' ' Fmt], varargin{:});
-    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s:%d/%s (%s); spec %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
-        hostName, RootDir, Args.ProcDirTemplate, strjoin(Args.Tables, ','), Args.DbHost, Args.DbPort, Args.DbName, ...
-        Args.DbConnector, string(Args.Spec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
-    perfLog(Perf, sprintf('START RootDir=%s connector=%s db=%s:%d/%s DryRun=%d Version=%d MaxVisits=%g', ...
-        RootDir, Args.DbConnector, Args.DbHost, Args.DbPort, Args.DbName, Args.DryRun, Args.Version, Args.MaxVisits));
+    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s; spec %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
+        hostName, RootDir, Args.ProcDirTemplate, strjoin(Args.Tables, ','), Target, ...
+        string(Args.Spec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
+    perfLog(Perf, sprintf('START RootDir=%s route=%s target=%s DryRun=%d Version=%d MaxVisits=%g', ...
+        RootDir, Args.Route, Target, Args.DryRun, Args.Version, Args.MaxVisits));
 
     try
-        if ~ismember(lower(string(Args.DbConnector)), ["mex", "http"])
+        if ~ismember(lower(string(Args.Route)), ["db", "matcher"])
+            error('insertArchiveSourceCatalogs2DB:route', 'Unknown Route "%s" (db or matcher)', Args.Route);
+        end
+        if ~UseMatcher && ~ismember(lower(string(Args.DbConnector)), ["mex", "http"])
             error('insertArchiveSourceCatalogs2DB:connector', 'Unknown DbConnector "%s" (mex or http)', Args.DbConnector);
         end
 
@@ -195,8 +246,20 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         IP.populateTables('TT');
         perfLog(Perf, 'loadEphemeris', toc(T0));
 
+        % the matcher queue client, whose table columns must be those of the specification
+        if ~Args.DryRun && UseMatcher
+            T0 = tic;
+            MQ = db.object_matcher.MatcherQueueClient(Args.MatcherDomain, 'Queue', Args.MatcherQueue, ...
+                                                      'PublishTimeout', Args.MatcherTimeout);
+            if DoVisit, checkSchema(SpecVisit, matcherSchema(MQ, 'src_visit'), 'matcher src_visit'); end
+            if DoProc,  checkSchema(SpecProc,  matcherSchema(MQ, 'src_proc'),  'matcher src_proc');  end
+            Log(LogLevel.Info, 'matcher queue client of domain %s (%s writer), table columns checked, %.1f s', ...
+                Args.MatcherDomain, MQ.Engine, toc(T0));
+            perfLog(Perf, 'matcherSetup', toc(T0));
+        end
+
         % connect to the DB
-        if ~Args.DryRun
+        if ~Args.DryRun && ~UseMatcher
             T0 = tic;
             Pwd = Args.DbPass;
             if strlength(Pwd) == 0
@@ -239,7 +302,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     perfLog(Perf, sprintf('findDirs n=%d otherVersions=%d', numel(Dirs), Nother), toc(T0));
     Log(LogLevel.Info, '%d visit dirs (v%d); %d dirs of other reductions skipped', numel(Dirs), Args.Version, Nother);
 
-    Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'Status',{}, 'Time',{}, 'Visit',{}, 'Proc',{});
+    Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'Status',{}, 'Time',{}, 'Visit',{}, 'Proc',{}, 'Matcher',{});
     Ndone  = 0;
     Count  = struct('NoStatus',0, 'Already',0, 'NotTransferred',0);
     for Idir = 1:numel(Dirs)
@@ -272,7 +335,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
 
         Time = struct('ReadVisit',0, 'ReadProc',0, 'ConvertVisit',0, 'ConvertProc',0, 'BjdVisit',0, 'BjdProc',0, ...
                       'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
-        R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[]);
+        R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[], 'Matcher',[]);
         perfLog(Perf, sprintf('visitStart %s', DataDir));
 
         % read and convert: an error here skips this visit only
@@ -324,16 +387,22 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             continue
         end
 
-        if Args.DryRun
+        if Args.DryRun || Args.KeepTables
             if NeedVisit, R.Visit = TV; end
             if NeedProc,  R.Proc  = TP; end
+        end
+        if Args.DryRun
             R.Status = "dry run";
         else
             % a DB error stops the run, as in insertArchiveImages2DB
             try
                 if NeedVisit
                     T0 = tic;
-                    DB.insert(InfoVisit.TableName, TV, SchemaVisit);
+                    if UseMatcher
+                        R.Matcher.Visit = sendToMatcher(Log, MQ, DataDir, 'src_visit', TV, Args);
+                    else
+                        DB.insert(InfoVisit.TableName, TV, SchemaVisit);
+                    end
                     R.Time.InsertVisit = toc(T0);
                     perfLog(Perf, sprintf('insertVisit rows=%d rowsPerSec=%.0f', R.Nvisit, rowRate(R.Nvisit, R.Time.InsertVisit)), R.Time.InsertVisit);
                     if Args.StampStatus
@@ -346,7 +415,11 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                 end
                 if NeedProc
                     T0 = tic;
-                    DB.insert(InfoProc.TableName, TP, SchemaProc);
+                    if UseMatcher
+                        R.Matcher.Proc = sendToMatcher(Log, MQ, DataDir, 'src_proc', TP, Args);
+                    else
+                        DB.insert(InfoProc.TableName, TP, SchemaProc);
+                    end
                     R.Time.InsertProc = toc(T0);
                     perfLog(Perf, sprintf('insertProc rows=%d rowsPerSec=%.0f', R.Nproc, rowRate(R.Nproc, R.Time.InsertProc)), R.Time.InsertProc);
                     if Args.StampStatus
@@ -376,7 +449,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     end
     logSummary(Log, Perf, Result, Count, toc(TRun), Args.Logger);
 
-    if ~Args.DryRun
+    if ~Args.DryRun && ~UseMatcher
         DB.delete;
     end
 end
@@ -390,6 +463,26 @@ function DB = openDb(Args, Pwd)
     else
         DB = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, Args.DbUser, Pwd, Args.ConnectorOpts);
     end
+end
+
+function Schema = matcherSchema(MQ, TableName)
+    % Columns of one table of the matcher client, in the form checkSchema takes
+    S      = MQ.loadSchema(TableName, MQ.SchemaDir);
+    Schema = struct('name', string({S.columns.name}));
+end
+
+function Answer = sendToMatcher(Log, MQ, DataDir, TableName, T, Args)
+    % Publish one table to the matcher queue and wait for the answer; a failed batch is an error
+    Options = {'Timeout', Args.MatcherTimeout};
+    if strlength(Args.MatcherBatchSuffix) > 0
+        % the client's repeatable batch id of these data, with the suffix: a new batch for the matcher
+        Id      = MQ.batchId(MQ.prepare(TableName, T), MQ.loadSchema(TableName, MQ.SchemaDir));
+        Options = [Options, {'BatchId', [Id '_' char(Args.MatcherBatchSuffix)]}];
+    end
+    [Answer, Info] = MQ.publishAndWait(TableName, T, Options{:});
+    Log(LogLevel.Info, '%s %s: batch %s (%s queue) %s: %d rows, %d new objects, %d matched, %d unmatched, manager %.0f ms', ...
+        DataDir, TableName, Info.batch_id, Info.queue, Answer.status, Answer.n_rows, Answer.n_new, ...
+        Answer.n_matched, Answer.n_unmatched, Answer.elapsed_ms);
 end
 
 function perfStart(Perf, FnName)

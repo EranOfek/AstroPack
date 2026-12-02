@@ -1,6 +1,6 @@
 # db.object_matcher — Object Matcher clients (synced from astro-clickhouse)
 
-**Do not edit `ApiClient.m`, `FileDropClient.m`, `TableDumpClient.m`, `prepareTable.m` or `+debug/` here.** Source of truth is astro-clickhouse; re-run `matlab/astropack_sync` after pulling that repo.
+**Do not edit `ApiClient.m`, `FileDropClient.m`, `TableDumpClient.m`, `MatcherQueueClient.m`, `prepareTable.m`, `schemas/` or `+debug/` here.** Source of truth is astro-clickhouse; re-run `matlab/astropack_sync` after pulling that repo.
 
 ## Which route to use
 
@@ -25,6 +25,17 @@ resp = client.insertSources(tbl, 'RequestId', 'visit-raw123', 'Domain', 'src2b',
 
 `TableDumpClient` uses the general library `matlab/util/+matlab_table_dump/`; build its MEX writer once per
 machine with `matlab_table_dump.build_mex`.
+
+## LAST pipeline tables: `MatcherQueueClient`
+
+For `src_visit` / `src_proc` (domain `last1`) use the table-aware queue client: it checks and casts the columns
+against `schemas/<table>.json`, publishes one batch (shared memory first, disk as fallback) and waits for the
+manager's answer. `pipeline.last.insertDB.insertArchiveSourceCatalogs2DB` uses it by default (`Route="matcher"`).
+
+```matlab
+client = db.object_matcher.MatcherQueueClient('last1');
+result = client.publishAndWait('src_visit', TV);   % result.status, n_new, n_matched, n_unmatched
+```
 
 ## Usage of the HTTP client
 

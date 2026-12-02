@@ -69,7 +69,7 @@ end
 
 function testGates(testCase)
     Done = makeVisit(testCase, '101010v1', 'fits');
-    writelines(["Injected into last_test.src_visit"; "Injected into last_test.src_proc"], fullfile(Done, '.ingested'));
+    writelines(["Injected into last1.src_visit"; "Injected into last1.src_proc"], fullfile(Done, '.ingested'));
     NoStatus = makeVisit(testCase, '111111v1', 'fits');
     delete(fullfile(NoStatus, '.status'));
     Moving = makeVisit(testCase, '121212v1', 'fits');
@@ -84,10 +84,21 @@ end
 
 function testOnlyTheMissingTableIsBuilt(testCase)
     Dir = makeVisit(testCase, '101010v1', 'fits');
-    writelines("Injected into last_test.src_visit", fullfile(Dir, '.ingested'));
+    writelines("Injected into last1.src_visit", fullfile(Dir, '.ingested'));
     R = ingest(testCase);
     testCase.verifyEmpty(R.Visit);
     testCase.verifyEqual([R.Nvisit, R.Nproc], [0, 5]);
+end
+
+function testStampsNameTheRouteTarget(testCase)
+    % the default route is the object matcher; the stamps of the "db" route name DbName
+    Dir = makeVisit(testCase, '101010v1', 'fits');
+    writelines("Injected into last_test.src_visit", fullfile(Dir, '.ingested'));
+    [Rmatcher, LogText] = ingest(testCase);
+    testCase.verifyEqual([Rmatcher.Nvisit, Rmatcher.Nproc], [3, 5]);
+    testCase.verifySubstring(LogText, 'object matcher domain last1');
+    Rdb = ingest(testCase, 'Route',"db");
+    testCase.verifyEqual([Rdb.Nvisit, Rdb.Nproc], [0, 5]);
 end
 
 function testReadErrorSkipsTheVisit(testCase)
@@ -108,7 +119,11 @@ function testDiscussionTextAsSpec(testCase)
 end
 
 function testUnknownConnector(testCase)
-    testCase.verifyError(@() ingest(testCase, 'DbConnector',"odbc"), 'insertArchiveSourceCatalogs2DB:connector');
+    testCase.verifyError(@() ingest(testCase, 'Route',"db", 'DbConnector',"odbc"), 'insertArchiveSourceCatalogs2DB:connector');
+end
+
+function testUnknownRoute(testCase)
+    testCase.verifyError(@() ingest(testCase, 'Route',"ftp"), 'insertArchiveSourceCatalogs2DB:route');
 end
 
 % helpers
