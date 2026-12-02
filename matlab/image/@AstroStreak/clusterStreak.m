@@ -27,44 +27,36 @@ function StreakCluster = clusterStreak(A,Args)
 
 RAD=180/pi;
 
+N=numel(A);
+% build the adjacency matrix first
+C=sparse(N,N,false);
+dir1=sparse(N,N,0);
+dir2=dir1;
+for i=1:N
+    for j=1:N
+        if ~isempty(A(i).RAExtremes) && ~isempty(A(j).RAExtremes) && i~=j && ...
+                (A(i).isCollinear(A(j), ...
+                 'CrossTolerance',Args.CrossTolerance,...
+                 'AngleTolerance',Args.AngleTolerance))
+             [C(i,j),dir1(i,j),dir2(i,j)]=A(i).streakletTimeCompatibility(A(j),'SpeedTolerance',.2);
+        end
+     end
+end
 
 StreakCluster=struct('indices',[], ... % N - ref to A(k)
                      'JDbounds',[], ... % 1x2 min and max JD of the two endpoints
                      'RA',[],'Dec',[],... % 2x1 endpoints of the cluster (time ordered: from->to)
                      'directions',[],...  % for each member: +1 like above, -1 opposite, 0 not known (for single streak clusters)
                      'speed',[] ); % arcsec/sec, stored for convenience, could be computed a posteriori 
-Nclusters=0;
-for i=1:numel(A)
-    % check if we already have this index in a cluster; if no, initialize a
-    %  new one
-    if ~any([StreakCluster.indices]==i)
-        Nclusters=Nclusters+1;
-        StreakCluster(Nclusters).indices=i;
-        StreakCluster(Nclusters).directions=0;
-    end
-    % now check compatibility with all pairs
-    for j=1:numel(A)
-        % if A(i) is collinear and time compatible with A(j), search if any
-        %  existing cluster contains already the index i, and attach j to
-        %  them. Avoid checking the compatibility of a streaklet with
-        %  itself, and skip streaklets without RA,DecExtremes, (bad 
-        %  astrometry or bad fit)
-        if ~isempty(A(i).RAExtremes) && ~isempty(A(j).RAExtremes) && i~=j && ...
-                A(i).isCollinear(A(j), ...
-                'CrossTolerance',Args.CrossTolerance,...
-                'AngleTolerance',Args.AngleTolerance)
-            [compatible,dir1,dir2]=A(i).streakletTimeCompatibility(A(j),'SpeedTolerance',.2);
-            if compatible
-                for k=1:Nclusters
-                    if any(StreakCluster(k).indices==i) && ~any(StreakCluster(k).indices==j)
-                        StreakCluster(k).indices=[StreakCluster(k).indices,j];
-                        StreakCluster(k).directions=[StreakCluster(k).directions,dir2];
-                        break
-                    end
-                end
-            end
-        end
-    end
+
+% build clusters from all streaklets which are compatible or reverse
+%  compatible
+G=graph(C | C');
+componentId = conncomp(G);
+ids = unique(componentId);
+Nclusters=numel(ids);
+for k=1:Nclusters
+    StreakCluster(k).indices = find(componentId == ids(k));
 end
 
 % now that we have the indices, set all the other properties of each
