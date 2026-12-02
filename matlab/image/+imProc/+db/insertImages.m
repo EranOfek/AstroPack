@@ -198,6 +198,12 @@ function [T,Error,FileName] = insertImages(Obj, Args)
         elseif strcmpi(Args.DBConnector,'native')
             try
                 T.Properties.VariableNames = lower(T.Properties.VariableNames);
+                if isempty(Args.Schema) && ismethod(Db, 'describe')
+                    Args.Schema = Db.describe(DbTableStr);
+                end
+                if ~isempty(Args.Schema)
+                    T = blankTextNaN(T, Args.Schema);
+                end
                 Db.insert(DbTableStr, T, Args.Schema);
                 Error = [];
             catch ME
@@ -212,4 +218,30 @@ function [T,Error,FileName] = insertImages(Obj, Args)
         delete(Args.FileName);
     end
 
+end
+
+% internal functions
+
+function T = blankTextNaN(T, Schema)
+    % An empty header value is NaN in the table (imProc.header.headers2table), which a
+    % text column of the DB would store as 'nan': write '' instead (issue #1498).
+    % A text column that is empty in all rows is left out, so that the DB writes its
+    % default (''): the native client takes such a column for an Array column.
+    IsText = contains(string(Schema.type), "String");
+    Cols   = intersect(lower(string(Schema.name(IsText))), string(T.Properties.VariableNames));
+    for Col = Cols(:).'
+        Val = T.(Col);
+        if isnumeric(Val)
+            Str = string(Val);
+            Str(isnan(Val)) = "";
+        else
+            Str = string(Val);
+            Str(ismissing(Str) | Str == "NaN") = "";
+        end
+        if all(Str == "")
+            T = removevars(T, Col);
+        else
+            T.(Col) = Str;
+        end
+    end
 end

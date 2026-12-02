@@ -118,6 +118,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'DbPort'               - DB server port (def. 9000)
     %         'DbUser'               - DB user name (def. 'last_user')
     %         'DbName'               - name of the DB on the ClickHouse server (def. 'last')
+    %         'DBTemplate'           - the column template (header keyword of each column of 'OutputRefTable'):
+    %                   an xlsx file, or the csv of its Images sheet (see db.util.read_xls2tableFormat).
+    %                   If empty, the csv in +pipeline/+last/+insertDB/config/ (def. [])
     %         'Verbose'              - verbosity level: 0 (mute), 1, 2 (maximal) (def. 2)
     %         'AstrometricCatRad'    - cone radius [deg] for pre-fetching astrometric/photometric
     %                    reference catalogs once per field (def. 1)
@@ -161,7 +164,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %          names (see buildRefGrid); DATE-OBS (UTC of MIDJD); NEPOCH (number
     %          of stacked epochs, 1 for a 'best' reference); MAXEFWHM and MAXNEPOC (the
     %          'MaxEpochFWHM' and 'MaxNepoch' used, 0 for no limit); REFGRID (the name
-    %          of 'RefTableName', blank for a 'RefTable' or an ad hoc sky point) (issue #1499).
+    %          of 'RefTableName', blank for a 'RefTable' or an ad hoc sky point) (issue #1499);
+    %          NAXIS1, NAXIS2, already in the header in memory, from which the DB row is
+    %          written (issue #1498).
     %
     % Output : - an AstroImage array of the reference images, one row per field and one column
     %            per stack method (an empty AstroImage for a skipped field)
@@ -257,7 +262,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.DbUser             = 'last_user'
         Args.PassToken          = 'LASTDB_User'
         
-        Args.DBTemplate          = '~/matlab/data/db/Design-Database-Pipeline-ClickHouse.xlsx';
+        Args.DBTemplate          = [];   % [] - the csv template in +insertDB/config
         Args.PassTokenRW         = 'LASTDB_Root'
         
         Args.AstrometricCatRad     = 1;           % [deg] cone radius for pre-fetching reference catalogs
@@ -298,6 +303,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
         if Args.Write2DB
             % This line should be modified - colmns should be read from DB
             % and not from local files...
+            if isempty(Args.DBTemplate)
+                % the template in git, so that it is the same on every machine (issue #1498)
+                Args.DBTemplate = fullfile(fileparts(fileparts(mfilename('fullpath'))), '+insertDB', 'config', ...
+                                           'Design-Database-Pipeline-ClickHouse.Images.csv');
+            end
             TableColumns = db.util.read_xls2tableFormat(Args.DBTemplate,'Sheet','Images','TableName','ref_images');  
             Db.Password = PM.search(Args.PassTokenRW).Pass;
             Args.DB = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, 'default', Db.Password); 
@@ -884,6 +894,10 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     if UseBest
                         RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'COADDOP', 'best');
                     end
+                    % the image size: the FITS writer adds NAXIS1/NAXIS2 only to the file, while
+                    % the DB row is written from the header in memory (issue #1498)
+                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, {'NAXIS1','NAXIS2'}, ...
+                        {size(RefImage.Image,2), size(RefImage.Image,1)});
                     [RefImage, IDref] = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
                 
                     % 6. save the new reference image and its catalog, mask, and PSF to the disk
