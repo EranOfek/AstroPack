@@ -9,13 +9,21 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
 %      deviations from it.  Physically: a body at infinite distance on a linear
 %      track lies exactly on a great circle; nonzero deviations β(t) encode the
 %      orbit curvature κ⊥ ∝ μ/Δ² and thereby constrain range and orbit.
-%  (3) Forming an initial orbit via the Laplace method: differentiates the LOS
+%  (3) Forming initial orbits via the Laplace method: differentiates the LOS
 %      vectors at the reference epoch (3-point Lagrange), then solves the
 %      scalar Laplace equation (degree-8 polynomial in topocentric range Δ)
-%      by numerical root search + bisection.
+%      by numerical root search + bisection up to 'MaxRange'. The equation
+%      often has more than one root (e.g. a false root near 30,000 km and
+%      the true one beyond 100,000 km), so every root is kept as a start.
 %  (4) Recovering initial velocity from the range-rate equation.
 %  (5) Refining the orbit with weighted Levenberg-Marquardt least squares on
-%      angular residuals; recovering formal parameter errors from the Jacobian.
+%      angular residuals from each start; recovering formal parameter errors
+%      from the Jacobian. The best fit is the one with the lowest χ² among
+%      those with perigee above the surface (+100 km) and χ²/DoF not above
+%      'PoorChi2red'; if there is none, the lowest χ² overall.
+%  (6) If the best fit is poor (no root, perigee below the surface, or
+%      χ²/DoF > 'PoorChi2red'), the fit is also run from the fixed
+%      ranges 'StartRanges' and the best fit is selected again.
 %
 % Input  : - JD      [N×1]   Julian Dates of observations                    (N ≥ 3)
 %          - RA      [N×1]   Topocentric Right Ascension                     [deg]
@@ -29,6 +37,14 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
 %                   Default: 1 arcsec uniformly.
 %            'ErrDec' -  [N×1 or scalar]  1-σ positional uncertainty in Dec           [arcsec]
 %                   Default: 1 arcsec uniformly.
+%            'MaxRange' - Upper limit of the Laplace root search [km].
+%                   Default: 2e6.
+%            'StartRanges' - Fixed starting ranges [km] tried when the best
+%                   fit from the Laplace roots is poor.
+%                   Default: [1e4 2e4 3e4 5e4 7e4 1e5 1.3e5 2e5 4e5].
+%            'PoorChi2red' - χ²/DoF above which the best fit is poor.
+%                   Meaningful only with realistic ErrRA/ErrDec.
+%                   Default: 4.
 %
 % Output : - A structure with the following fields:
 %            .Elements        [1×6]   Keplerian elements at RefEpoch:
@@ -52,7 +68,16 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
 %            .Dev_arcsec    [N×1]   Signed deviations β = arcsin(N̂·ê)      [arcsec]
 %            .ObsECI          [N×3]   Observer geocentric ECI positions          [km]
 %            .ConvergedLS     logical  Least-squares convergence flag
-%            .InitDelta_km    [1×1]   Initial range estimate from Laplace method  [km]
+%            .InitDelta_km    [1×1]   Starting range of the selected fit          [km]
+%            .PerigeeAlt_km   [1×1]   Perigee height above the WGS84 equatorial
+%                                     radius, a(1-e) - 6378.137               [km]
+%            .Determined      logical false if the perigee is below 100 km, i.e.
+%                                     the data do not pin down a physical orbit
+%                                     (typical for short tracks).
+%            .Candidates      table   One row per start: Source ('laplace',
+%                                     'closest', 'default' or 'fixed'),
+%                                     Start_km, Chi2, a_km, e, PerigeeAlt_km,
+%                                     Converged, Selected.
 %
 %   IMPORTANT — interpretation of Chi2 and formal errors:
 %     When ErrRA / ErrDec are the true measurement uncertainties, χ²/DoF ≈ 1
@@ -68,6 +93,7 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
 %   Vallado D.A. (2013) "Fundamentals of Astrodynamics and Applications" 4th ed.
 %   Bate, Mueller & White (1971) "Fundamentals of Astrodynamics"
 % Author : Clause + Eran Ofek (May 2026)
+%          Multiple starts and plausibility flag: A.M. Krassilchtchikov (Dec 2026)
 % Example: R = celestial.artSat.fitGeocentricOrbit(JD,RA,Dec, 'ErrRA',1, 'ErrDec',1)
 
 
@@ -80,6 +106,9 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
         Args.GeoPos  (1,3) double = [35, 30, 415]
         Args.ErrRA   (:,1) double = []   % 1-σ RA uncertainty per obs  [arcsec]
         Args.ErrDec  (:,1) double = []   % 1-σ Dec uncertainty per obs [arcsec]
+        Args.MaxRange      (1,1) double = 2e6   % Laplace root search limit [km]
+        Args.StartRanges   (1,:) double = [1e4 2e4 3e4 5e4 7e4 1e5 1.3e5 2e5 4e5]
+        Args.PoorChi2red   (1,1) double = 4
     end
 
     %% ── Constants ────────────────────────────────────────────────────────────
@@ -88,6 +117,7 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
     E2_WGS84 = 0.00669437999014;  % WGS84 first eccentricity²
     ARCSEC   = 206264.806247;     % arcseconds per radian
     DEG2RAD  = pi / 180;
+    PERIGEE_MIN_KM = 100;         % lowest physical perigee height    [km]
 
     N = numel(JD);
     assert(N >= 3, ...
@@ -124,8 +154,9 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
     i3 = N;
 
     fprintf('fitGeocentricOrbit: running Laplace initialisation...\n');
-    [Delta_init, SV0] = laplaceInit(T, ObsECI, eLOS, i1, i2, i3, MU_E, RE_WGS84);
-    fprintf('  Laplace range estimate: %.1f km\n', Delta_init);
+    Lap = laplaceSetup(T, ObsECI, eLOS, i1, i2, i3, MU_E);
+    [StartRange, StartSource] = laplaceRoots(Lap, Args.MaxRange, RE_WGS84);
+    fprintf('  Laplace range estimates: %s km\n', mat2str(round(StartRange)));
 
     %% ── Step 5: Weighted Levenberg-Marquardt least squares ───────────────────
     %
@@ -149,12 +180,30 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
         'FiniteDifferenceType',    'central', ... % symmetric differences → better Jacobian
         'Display',                 'off');
 
-    % 7th output: Jacobian of resFun at the solution (sparse [2N×6])
-    [SVopt, chi2, ~, exitflag, ~, ~, jac] = lsqnonlin(resFun, SV0, [], [], lsOpts);
-    converged = (exitflag > 0);
+    dof = 2*N - 6;
+
+    % Fit from every Laplace start; if the best fit is poor, add fixed starts
+    Fits = fitFromStarts(StartRange, StartSource, Lap, resFun, lsOpts, MU_E, RE_WGS84);
+    Ibest = selectBestFit(Fits, PERIGEE_MIN_KM, dof, Args.PoorChi2red);
+    if isPoorFit(Fits, Ibest, dof, Args.PoorChi2red, PERIGEE_MIN_KM)
+        Extra = setdiff(Args.StartRanges, StartRange);
+        Fits  = [Fits; fitFromStarts(Extra, repmat({'fixed'}, size(Extra)), Lap, ...
+                                     resFun, lsOpts, MU_E, RE_WGS84)];
+        Ibest = selectBestFit(Fits, PERIGEE_MIN_KM, dof, Args.PoorChi2red);
+    end
+    if isnan(Ibest)
+        error('fitGeocentricOrbit:noFit', ...
+              'Least squares failed from all %d starting ranges', numel(Fits));
+    end
+
+    % 7th output of lsqnonlin: Jacobian of resFun at the solution (sparse [2N×6])
+    SVopt      = Fits(Ibest).SV;
+    chi2       = Fits(Ibest).Chi2;
+    jac        = Fits(Ibest).Jac;
+    converged  = Fits(Ibest).Converged;
+    Delta_init = Fits(Ibest).Start;
 
     %% ── Step 6: χ², DoF, and covariance of state vector ─────────────────────
-    dof     = 2*N - 6;
     chi2red = chi2 / dof;
 
     % Cov_SV = (JᵀJ)⁻¹  computed via SVD for rank safety.
@@ -205,10 +254,18 @@ function Result = fitGeocentricOrbit(JD, RA, Dec, Args)
     Result.ObsECI                = ObsECI;
     Result.ConvergedLS           = converged;
     Result.InitDelta_km          = Delta_init;
+    Result.PerigeeAlt_km         = Fits(Ibest).PerigeeAlt;
+    Result.Determined            = Fits(Ibest).PerigeeAlt > PERIGEE_MIN_KM;
+    Result.Candidates            = candidatesTable(Fits, Ibest);
 
     fprintf('fitGeocentricOrbit: chi2=%.2f  dof=%d  chi2_red=%.3f  converged=%d\n', ...
             chi2, dof, chi2red, converged);
     fprintf('  RMS      =  %.4f arcsec\n', RMS_arcsec);
+    fprintf('  start    =  %.1f km (%s, %d starts tried), perigee %.0f km\n', ...
+            Delta_init, Fits(Ibest).Source, numel(Fits), Result.PerigeeAlt_km);
+    if ~Result.Determined
+        fprintf('  orbit NOT determined: perigee below %d km\n', PERIGEE_MIN_KM);
+    end
     fprintf('  %-8s   %12s  ±  %s\n', 'Element', 'Value', 'Formal 1-sigma');
     fprintf('  %-8s   %12.3f  ±  %.3f  km\n',  'a',     Elems(1), ErrElem(1));
     fprintf('  %-8s   %12.7f  ±  %.7f\n',       'e',     Elems(2), ErrElem(2));
@@ -295,10 +352,10 @@ function GC = fitGreatCircle(eLOS)
 end
 
 
-function [Delta_ref, SV0] = laplaceInit(T, ObsECI, eLOS, i1, i2, i3, MU, RE)
-%laplaceInit  Initial orbit determination via the Laplace method.
+function Lap = laplaceSetup(T, ObsECI, eLOS, i1, i2, i3, MU)
+%laplaceSetup  Coefficients of the Laplace method at the reference epoch.
 %
-% Solves the scalar Laplace equation:
+% Solves (in laplaceRoots) the scalar Laplace equation:
 %
 %   f(Δ) = A·Δ + B + μC / r(Δ)³ = 0
 %
@@ -307,7 +364,7 @@ function [Delta_ref, SV0] = laplaceInit(T, ObsECI, eLOS, i1, i2, i3, MU, RE)
 %   r(Δ)² = |R|² + 2(R·ê)Δ + Δ²
 %
 % Derivation: cross EOM with ê to eliminate Δ̈; dot with ê̇ to eliminate Δ̇
-% (using (ê × ê̇)·ê̇ ≡ 0).  Range-rate Δ̇ from EOM dotted with ê̇.
+% (using (ê × ê̇)·ê̇ ≡ 0).  Range-rate Δ̇ from EOM dotted with ê̇ (initState).
 
     OMEGA_E = 7.2921150e-5;   % Earth sidereal rotation rate [rad/s]
 
@@ -326,71 +383,173 @@ function [Delta_ref, SV0] = laplaceInit(T, ObsECI, eLOS, i1, i2, i3, MU, RE)
     d2 =  2 / (tau1 * tau3);
     d3 =  2 / ((tau3 - tau1) * tau3);
 
-    edot2  = c1*e1 + c2*e2 + c3*e3;
-    eddot2 = d1*e1 + d2*e2 + d3*e3;
-
-    Rddot2 = -OMEGA_E^2 * [R2(1); R2(2); 0];   % observer accel [km/s²]
-    Rdot2  =  OMEGA_E   * [-R2(2); R2(1); 0];  % observer vel   [km/s]
+    Lap.e2     = e2;
+    Lap.R2     = R2;
+    Lap.edot2  = c1*e1 + c2*e2 + c3*e3;
+    Lap.eddot2 = d1*e1 + d2*e2 + d3*e3;
+    Lap.Rddot2 = -OMEGA_E^2 * [R2(1); R2(2); 0];   % observer accel [km/s²]
+    Lap.Rdot2  =  OMEGA_E   * [-R2(2); R2(1); 0];  % observer vel   [km/s]
 
     % Laplace scalar coefficients
-    A_coeff = dot(cross(e2, eddot2), edot2);
-    B_coeff = dot(cross(e2, Rddot2), edot2);
-    C_coeff = dot(cross(e2, R2),     edot2);
+    Lap.A = dot(cross(e2, Lap.eddot2), Lap.edot2);
+    B     = dot(cross(e2, Lap.Rddot2), Lap.edot2);
+    C     = dot(cross(e2, R2),         Lap.edot2);
 
     R2sq = dot(R2, R2);
     q    = dot(R2, e2);
 
-    f_lap = @(D) A_coeff.*D + B_coeff + ...
-                 MU * C_coeff ./ max(R2sq + 2*q*D + D.^2, 1e-6).^1.5;
+    A = Lap.A;
+    Lap.f = @(D) A.*D + B + MU * C ./ max(R2sq + 2*q*D + D.^2, 1e-6).^1.5;
+end
 
-    if abs(A_coeff) < 1e-25
+
+function [Delta, Source] = laplaceRoots(Lap, MaxRange, RE)
+%laplaceRoots  All roots of the Laplace equation in [220, MaxRange] km.
+%
+% Returns the roots that put the object at least 100 km above the surface.
+% If there are none, returns all positive roots; if there is no root at
+% all, the grid point with the smallest |f|; if A≈0, 6700 km.
+% Source is 'laplace', 'closest' or 'default' for each returned range.
+
+    if abs(Lap.A) < 1e-25
         warning('fitGeocentricOrbit:laplaceDegenerate', ...
                 'Laplace A≈0 (arc too short / radial geometry). Defaulting Δ=6700 km.');
-        Delta_ref = 6700;
+        Delta  = 6700;
+        Source = {'default'};
     else
-        Dgrid = [logspace(log10(220),  log10(1000),  300), ...
-                 logspace(log10(1000), log10(1e5),   700)];
-        fgrid = arrayfun(f_lap, Dgrid);
+        % same grid density as the original [220, 1e5] km grid
+        NHigh = max(2, ceil(350 * log10(MaxRange / 1000)));
+        Dgrid = [logspace(log10(220),  log10(1000),     300), ...
+                 logspace(log10(1000), log10(MaxRange), NHigh)];
+        Dgrid = unique(Dgrid);
+        fgrid = Lap.f(Dgrid);
         sc    = find(diff(sign(fgrid)) ~= 0);
 
         if isempty(sc)
-            [~, idx]  = min(abs(fgrid));
-            Delta_ref = Dgrid(idx);
-            warning('fitGeocentricOrbit:laplaceNoRoot', ...
-                    'No Laplace root in [220,1e5] km; using closest: %.1f km', Delta_ref);
+            [~, idx] = min(abs(fgrid));
+            Delta    = Dgrid(idx);
+            Source   = {'closest'};
         else
-            Delta_ref = NaN;
+            Roots = zeros(1, numel(sc));
             for ks = 1:numel(sc)
-                Dr = fzero(f_lap, [Dgrid(sc(ks)), Dgrid(sc(ks)+1)]);
-                if Dr > 0 && norm(R2 + Dr*e2) > RE + 100
-                    Delta_ref = Dr;  break;
+                Roots(ks) = fzero(Lap.f, [Dgrid(sc(ks)), Dgrid(sc(ks)+1)]);
+            end
+            Above = Roots > 0 & ...
+                    vecnorm(Lap.R2 + Lap.e2 .* Roots, 2, 1) > RE + 100;
+            if any(Above)
+                Delta = Roots(Above);
+            else
+                Delta = Roots(Roots > 0);
+                if isempty(Delta)
+                    Delta = Roots(1);
                 end
             end
-            if isnan(Delta_ref)
-                Delta_ref = fzero(f_lap, [Dgrid(sc(1)), Dgrid(sc(1)+1)]);
-                warning('fitGeocentricOrbit:laplaceSub', ...
-                        'All Laplace roots subterranean; using %.1f km', Delta_ref);
-            end
+            Source = repmat({'laplace'}, size(Delta));
         end
     end
+end
 
-    r2vec = R2 + Delta_ref * e2;
+
+function SV0 = initState(Lap, Delta, MU)
+%initState  State vector at the reference epoch for a given range [km].
+
+    r2vec = Lap.R2 + Delta * Lap.e2;
     r2mag = norm(r2vec);
 
     % Range-rate from EOM · ê̇
-    edot2_sq = dot(edot2, edot2);
+    edot2_sq = dot(Lap.edot2, Lap.edot2);
     if edot2_sq < 1e-30
         Deltadot2 = 0;
         warning('fitGeocentricOrbit:zeroEdot', 'ê̇≈0; setting Δ̇=0');
     else
-        Deltadot2 = (-(MU/r2mag^3)*dot(r2vec, edot2) ...
-                     - dot(Rddot2, edot2)              ...
-                     - Delta_ref*dot(eddot2, edot2))   ...
+        Deltadot2 = (-(MU/r2mag^3)*dot(r2vec, Lap.edot2) ...
+                     - dot(Lap.Rddot2, Lap.edot2)          ...
+                     - Delta*dot(Lap.eddot2, Lap.edot2))   ...
                     / (2 * edot2_sq);
     end
 
-    v2vec = Rdot2 + Deltadot2*e2 + Delta_ref*edot2;
+    v2vec = Lap.Rdot2 + Deltadot2*Lap.e2 + Delta*Lap.edot2;
     SV0   = [r2vec(:)', v2vec(:)'];
+end
+
+
+function Fits = fitFromStarts(Delta, Source, Lap, resFun, lsOpts, MU, RE)
+%fitFromStarts  Least-squares fit from each starting range.
+% A start where lsqnonlin fails (e.g. undefined residuals at the start)
+% is kept with Ok=false and Chi2=Inf.
+
+    Template = struct('Source', '', 'Start', NaN, 'SV', NaN(1,6), 'Chi2', Inf, ...
+                      'Jac', [], 'Converged', false, 'a', NaN, 'e', NaN, ...
+                      'PerigeeAlt', NaN, 'Ok', false);
+    Fits = repmat(Template, numel(Delta), 1);
+
+    for k = 1:numel(Delta)
+        Fits(k).Source = Source{k};
+        Fits(k).Start  = Delta(k);
+        try
+            SV0 = initState(Lap, Delta(k), MU);
+            [SV, Chi2, ~, ExitFlag, ~, ~, Jac] = lsqnonlin(resFun, SV0, [], [], lsOpts);
+            El  = rv2elements(SV(1:3)', SV(4:6)', MU);
+            Fits(k).SV         = SV;
+            Fits(k).Chi2       = Chi2;
+            Fits(k).Jac        = Jac;
+            Fits(k).Converged  = ExitFlag > 0;
+            Fits(k).a          = El(1);
+            Fits(k).e          = El(2);
+            Fits(k).PerigeeAlt = El(1)*(1 - El(2)) - RE;
+            Fits(k).Ok         = isfinite(Chi2) && all(isfinite(SV));
+        catch
+            Fits(k).Ok = false;   % recorded in Candidates; other starts proceed
+        end
+    end
+end
+
+
+function Ibest = selectBestFit(Fits, PerigeeMin, Dof, PoorChi2red)
+%selectBestFit  Lowest χ² among fits with perigee above PerigeeMin and
+% χ²/DoF <= PoorChi2red; if there is none, lowest χ² overall.
+% NaN if every fit failed.
+
+    Ok    = [Fits.Ok];
+    Chi2  = [Fits.Chi2];
+    Above = Ok & [Fits.PerigeeAlt] > PerigeeMin & Chi2 / Dof <= PoorChi2red;
+    if any(Above)
+        Pool = find(Above);
+    else
+        Pool = find(Ok);
+    end
+    if isempty(Pool)
+        Ibest = NaN;
+    else
+        [~, Imin] = min(Chi2(Pool));
+        Ibest = Pool(Imin);
+    end
+end
+
+
+function Flag = isPoorFit(Fits, Ibest, Dof, PoorChi2red, PerigeeMin)
+%isPoorFit  True if no Laplace root was found, every fit failed, the best
+% orbit's perigee is below PerigeeMin, or its χ²/DoF exceeds PoorChi2red.
+
+    NoRoot = ~any(strcmp({Fits.Source}, 'laplace'));
+    if isnan(Ibest)
+        Flag = true;
+    else
+        Flag = NoRoot || Fits(Ibest).PerigeeAlt <= PerigeeMin || ...
+               Fits(Ibest).Chi2 / Dof > PoorChi2red;
+    end
+end
+
+
+function Tab = candidatesTable(Fits, Ibest)
+%candidatesTable  One row per starting range, for Result.Candidates.
+
+    Selected = false(numel(Fits), 1);
+    Selected(Ibest) = true;
+    Tab = table(string({Fits.Source}'), [Fits.Start]', [Fits.Chi2]', [Fits.a]', ...
+                [Fits.e]', [Fits.PerigeeAlt]', [Fits.Converged]', Selected, ...
+                'VariableNames', {'Source', 'Start_km', 'Chi2', 'a_km', 'e', ...
+                                  'PerigeeAlt_km', 'Converged', 'Selected'});
 end
 
 
