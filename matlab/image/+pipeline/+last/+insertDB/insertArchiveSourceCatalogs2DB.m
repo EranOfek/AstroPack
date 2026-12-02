@@ -109,6 +109,10 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            'Logger'          - A MsgLogger (pipeline.last.insertDB.util.ingestLogger) for the run
     %                                start and end, each visit and each error. If empty, create one:
     %                                ~/matlab/log/last/insertDB/<yyyy>/<yyyy-mm-dd>/insertDB_tables.log.
+    %                                If it has a ClickHouse log, the times of the stages are also
+    %                                sent there as performance rows (perf_op
+    %                                'insertSourceCatalogs.<stage>', corr_id = visit dir), with row
+    %                                numbers and the answer of the matcher in attrs.
     %                                Default is [].
     % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc
     %            (numbers of rows), .Status, .Time (seconds per stage: ReadVisit, ReadProc,
@@ -245,6 +249,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         IP.populateTables('Ear', 'FileData','vel');
         IP.populateTables('TT');
         perfLog(Perf, 'loadEphemeris', toc(T0));
+        chPerf(Args.Logger, 'loadEphemeris', toc(T0), '', []);
 
         % the matcher queue client, whose table columns must be those of the specification
         if ~Args.DryRun && UseMatcher
@@ -256,6 +261,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             Log(LogLevel.Info, 'matcher queue client of domain %s (%s writer), table columns checked, %.1f s', ...
                 Args.MatcherDomain, MQ.Engine, toc(T0));
             perfLog(Perf, 'matcherSetup', toc(T0));
+            chPerf(Args.Logger, 'matcherSetup', toc(T0), '', struct('domain', char(Args.MatcherDomain)));
         end
 
         % connect to the DB
@@ -381,6 +387,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             end
         catch ME
             perfLog(Perf, sprintf('visitEnd readError %s %s', DataDir, ME.message), toc(TVisit));
+            chPerf(Args.Logger, 'visit', toc(TVisit), DataDir, struct('status', 'read error', 'error', strtrim(ME.message)));
             Log(LogLevel.Warning, 'skipped %s: %s%s', DataDir, strtrim(ME.message), errWhere(ME));
             R.Status = "read error: " + strtrim(ME.message) + errWhere(ME);
             Result(end+1) = R; %#ok<AGROW>
@@ -433,6 +440,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             catch ME
                 Log(LogLevel.Error, 'stopped at %s: %s%s', DataDir, strtrim(ME.message), errWhere(ME));
                 perfLog(Perf, sprintf('visitEnd dbError %s %s', DataDir, ME.message), toc(TVisit));
+                chPerfVisit(Args, DataDir, R, 'db error', toc(TVisit));
                 logSummary(Log, Perf, Result, Count, toc(TRun), Args.Logger);
                 rethrow(ME)
             end
@@ -444,6 +452,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             R.Time.InsertVisit, R.Time.InsertProc, rowRate(R.Nvisit, R.Time.InsertVisit), rowRate(R.Nproc, R.Time.InsertProc), ...
             R.Time.Stamp, toc(TVisit));
         perfLog(Perf, sprintf('visitEnd %s %s', R.Status, DataDir), toc(TVisit));
+        chPerfVisit(Args, DataDir, R, char(R.Status), toc(TVisit));
         Result(end+1) = R; %#ok<AGROW>
         Ndone = Ndone + 1;
     end
@@ -480,6 +489,7 @@ function Answer = sendToMatcher(Log, MQ, DataDir, TableName, T, Args)
         Options = [Options, {'BatchId', [Id '_' char(Args.MatcherBatchSuffix)]}];
     end
     [Answer, Info] = MQ.publishAndWait(TableName, T, Options{:});
+    Answer.queue = Info.queue;
     Log(LogLevel.Info, '%s %s: batch %s (%s queue) %s: %d rows, %d new objects, %d matched, %d unmatched, manager %.0f ms', ...
         DataDir, TableName, Info.batch_id, Info.queue, Answer.status, Answer.n_rows, Answer.n_new, ...
         Answer.n_matched, Answer.n_unmatched, Answer.elapsed_ms);
@@ -546,8 +556,56 @@ function logSummary(Log, Perf, Result, Count, Seconds, Logger)
     perfLog(Perf, sprintf('SUMMARY injected=%d dryRun=%d readError=%d noStatus=%d notTransferred=%d already=%d visitRows=%d procRows=%d', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, ...
         Count.Already, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc])), Seconds);
+    chPerf(Logger, 'run', Seconds, '', struct('visits_injected', sum(St == "injected"), 'visits_dry_run', sum(St == "dry run"), ...
+        'visits_read_error', sum(startsWith(St, "read error")), 'visit_rows', sum([Result(Ok).Nvisit]), ...
+        'proc_rows', sum([Result(Ok).Nproc])));
     if ~isempty(Logger) && ~isempty(Logger.ChLog)
         Logger.ChLog.flush();
+    end
+end
+
+function chPerf(Logger, Stage, Seconds, CorrId, Attrs)
+    % One performance row of this function in the ClickHouse log (nothing if the logger has none)
+    pipeline.last.insertDB.util.ingestPerf(Logger, ['insertSourceCatalogs.' Stage], Seconds, CorrId, Attrs);
+end
+
+function chPerfVisit(Args, DataDir, R, Status, Seconds)
+    % Performance rows of one visit: one per stage that took time, and one for the whole visit
+    Stages = {'ReadVisit','readVisit','Nvisit'; 'ReadProc','readProc','Nproc'; ...
+              'ConvertVisit','convertVisit','Nvisit'; 'ConvertProc','convertProc','Nproc'; ...
+              'BjdVisit','bjdVisit','Nvisit'; 'BjdProc','bjdProc','Nproc'; ...
+              'InsertVisit','insertVisit','Nvisit'; 'InsertProc','insertProc','Nproc'; 'Stamp','stamp',''};
+    for I = 1:size(Stages, 1)
+        T = R.Time.(Stages{I,1});
+        if T <= 0
+            continue
+        end
+        Attrs = struct();
+        if ~isempty(Stages{I,3})
+            Attrs.rows = R.(Stages{I,3});
+        end
+        if startsWith(Stages{I,2}, 'insert')
+            Attrs.route = lower(char(Args.Route));
+            Attrs.rows_per_s = round(rowRate(R.(Stages{I,3}), T));
+            Table = extractAfter(Stages{I,2}, 'insert');   % 'Visit' or 'Proc'
+            if isfield(R.Matcher, Table)
+                Attrs = addAnswer(Attrs, R.Matcher.(char(Table)));
+            end
+        end
+        chPerf(Args.Logger, Stages{I,2}, T, DataDir, Attrs);
+    end
+    chPerf(Args.Logger, 'visit', Seconds, DataDir, struct('status', Status, 'visit_rows', R.Nvisit, ...
+        'proc_rows', R.Nproc, 'rows_per_s', round(rowRate(R.Nvisit + R.Nproc, Seconds))));
+end
+
+function Attrs = addAnswer(Attrs, Answer)
+    % Add the answer of the matcher manager for one batch to the values of a performance row
+    Names = ["batch_id", "queue", "status", "n_rows", "n_new", "n_matched", "n_unmatched", ...
+             "elapsed_ms", "resolve_ms", "insert_ms"];
+    for Name = Names
+        if isfield(Answer, Name) && ~isempty(Answer.(Name))
+            Attrs.(Name) = Answer.(Name);
+        end
     end
 end
 

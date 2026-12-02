@@ -122,6 +122,37 @@ function testUnknownConnector(testCase)
     testCase.verifyError(@() ingest(testCase, 'Route',"db", 'DbConnector',"odbc"), 'insertArchiveSourceCatalogs2DB:connector');
 end
 
+function testStageTimesGoToTheCentralLog(testCase)
+    % performance rows of a run, caught by a ChLogger with a stand-in for the server
+    makeVisit(testCase, '101010v1', 'fits');
+    Sent = containers.Map('KeyType','double', 'ValueType','char');
+    function [Ok, Err] = keep(Rows, ~, ~)
+        Sent(Sent.Count + 1) = char(Rows);
+        Ok = true;
+        Err = '';
+    end
+    Logger = pipeline.last.insertDB.util.ingestLogger('LogDir',testCase.TestData.Root, 'Console',false, 'ChLog',false);
+    Logger.ChLog = io.chlog.ChLogger.open('', 'Overrides',struct('client',struct('spool_dir',testCase.TestData.Root)), ...
+        'Process','test_insertDB', 'InsertFcn',@keep, 'UseTimer',false);
+    testCase.addTeardown(@() Logger.ChLog.close());
+
+    R = pipeline.last.insertDB.insertArchiveSourceCatalogs2DB(testCase.TestData.Root, 'DryRun',true, ...
+        'Perf',false, 'Logger',Logger);
+    Logger.ChLog.flush();
+
+    Lines = splitlines(strjoin(string(values(Sent)), newline));   % JSON lines of all the batches
+    Rows = cellfun(@jsondecode, cellstr(Lines(strlength(strtrim(Lines)) > 0)), 'UniformOutput',false);
+    Rows = Rows(cellfun(@(X) ~isempty(X.perf_op), Rows));
+    Op = string(cellfun(@(X) X.perf_op, Rows, 'UniformOutput',false));
+    for Stage = ["loadEphemeris", "readVisit", "readProc", "convertProc", "bjdProc", "visit", "run"]
+        testCase.verifyTrue(any(Op == "insertSourceCatalogs." + Stage), "no row " + Stage);
+    end
+    Visit = Rows{Op == "insertSourceCatalogs.visit"};
+    testCase.verifySubstring(Visit.corr_id, '101010v1');
+    testCase.verifyEqual(Visit.attrs.proc_rows, num2str(R.Nproc));
+    testCase.verifyGreaterThan(Visit.perf_us, 0);
+end
+
 function testUnknownRoute(testCase)
     testCase.verifyError(@() ingest(testCase, 'Route',"ftp"), 'insertArchiveSourceCatalogs2DB:route');
 end
