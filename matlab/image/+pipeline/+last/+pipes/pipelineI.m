@@ -1123,10 +1123,21 @@ function [Status, TableRaw, AllSI, MS, Coadd, OnlyMP, JD, GaiaCone] = pipelineI(
             % propagate photometric calibration to individual images
             if AnyCoaddExist
                 % tic;
-                GoodCrop = ~tools.cell.isempty_cell({ResRelZP.FitZP});
-                %DeltaZP = reshape([ResRelZP.FitZP], Nepoch, sum(GoodCrop));
-                DeltaZP = reshape([ResRelZP(GoodCrop).FitZP], Nepoch, sum(GoodCrop));
-                AllSI(:,GoodCrop) = PC(GoodCrop).applyPhotCalibShifts(AllSI(:,GoodCrop), 'DeltaZP',DeltaZP);
+                if Nepoch==1
+                    % A single image (pipeline.last.pipes.singleImageI, issue
+                    % #1335) is its own reference: no relative ZP is fitted,
+                    % and the calibration of its one-image coadd applies as
+                    % is. Not reached by visits: prePrep needs MinNim>=5.
+                    GoodCrop = reshape(NotIsEmptyCat, 1, []);
+                    if any(GoodCrop)
+                        AllSI(:,GoodCrop) = PC(GoodCrop).applyPhotCalibShifts(AllSI(:,GoodCrop), 'DeltaZP',zeros(1, sum(GoodCrop)));
+                    end
+                else
+                    GoodCrop = ~tools.cell.isempty_cell({ResRelZP.FitZP});
+                    %DeltaZP = reshape([ResRelZP.FitZP], Nepoch, sum(GoodCrop));
+                    DeltaZP = reshape([ResRelZP(GoodCrop).FitZP], Nepoch, sum(GoodCrop));
+                    AllSI(:,GoodCrop) = PC(GoodCrop).applyPhotCalibShifts(AllSI(:,GoodCrop), 'DeltaZP',DeltaZP);
+                end
                 % toc
             else
                 GoodCrop = false(1, size(AllSI,2));
