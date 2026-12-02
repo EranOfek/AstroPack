@@ -11,4 +11,5 @@
 %    pipeline.generic.prepSubImage - Prepare a New or Ref image for image subtraction: Back/Var, PSF, PSF photometry and calibration.
 %    pipeline.generic.makeDiffPairs - Make the (New, Ref) image pairs for image subtraction, one AstroZOGY per pair.
 %    pipeline.generic.registerPairs - Register the Ref to the New in each (New, Ref) pair, after the global back/var and flux matching estimates.
+%    pipeline.generic.subtractPairs - Image subtraction of registered (New, Ref) pairs: D, Gabor, S, Scorr and Z2.
  help pipeline.generic.allFunList
