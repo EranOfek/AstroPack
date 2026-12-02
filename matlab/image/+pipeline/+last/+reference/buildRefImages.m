@@ -113,14 +113,18 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'Write2Disk'           - whether to write the products to disk (def. true)
     %         'OutputDir'            - directory where the reference image products are written (def. '~/NewRef/')
     %         'WriteProp'            - list of AstroImage properties to write to disk (def. ["Image","Cat","Mask","PSF"])
-    %         'OutputRefTable'       - name of the DB table to be populated with reference-image metadata (def. 'ref_images_v5')
+    %         'Write2DB'             - whether to write the header of each reference image into the
+    %                   reference image table 'OutputRefTable' (pipeline.last.insertDB.insertRefImages2DB,
+    %                   discussion #1500) (def. false)
+    %         'RefSet'               - name of the reference set, written into the refset column; mandatory
+    %                   with 'Write2DB' (def. "")
+    %         'OutputRefTable'       - name of the DB table to be populated with reference-image metadata (def. 'image_ref')
     %         'DbHost'               - DB server host address (def. '10.150.28.18')
     %         'DbPort'               - DB server port (def. 9000)
-    %         'DbUser'               - DB user name (def. 'last_user')
-    %         'DbName'               - name of the DB on the ClickHouse server (def. 'last')
-    %         'DBTemplate'           - the column template (header keyword of each column of 'OutputRefTable'):
-    %                   an xlsx file, or the csv of its Images sheet (see db.util.read_xls2tableFormat).
-    %                   If empty, the csv in +pipeline/+last/+insertDB/config/ (def. [])
+    %         'DbUser'               - DB user name for reading the input images (def. 'last_user')
+    %         'DbName'               - name of the DB of 'OutputRefTable' on the ClickHouse server (def. 'last1')
+    %         'PassTokenRW'          - PasswordsManager token of the write access ('default' user) for
+    %                   'Write2DB' (def. 'LASTDB_Root')
     %         'Verbose'              - verbosity level: 0 (mute), 1, 2 (maximal) (def. 2)
     %         'AstrometricCatRad'    - cone radius [deg] for pre-fetching astrometric/photometric
     %                    reference catalogs once per field (def. 1)
@@ -177,7 +181,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %            RefMode  - "stack", "best" (see 'MinEpochAction') or "skipped";
     %            Nepoch   - number of epochs found in the DB (skipped there) or accepted;
     %            BestFWHM - DB FWHM of the epoch used by RefMode "best" (NaN otherwise)
-    %          - reference image files (Image, Mask, PSF, Cat) written to disk and ref_images table filled in the DB
+    %          - reference image files (Image, Mask, PSF, Cat) written to disk and image_ref table filled in the DB
     % Author : A.M. Krassilchtchikov (2026 Apr) 
     % Example: G = io.files.load2('LAST_RefIm_Grid_v3.mat'); RefGrid = G.LAST_RefIm_Grid;
     %          D = db.Db.connectLASTdb('Pass','*');
@@ -254,15 +258,15 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.WriteProp          = ["Image","Cat","Mask","PSF"];
         
         Args.Write2DB           = false;
-        Args.OutputRefTable     = 'ref_images_v5'; % the output DB table name  
+        Args.RefSet             = "";
+        Args.OutputRefTable     = 'image_ref';   % the output DB table name (discussion #1500)
         
         Args.DbHost             = '10.150.28.18' 
         Args.DbPort             = 9000;
-        Args.DbName             = 'last'
+        Args.DbName             = 'last1'
         Args.DbUser             = 'last_user'
         Args.PassToken          = 'LASTDB_User'
         
-        Args.DBTemplate          = [];   % [] - the csv template in +insertDB/config
         Args.PassTokenRW         = 'LASTDB_Root'
         
         Args.AstrometricCatRad     = 1;           % [deg] cone radius for pre-fetching reference catalogs
@@ -300,20 +304,17 @@ function [Result,Info] = buildRefImages(RefID, Args)
         PM = PasswordsManager;
         Db.Password = PM.search(Args.PassToken).Pass;
         Args.DB = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, Args.DbUser, Db.Password);        
-        if Args.Write2DB
-            % This line should be modified - colmns should be read from DB
-            % and not from local files...
-            if isempty(Args.DBTemplate)
-                % the template in git, so that it is the same on every machine (issue #1498)
-                Args.DBTemplate = fullfile(fileparts(fileparts(mfilename('fullpath'))), '+insertDB', 'config', ...
-                                           'Design-Database-Pipeline-ClickHouse.Images.csv');
-            end
-            TableColumns = db.util.read_xls2tableFormat(Args.DBTemplate,'Sheet','Images','TableName','ref_images');  
-            Db.Password = PM.search(Args.PassTokenRW).Pass;
-            Args.DB = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, 'default', Db.Password); 
-            Schema = Args.DB.describe(db.Db.concatDbTable(Args.DbName, Args.OutputRefTable));
+    end
+    % the write connection and the columns of the reference image table (discussion #1500)
+    if Args.Write2DB
+        if strlength(Args.RefSet) == 0
+            error('buildRefImages:RefSet', 'Write2DB needs the name of the reference set (RefSet)');
         end
-    end    
+        PM = PasswordsManager;
+        DBW = db.mex.ClickHouseClient(Args.DbHost, Args.DbPort, 'default', PM.search(Args.PassTokenRW).Pass);
+        RefSpec = pipeline.last.insertDB.util.loadColumnSpec(fullfile(fileparts(fileparts(mfilename('fullpath'))), ...
+                      '+insertDB', 'sql', 'image_ref_1500.md'), 'TableName',Args.OutputRefTable, 'DbName',Args.DbName);
+    end
     
 
     SkyPointMode = ~isempty(Args.RA);
@@ -898,7 +899,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     % the DB row is written from the header in memory (issue #1498)
                     RefImage.HeaderData = replaceVal(RefImage.HeaderData, {'NAXIS1','NAXIS2'}, ...
                         {size(RefImage.Image,2), size(RefImage.Image,1)});
-                    [RefImage, IDref] = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
+                    RefImage = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
                 
                     % 6. save the new reference image and its catalog, mask, and PSF to the disk
                     if Args.Write2Disk
@@ -919,12 +920,13 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         end
 
                         % no SUBDIR from the file time: a reference has no visit folder;
-                        % the PSF file header holds PSF_NST (issue #1499); the PSF is
-                        % written before the Cat, so that FILENAME of the header in memory
-                        % (e.g., for Write2DB) is still that of the Cat
+                        % the PSF file header holds PSF_NST (issue #1499); the Image is
+                        % written last, so that FILENAME of the header in memory, from which
+                        % the Write2DB row is made, is that of the Image, as for a reference
+                        % read from disk (discussion #1500)
                         imProc.io.saveProductImage(RefImage, AF, 'Path',OutputDir, ...
-                            'OutProduct',["Image","Mask","PSF","Cat"], ...
-                            'WriteHeader',[true, false, true, true], ...
+                            'OutProduct',["Mask","PSF","Cat","Image"], ...
+                            'WriteHeader',[false, true, true, true], ...
                             'AddSubDir',false, ...
                             'OverWrite',true,'SanifyPath',true);
                     end
@@ -932,13 +934,16 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     % 7. write the image metadata to the reference image table of the DB (use Args.OutputRefTable)
                     %    write the reference image catalog to the reference image catalog table of the DB
                     if Args.Write2DB 
-                        [~,Err,~] = imProc.db.insertImages(RefImage, 'DbTable', Args.OutputRefTable,...
-                            'DbName',Args.DbName,'Db', Args.DB, 'ColNameDic',TableColumns,...
-                            'ColNameID','id_ref', 'ID_Origin', IDref,...
-                            'CreateCsv',false,'Schema', Schema, 'DBConnector', 'native');
-                        if ~isempty(Err)
-                            fprintf('Iref = %d:\n',Iref);
-                            error('DB ingestion failed')
+                        if SkyPointMode
+                            GridArgs = {'RefTable',[], 'RefTableName',''};   % not a grid position
+                        else
+                            GridArgs = {'RefTable',RefGrid};
+                        end
+                        try
+                            pipeline.last.insertDB.insertRefImages2DB(RefImage, 'RefSet',Args.RefSet, 'Spec',RefSpec, ...
+                                'TableName',Args.OutputRefTable, 'DbName',Args.DbName, 'DB',DBW, GridArgs{:});
+                        catch ME
+                            error('buildRefImages:Write2DB', 'Iref = %d: DB ingestion failed: %s', Iref, ME.message);
                         end
                     end
             

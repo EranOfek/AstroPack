@@ -242,7 +242,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
 
             if NeedVisit
                 T0 = tic;
-                TV = headers2columns(HC, SpecVisit);
+                TV = pipeline.last.insertDB.util.headers2columns(HC, SpecVisit);
                 TV.ingestion_time_jd(:) = JDnow;
                 R.Time.ConvertVisit = toc(T0);
                 R.Nvisit = numel(HC);
@@ -257,7 +257,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
                     error('insertArchiveImageHeaders2DB:noProc', 'no epoch catalogues');
                 end
                 T0 = tic;
-                TP = headers2columns(HP, SpecProc);
+                TP = pipeline.last.insertDB.util.headers2columns(HP, SpecProc);
                 TP.ingestion_time_jd(:) = JDnow;
                 TP.id_coadd = matchCoaddID(HP, HC);
                 R.Time.ConvertProc = toc(T0);
@@ -279,7 +279,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
             try
                 if NeedVisit
                     T0 = tic;
-                    DB.insert(InfoVisit.TableName, dropEmptyText(TV), SchemaVisit);
+                    DB.insert(InfoVisit.TableName, pipeline.last.insertDB.util.dropEmptyText(TV), SchemaVisit);
                     R.Time.InsertVisit = toc(T0);
                     if Args.StampStatus
                         T0 = tic;
@@ -290,7 +290,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
                 end
                 if NeedProc
                     T0 = tic;
-                    DB.insert(InfoProc.TableName, dropEmptyText(TP), SchemaProc);
+                    DB.insert(InfoProc.TableName, pipeline.last.insertDB.util.dropEmptyText(TP), SchemaProc);
                     R.Time.InsertProc = toc(T0);
                     if Args.StampStatus
                         T0 = tic;
@@ -403,97 +403,6 @@ function H = readEpochHeaders(DataDir, Args)
     end
 end
 
-function T = headers2columns(H, Spec)
-    % Convert an array of headers to a struct of column arrays, as selected and typed in Spec
-    Nh   = numel(H);
-    Ncol = height(Spec);
-    T    = struct();
-    for Icol = 1:Ncol
-        T.(Spec.Column(Icol)) = emptyColumn(Spec.Type(Icol), Spec.Default(Icol), Nh);
-    end
-    IsHdr = Spec.Kind ~= "computed";
-    for Ih = 1:Nh
-        Keys = H(Ih).Data(:,1);
-        [Found, Ind] = ismember(Spec.Keyword, string(Keys));
-        for Icol = find(IsHdr & Found)'
-            Val = H(Ih).Data{Ind(Icol), 2};
-            Col = Spec.Column(Icol);
-            if Spec.Kind(Icol) == "sec4"
-                Sec = secValue(Val);
-                T.(Col)(Ih) = Sec(Spec.SecPart(Icol));
-            elseif Spec.Keyword(Icol) == "FIELDID"
-                T.(Col){Ih} = regexprep(textValue(Val), '^(\d+)\.$', '$1');   % 1214. -> 1214
-            else
-                T.(Col) = setValue(T.(Col), Ih, Val, Spec.Type(Icol));
-            end
-        end
-    end
-end
-
-function T = dropEmptyText(T)
-    % Leave out the text columns that are empty in every row: the DB fills them
-    % with the column default (''), and the ClickHouse mex cannot insert a column
-    % of only empty char cells (it takes it for an array column)
-    F = fieldnames(T);
-    for I = 1:numel(F)
-        if iscell(T.(F{I})) && all(cellfun(@isempty, T.(F{I})))
-            T = rmfield(T, F{I});
-        end
-    end
-end
-
-function Col = emptyColumn(Type, Default, N)
-    % Column of N default values with the MATLAB class of the ClickHouse type
-    switch char(Type)
-        case {'String', 'LowCardinality(String)'}
-            Col = repmat({''}, N, 1);
-        case 'Float64'
-            Col = nan(N, 1);
-        case 'Float32'
-            Col = nan(N, 1, 'single');
-        case {'UInt8','UInt16','UInt32','UInt64','Int8','Int16','Int32','Int64'}
-            Col = zeros(N, 1, lower(char(Type)));
-        case "DateTime64(3,'UTC')"
-            Col = zeros(N, 1);    % POSIX seconds
-        otherwise
-            error('insertArchiveImageHeaders2DB:type', 'Unsupported column type %s', Type);
-    end
-    if Default ~= "nan" && Default ~= "''" && Default ~= "0"
-        error('insertArchiveImageHeaders2DB:default', 'Unsupported default %s', Default);
-    end
-end
-
-function Col = setValue(Col, I, Val, Type)
-    % Convert one header value to the column type; blank/NaN keeps the default
-    switch char(Type)
-        case {'String', 'LowCardinality(String)'}
-            Col{I} = textValue(Val);
-        case {'Float64', 'Float32'}
-            V = numValue(Val);
-            if ~isnan(V)
-                Col(I) = V;
-            end
-        case 'UInt64'
-            if ischar(Val) || isstring(Val)
-                V = sscanf(char(Val), '%lu');       % exact: never through a double
-                if ~isempty(V)
-                    Col(I) = V;
-                end
-            elseif isnumeric(Val) && ~isempty(Val) && ~isnan(Val)
-                Col(I) = uint64(Val);
-            end
-        case {'UInt8','UInt16','UInt32','Int8','Int16','Int32','Int64'}
-            V = numValue(Val);
-            if ~isnan(V)
-                Col(I) = round(V);                  % cast saturates at the type limits
-            end
-        case "DateTime64(3,'UTC')"
-            if ischar(Val) || isstring(Val)
-                Col(I) = isoPosix(char(Val));
-            end
-    end
-end
-
 function V = numValue(Val)
     % Header value -> double (NaN if blank, not a number, or complex: the
     % pipeline writes e.g. PSF_ERR = sqrt(negative), and the ClickHouse mex
@@ -511,53 +420,6 @@ function V = numValue(Val)
     end
     if ~isreal(V)
         V = NaN;
-    end
-end
-
-function S = textValue(Val)
-    % Header value -> char (numbers without a trailing point; NaN -> '')
-    if ischar(Val) || isstring(Val)
-        S = strtrim(char(Val));
-    elseif isnumeric(Val) && ~isempty(Val) && ~isnan(Val(1))
-        if Val(1) == round(Val(1))
-            S = sprintf('%d', Val(1));
-        else
-            S = sprintf('%.15g', Val(1));
-        end
-    else
-        S = '';
-    end
-end
-
-function Sec = secValue(Val)
-    % '[xmin xmax ymin ymax]' -> int16 1x4 (zeros if missing)
-    Sec = zeros(1, 4, 'int16');
-    if ischar(Val) || isstring(Val)
-        V = imUtil.ccdsec.ccdsecStr2num(char(Val));
-    else
-        V = Val;
-    end
-    if isnumeric(V) && numel(V) == 4 && all(isfinite(V))
-        Sec = int16(V(:)');
-    end
-end
-
-function P = isoPosix(Str)
-    % ISO date-time text (UTC) -> POSIX seconds, 0 if it cannot be parsed.
-    % "60" seconds (convert.date2str before #1496, e.g. 01:17:60.000) is the next minute.
-    P = 0;
-    Add = 0;
-    if ~isempty(regexp(Str, 'T\d\d:\d\d:60(\.\d*)?$', 'once'))
-        Str = regexprep(Str, ':60(\.\d*)?$', ':59$1');
-        Add = 1;
-    end
-    Formats = {'yyyy-MM-dd''T''HH:mm:ss.SSS', 'yyyy-MM-dd''T''HH:mm:ss'};
-    for If = 1:numel(Formats)
-        try
-            P = posixtime(datetime(Str, 'InputFormat',Formats{If}, 'TimeZone','UTC')) + Add;
-            return
-        catch
-        end
     end
 end
 

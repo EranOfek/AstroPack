@@ -6,6 +6,10 @@ These four `.sql` files are **Sasha’s original table drafts** (`last_test.*`):
 - Column list, `COMMENT` clauses, `PARTITION BY` / `ORDER BY` only
 - **No** skip indexes, projections, or production codecs
 
+`image_ref.sql` is the DDL of `last1.image_ref` (reference images, discussion #1500), made by
+`pipeline.last.insertDB.util.discussion2sql` from the frozen discussion text `image_ref_1500.md`,
+which is also the column source of `pipeline.last.insertDB.insertRefImages2DB`.
+
 ## Schema ownership
 
 MATLAB ingest in the parent [`+insertDB`](../README.md) folder is a **producer**
