@@ -511,8 +511,10 @@ classdef ChLogger < handle
                 Body = matlab.net.http.MessageBody();
                 Body.Payload = unicode2native(Rows, 'UTF-8');
                 Req = matlab.net.http.RequestMessage('POST', Fields, Body);
+                % The log server is on the local network. MATLAB would otherwise send the request (with the
+                % password header) to the web proxy of HTTP_PROXY, as the Python and C++ clients do not.
                 Opts = matlab.net.http.HTTPOptions('ConnectTimeout', Ch.connect_timeout_s, ...
-                    'ResponseTimeout', Ch.read_timeout_s, 'ConvertResponse', false);
+                    'ResponseTimeout', Ch.read_timeout_s, 'ConvertResponse', false, 'UseProxy', false);
                 Resp = Req.send(Uri, Opts);
                 Code = double(Resp.StatusCode);
                 if Code == 200
