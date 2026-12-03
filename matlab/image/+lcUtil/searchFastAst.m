@@ -1,7 +1,8 @@
 function Table = searchFastAst(Obj, Args)
     % Search one MatchedSources visit for fast-moving asteroids.
     %   Orphan detections are linked and fitted by imUtil.asteroids.fitFastMotion.
-    %   Each returned track is one row. Vector columns are cells sorted by
+    %   Each returned track is one row. X2, Y2, XY, and PSF_CHI2DOF are the
+    %   median of the inliers. Vector columns are cells sorted by
     %   increasing JD. The minor-planet match is one call for the whole
     %   visit. Gaia is one cone per track, covering the fitted segment.
     % Input  : - A single MatchedSources object.
@@ -99,6 +100,10 @@ function Table = searchFastAst(Obj, Args)
     VectorMAGERR_APER_3 = cell(N,1);
     VectorSN = cell(N,1);
     VectorFLAGS = cell(N,1);
+    X2 = nan(N,1);
+    Y2 = nan(N,1);
+    XY = nan(N,1);
+    PSF_CHI2DOF = nan(N,1);
     VectorX = cell(N,1);
     VectorY = cell(N,1);
     VectorDistGaia = cell(N,1);
@@ -142,6 +147,10 @@ function Table = searchFastAst(Obj, Args)
         VectorFLAGS{K}  = takeCol(Obj, 'FLAGS', Ind);
         VectorX{K}      = takeCol(Obj, 'X', Ind);
         VectorY{K}      = takeCol(Obj, 'Y', Ind);
+        X2(K)          = median(takeCol(Obj, 'X2', Ind), 'omitnan');
+        Y2(K)          = median(takeCol(Obj, 'Y2', Ind), 'omitnan');
+        XY(K)          = median(takeCol(Obj, 'XY', Ind), 'omitnan');
+        PSF_CHI2DOF(K) = median(takeCol(Obj, 'PSF_CHI2DOF', Ind), 'omitnan');
 
         if Args.SearchGaia
             [VectorDistGaia{K}, VectorMagBpGaia{K}] = gaiaNearTrack( ...
@@ -164,6 +173,7 @@ function Table = searchFastAst(Obj, Args)
     end
 
     Table = table(MidJD, RA, Dec, UPIX_HIGH, PM_RA, PM_Dec, PM, PA, Ndet, RMS, Epoch, DistMP, ...
+        X2, Y2, XY, PSF_CHI2DOF, ...
         VectorJD, VectorRA, VectorDec, VectorFitRA, VectorFitDec, ...
         VectorMAG_PSF, VectorMAG_APER_3, VectorMAGERR_PSF, VectorMAGERR_APER_3, ...
         VectorSN, VectorFLAGS, VectorX, VectorY, VectorDistGaia, VectorMagBpGaia);
@@ -173,6 +183,7 @@ end
 function Names = fastAstNames()
     Names = {'MidJD','RA','Dec','UPIX_HIGH','PM_RA','PM_Dec','PM','PA', ...
              'Ndet','RMS','Epoch','DistMP', ...
+             'X2','Y2','XY','PSF_CHI2DOF', ...
              'VectorJD','VectorRA','VectorDec','VectorFitRA','VectorFitDec', ...
              'VectorMAG_PSF','VectorMAG_APER_3','VectorMAGERR_PSF','VectorMAGERR_APER_3', ...
              'VectorSN','VectorFLAGS','VectorX','VectorY', ...
@@ -182,8 +193,10 @@ end
 function Table = emptyTable(Names)
     Types = repmat({'double'}, 1, numel(Names));
     Types{4} = 'int64';
-    for I=13:numel(Names)
-        Types{I} = 'cell';
+    for I=1:numel(Names)
+        if startsWith(Names{I}, 'Vector')
+            Types{I} = 'cell';
+        end
     end
     Table = table('Size',[0, numel(Names)], 'VariableTypes',Types, 'VariableNames',Names);
 end

@@ -1,30 +1,34 @@
 function Table = searchTrends(Obj, Args)
     % Polynomial trends for the sources in one MatchedSources visit.
-    %   Each source is tested with a line, a quadratic, and a cubic against
-    %   a constant. The statistic is the nested F test. Stars that share an
-    %   epoch mask are fitted together. Every source with enough good epochs
-    %   is returned, in source order.
+    %   The light curve is MAG_BEST: MAG_APER_3 brighter than the scatter
+    %   crossing, MAG_PSF fainter than it. Each source is tested with a line,
+    %   a quadratic, and a cubic against a constant. The statistic is the
+    %   nested F test. Stars that share an epoch mask are fitted together.
+    %   Every source with enough good epochs is returned, in source order.
     % Input  : - A single MatchedSources object. Epoch is the first dimension.
     %          * ...,key,val,...
     %            'MinNpt' - Minimum number of epochs in the fit. Default is 8.
+    %            'MagBest' - Struct from lcUtil.selectMagBest. Empty runs
+    %                   that choice here. Default is [].
     %            'FieldPSF' - PSF magnitude column. Default is 'MAG_PSF'.
     %            'FieldAper' - Aperture magnitude column. Default is 'MAG_APER_3'.
-    %                   When the column is absent the aperture entries are NaN.
     %            'FlagsList' - Flag bits removed before the fit. Default is
     %                   {'NearEdge','Saturated','NaN','Negative'}.
     %            'BitDic' - BitDictionary. Empty builds one only when FLAGS
     %                   is present. Default is [].
     %            'CooUnits' - Units of RA and Dec in the object. The output
     %                   positions are degrees. Default is 'deg'.
-    % Output : - A table, one row per source. Columns are listed in trendNames.
-    %            Slopes are magnitudes per day about MidJD. An empty visit
-    %            returns the same columns.
+    % Output : - A table, one row per source. UsePSF is 1 for MAG_PSF and 0
+    %            for MAG_APER_3. Slopes are magnitudes per day about MidJD.
+    %            An empty visit returns the same columns.
     % Author : Eran Ofek (Dec 2026)
-    % Example: T = lcUtil.searchTrends(MS);
+    % Example: Best = lcUtil.selectMagBest(MS);
+    %          T = lcUtil.searchTrends(MS, 'MagBest',Best);
 
     arguments
         Obj(1,1) MatchedSources
         Args.MinNpt(1,1) double         = 8;
+        Args.MagBest                    = [];
         Args.FieldPSF char              = 'MAG_PSF';
         Args.FieldAper char             = 'MAG_APER_3';
         Args.FlagsList cell             = {'NearEdge','Saturated','NaN','Negative'};
@@ -36,26 +40,25 @@ function Table = searchTrends(Obj, Args)
     if ~isfield(Obj.Data, 'RA') || ~isfield(Obj.Data, 'Dec')
         error('searchTrends:NoCoo', 'RA and Dec are required');
     end
-    if ~isfield(Obj.Data, Args.FieldPSF)
-        error('searchTrends:NoMag', 'Data.%s is required', Args.FieldPSF);
-    end
 
-    MagP = Obj.Data.(Args.FieldPSF);
-    [Nepoch, Nsrc] = size(MagP);
     JD = Obj.JD(:);
+    if isfield(Obj.Data, 'FLAGS') && ~isempty(Args.FlagsList) && isempty(Args.BitDic)
+        Args.BitDic = BitDictionary;
+    end
+    if isempty(Args.MagBest)
+        [Mag, UseAll, MagCrossVal] = lcUtil.selectMagBest(Obj, ...
+            'FieldPSF',Args.FieldPSF, 'FieldAper',Args.FieldAper, ...
+            'FlagsList',Args.FlagsList, 'BitDic',Args.BitDic);
+    else
+        [Mag, UseAll, MagCrossVal] = lcUtil.selectMagBest(Obj, 'MagBest',Args.MagBest);
+    end
+    [Nepoch, Nsrc] = size(Mag);
     if numel(JD)~=Nepoch || max(JD)<2400000
         error('searchTrends:BadJD', 'JD must be a Julian date per epoch');
     end
 
-    HasAper = isfield(Obj.Data, Args.FieldAper);
-    Good = isfinite(MagP);
-    if HasAper
-        Good = Good & isfinite(Obj.Data.(Args.FieldAper));
-    end
+    Good = isfinite(Mag);
     if isfield(Obj.Data, 'FLAGS') && ~isempty(Args.FlagsList)
-        if isempty(Args.BitDic)
-            Args.BitDic = BitDictionary;
-        end
         Good = Good & ~Args.BitDic.findBit(Obj.Data.FLAGS, Args.FlagsList);
     end
     if isfield(Obj.Data, 'FORCED')
@@ -75,15 +78,13 @@ function Table = searchTrends(Obj, Args)
     Dec = nan(N,1);
     Ndet = zeros(N,1);
     FLAGS = nan(N,1);
-    MeanP = nan(N,1);  RmsP = nan(N,1);  SlopeP = nan(N,1);
-    F1P = nan(N,1);    P1P = nan(N,1);
-    F2P = nan(N,1);    P2P = nan(N,1);
-    F3P = nan(N,1);    P3P = nan(N,1);
-    C0 = nan(N,1);     C1 = nan(N,1);     C2 = nan(N,1);  C3 = nan(N,1);
-    MeanA = nan(N,1);  RmsA = nan(N,1);   SlopeA = nan(N,1);
-    F1A = nan(N,1);    P1A = nan(N,1);
-    F2A = nan(N,1);    P2A = nan(N,1);
-    F3A = nan(N,1);    P3A = nan(N,1);
+    MeanB = nan(N,1);
+    RmsB = nan(N,1);
+    SlopeB = nan(N,1);
+    F1 = nan(N,1);  Prob1 = nan(N,1);
+    F2 = nan(N,1);  Prob2 = nan(N,1);
+    F3 = nan(N,1);  Prob3 = nan(N,1);
+    C0 = nan(N,1);  C1 = nan(N,1);  C2 = nan(N,1);  C3 = nan(N,1);
 
     Ngrp = max(Grp);
     for Ig=1:Ngrp
@@ -97,25 +98,15 @@ function Table = searchTrends(Obj, Args)
         Dec(Sel) = median(Obj.Data.Dec(Epoch, Col), 1, 'omitnan').';
         FLAGS(Sel) = orFlags(Obj, Epoch, Col);
 
-        Sp = polyStats(JdE, MagP(Epoch, Col));
-        MeanP(Sel) = Sp.Mean;
-        RmsP(Sel) = Sp.RMS;
-        SlopeP(Sel) = Sp.Slope;
-        F1P(Sel) = Sp.F1;  P1P(Sel) = Sp.Prob1;
-        F2P(Sel) = Sp.F2;  P2P(Sel) = Sp.Prob2;
-        F3P(Sel) = Sp.F3;  P3P(Sel) = Sp.Prob3;
-        C0(Sel) = Sp.C0;   C1(Sel) = Sp.C1;
-        C2(Sel) = Sp.C2;   C3(Sel) = Sp.C3;
-
-        if HasAper
-            Sa = polyStats(JdE, Obj.Data.(Args.FieldAper)(Epoch, Col));
-            MeanA(Sel) = Sa.Mean;
-            RmsA(Sel) = Sa.RMS;
-            SlopeA(Sel) = Sa.Slope;
-            F1A(Sel) = Sa.F1;  P1A(Sel) = Sa.Prob1;
-            F2A(Sel) = Sa.F2;  P2A(Sel) = Sa.Prob2;
-            F3A(Sel) = Sa.F3;  P3A(Sel) = Sa.Prob3;
-        end
+        S = polyStats(JdE, Mag(Epoch, Col));
+        MeanB(Sel) = S.Mean;
+        RmsB(Sel) = S.RMS;
+        SlopeB(Sel) = S.Slope;
+        F1(Sel) = S.F1;  Prob1(Sel) = S.Prob1;
+        F2(Sel) = S.F2;  Prob2(Sel) = S.Prob2;
+        F3(Sel) = S.F3;  Prob3(Sel) = S.Prob3;
+        C0(Sel) = S.C0;  C1(Sel) = S.C1;
+        C2(Sel) = S.C2;  C3(Sel) = S.C3;
     end
 
     if ~strcmp(Args.CooUnits, 'deg')
@@ -131,40 +122,25 @@ function Table = searchTrends(Obj, Args)
         UPIX_HIGH(Ok) = Pix(:);
     end
 
-    MeanMAG_PSF = MeanP;
-    RMS_PSF = RmsP;
-    SlopeMAG_PSF = SlopeP;
-    F1_PSF = F1P;  Prob1_PSF = P1P;
-    F2_PSF = F2P;  Prob2_PSF = P2P;
-    F3_PSF = F3P;  Prob3_PSF = P3P;
-    C0_PSF = C0;   C1_PSF = C1;  C2_PSF = C2;  C3_PSF = C3;
-    MeanMAG_APER_3 = MeanA;
-    RMS_APER_3 = RmsA;
-    SlopeMAG_APER_3 = SlopeA;
-    F1_APER_3 = F1A;  Prob1_APER_3 = P1A;
-    F2_APER_3 = F2A;  Prob2_APER_3 = P2A;
-    F3_APER_3 = F3A;  Prob3_APER_3 = P3A;
-    ProbMin_PSF = min([P1P, P2P, P3P], [], 2, 'omitnan');
-    ProbMin_APER_3 = min([P1A, P2A, P3A], [], 2, 'omitnan');
+    UsePSF = UseAll(Isrc).';
+    MagCross = repmat(MagCrossVal, N, 1);
+    MeanMAG_BEST = MeanB;
+    RMS_MAG_BEST = RmsB;
+    SlopeMAG_BEST = SlopeB;
+    ProbMin = min([Prob1, Prob2, Prob3], [], 2, 'omitnan');
 
-    Table = table(MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, ...
-        MeanMAG_PSF, RMS_PSF, SlopeMAG_PSF, ...
-        F1_PSF, Prob1_PSF, F2_PSF, Prob2_PSF, F3_PSF, Prob3_PSF, ...
-        C0_PSF, C1_PSF, C2_PSF, C3_PSF, ...
-        MeanMAG_APER_3, RMS_APER_3, SlopeMAG_APER_3, ...
-        F1_APER_3, Prob1_APER_3, F2_APER_3, Prob2_APER_3, F3_APER_3, Prob3_APER_3, ...
-        ProbMin_PSF, ProbMin_APER_3);
+    Table = table(MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, UsePSF, MagCross, ...
+        MeanMAG_BEST, RMS_MAG_BEST, SlopeMAG_BEST, ...
+        F1, Prob1, F2, Prob2, F3, Prob3, ...
+        C0, C1, C2, C3, ProbMin);
     Table.Properties.VariableNames = Names;
 end
 
 function Names = trendNames()
-    Names = {'MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS', ...
-             'MeanMAG_PSF','RMS_PSF','SlopeMAG_PSF', ...
-             'F1_PSF','Prob1_PSF','F2_PSF','Prob2_PSF','F3_PSF','Prob3_PSF', ...
-             'C0_PSF','C1_PSF','C2_PSF','C3_PSF', ...
-             'MeanMAG_APER_3','RMS_APER_3','SlopeMAG_APER_3', ...
-             'F1_APER_3','Prob1_APER_3','F2_APER_3','Prob2_APER_3','F3_APER_3','Prob3_APER_3', ...
-             'ProbMin_PSF','ProbMin_APER_3'};
+    Names = {'MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS','UsePSF','MagCross', ...
+             'MeanMAG_BEST','RMS_MAG_BEST','SlopeMAG_BEST', ...
+             'F1','Prob1','F2','Prob2','F3','Prob3', ...
+             'C0','C1','C2','C3','ProbMin'};
 end
 
 function Table = emptyTable(Names)
