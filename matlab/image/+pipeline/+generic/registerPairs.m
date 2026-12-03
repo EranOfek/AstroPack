@@ -5,7 +5,9 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %      of the New and Ref (BackN, BackR, VarN, VarR); the Back/Var
     %      images are filled if empty.
     %   2. AstroDiff.estimateFnFr - the flux matching factors from the zero
-    %      point header keywords ('NewZP', 'RefZP').
+    %      point header keywords ('NewZP', 'RefZP'). Optionally, if the New
+    %      or the Ref lacks its keyword, both images of the pair use the
+    %      'FallbackZP' keyword, so that Fn and Fr are on the same scale.
     %   3. AstroDiff.register - the Ref is resampled to the New grid; the
     %      pixels outside the Ref get the NaN bit in the Ref mask and are
     %      replaced (AstroDiff.replaceNaN).
@@ -29,6 +31,11 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %            'NewZP' - Zero point header keyword of the New, passed to
     %                   AstroDiff.estimateFnFr. Default is 'PT_ZP'.
     %            'RefZP' - Like 'NewZP', for the Ref. Default is 'PT_ZP'.
+    %            'FallbackZP' - Zero point header keyword used for both
+    %                   images of a pair in which the New or the Ref lacks
+    %                   its 'NewZP'/'RefZP' keyword (e.g., 'PH_ZP'). If
+    %                   empty, there is no fallback and Fn/Fr of such a pair
+    %                   are not finite. Default is ''.
     %            'registerArgs' - A cell array of arguments to pass to
     %                   AstroDiff.register. Default is {}.
     %            'NoOverlapBit' - The mask bit marking the pixels outside
@@ -44,6 +51,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %          - The PairInfo table, with the columns updated (Keep, iAD)
     %            or added:
     %            .ZpN, .ZpR - The New and Ref zero points used.
+    %            .ZPFallback - true if the pair used 'FallbackZP'.
     %            .FnFrFinite - true if Fn and Fr are finite.
     %            .RegOverlapFrac - Overlap fraction over the whole New.
     %            .OwnedOverlapFrac - Overlap fraction over the owned box
@@ -61,6 +69,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
         Args.estimateBackVarArgs cell      = {};
         Args.NewZP                         = 'PT_ZP';
         Args.RefZP                         = 'PT_ZP';
+        Args.FallbackZP                    = '';
         Args.registerArgs cell             = {};
         Args.NoOverlapBit                  = 'NaN';
         Args.MinimumOverlapFraction        = 0.5;
@@ -75,6 +84,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     Npair = height(PairInfo);
     PairInfo.ZpN              = nan(Npair,1);
     PairInfo.ZpR              = nan(Npair,1);
+    PairInfo.ZPFallback       = false(Npair,1);
     PairInfo.FnFrFinite       = false(Npair,1);
     PairInfo.RegOverlapFrac   = nan(Npair,1);
     PairInfo.OwnedOverlapFrac = nan(Npair,1);
@@ -85,7 +95,21 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     if Nad>0
         % 1-3. as in pipelineII
         AD.estimateBackVar(Args.estimateBackVarArgs{:});
-        AD.estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
+        if isempty(Args.FallbackZP)
+            AD.estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
+        else
+            % per pair: the fallback keyword for both images if one lacks its keyword
+            for Iad=1:1:Nad
+                NoNewZP = ischar(Args.NewZP) && ~AD(Iad).New.HeaderData.isKeyExist(Args.NewZP);
+                NoRefZP = ischar(Args.RefZP) && ~AD(Iad).Ref.HeaderData.isKeyExist(Args.RefZP);
+                if NoNewZP || NoRefZP
+                    AD(Iad).estimateFnFr('NewZP',Args.FallbackZP, 'RefZP',Args.FallbackZP);
+                    PairInfo.ZPFallback(PairInfo.iAD==Iad) = true;
+                else
+                    AD(Iad).estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
+                end
+            end
+        end
         AD.register(Args.registerArgs{:});
     end
 
