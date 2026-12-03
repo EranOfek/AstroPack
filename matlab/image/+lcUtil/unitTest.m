@@ -4,6 +4,8 @@ function Result = unitTest()
 
     findAstrometricFlare_unitTest();
     searchFastAst_unitTest();
+    searchSatGlints_unitTest();
+    searchTrends_unitTest();
 
     Result = true;
 end
@@ -159,5 +161,192 @@ function searchFastAst_unitTest()
     if height(T0)~=0 || ~strcmp(T0.Properties.VariableNames{4}, 'UPIX_HIGH') || ...
             ~strcmp(class(T0.UPIX_HIGH), 'int64')
         error('A visit with no orphans must return an empty table with the column types');
+    end
+end
+
+function searchSatGlints_unitTest()
+    % One bright single, one faint single, a two-epoch star, a forced
+    % column, and a position with no Dec. Only the bright single and a
+    % second single above the cut survive, in time order.
+    Nepoch = 6;
+    JD = 2460000 + (0:Nepoch-1).';
+    Nsrc = 6;
+    RA = nan(Nepoch, Nsrc);
+    Dec = nan(Nepoch, Nsrc);
+    SN = nan(Nepoch, Nsrc);
+    Mag = nan(Nepoch, Nsrc);
+    MagA = nan(Nepoch, Nsrc);
+    X = nan(Nepoch, Nsrc);
+    Y = nan(Nepoch, Nsrc);
+    X2 = nan(Nepoch, Nsrc);
+    Y2 = nan(Nepoch, Nsrc);
+    XY = nan(Nepoch, Nsrc);
+    Chi = nan(Nepoch, Nsrc);
+    Forced = zeros(Nepoch, Nsrc);
+    Flags = zeros(Nepoch, Nsrc);
+
+    RA(3,1) = 10;  Dec(3,1) = 20;  SN(3,1) = 25;
+    Mag(3,1) = 14; MagA(3,1) = 14.2;
+    X(3,1) = 100;  Y(3,1) = 200;
+    X2(3,1) = 1.1; Y2(3,1) = 1.2; XY(3,1) = 0.05; Chi(3,1) = 0.9;
+
+    RA(1,2) = 10.1; Dec(1,2) = 20.1; SN(1,2) = 9; Mag(1,2) = 18;
+
+    RA([2,4],3) = 10.2; Dec([2,4],3) = 20.2; SN([2,4],3) = 50;
+
+    RA(5,4) = 10.3; Dec(5,4) = 20.3; SN(5,4) = 40; Forced(:,4) = 1;
+
+    RA(2,5) = 11;  Dec(2,5) = 21;  SN(2,5) = 15;
+    Mag(2,5) = 15; MagA(2,5) = 15.5;
+    X(2,5) = 30;   Y(2,5) = 40;
+    X2(2,5) = 2;   Y2(2,5) = 2.5; XY(2,5) = -0.2; Chi(2,5) = 1.1;
+
+    RA(6,6) = 12; SN(6,6) = 100;
+
+    MS = MatchedSources;
+    MS.JD = JD;
+    MS.addMatrix(RA, 'RA');
+    MS.addMatrix(Dec, 'Dec');
+    MS.addMatrix(SN, 'SN');
+    MS.addMatrix(Mag, 'MAG_PSF');
+    MS.addMatrix(MagA, 'MAG_APER_3');
+    MS.addMatrix(X, 'X');
+    MS.addMatrix(Y, 'Y');
+    MS.addMatrix(X2, 'X2');
+    MS.addMatrix(Y2, 'Y2');
+    MS.addMatrix(XY, 'XY');
+    MS.addMatrix(Chi, 'PSF_CHI2DOF');
+    MS.addMatrix(Forced, 'FORCED');
+    MS.addMatrix(Flags, 'FLAGS');
+
+    T = lcUtil.searchSatGlints(MS, 'FlagsList',{});
+    if height(T)~=2
+        error('Only the two single detections above the S/N cut are glints');
+    end
+    if max(abs(T.JD_Glint - JD([2,3])))>0 || max(abs(T.RA - [11; 10]))>0 || ...
+            max(abs(T.Dec - [21; 20]))>0 || max(abs(T.SN - [15; 25]))>0
+        error('Glints must be sorted by JD and carry the detection position and SN');
+    end
+    if T.MAG_PSF(1)~=15 || T.MAG_APER_3(2)~=14.2 || T.X(2)~=100 || ...
+            T.Y2(1)~=2.5 || T.XY(2)~=0.05 || T.PSF_CHI2DOF(1)~=1.1
+        error('Photometry and shape must come from the detection epoch');
+    end
+    Pix = int64(celestial.healpix.ang2pix(2.^16, T.RA, T.Dec, ...
+        'Type','nested', 'CooUnits','deg', 'UniqueID',true));
+    if ~isa(T.UPIX_HIGH, 'int64') || any(T.UPIX_HIGH~=Pix)
+        error('UPIX_HIGH must be the nested Nside=2^16 unique index');
+    end
+
+    Tlow = lcUtil.searchSatGlints(MS, 'FlagsList',{}, 'MinSN',5);
+    if height(Tlow)~=3 || Tlow.SN(1)~=9
+        error('MinSN must admit the fainter single and still reject the star and the forced column');
+    end
+
+    BD = BitDictionary;
+    [~, ~, BitDec] = BD.name2bit({'Saturated'});
+    Flags(3,1) = BitDec;
+    MS.addMatrix(Flags, 'FLAGS');
+    Tflag = lcUtil.searchSatGlints(MS, 'BitDic',BD);
+    if height(Tflag)~=1 || Tflag.RA~=11
+        error('A saturated single detection must be removed');
+    end
+
+    Quiet = MatchedSources;
+    Quiet.JD = JD;
+    Quiet.addMatrix(repmat(10, Nepoch, 2), 'RA');
+    Quiet.addMatrix(repmat(20, Nepoch, 2), 'Dec');
+    Quiet.addMatrix(repmat(30, Nepoch, 2), 'SN');
+    T0 = lcUtil.searchSatGlints(Quiet, 'FlagsList',{});
+    if height(T0)~=0 || ~strcmp(T0.Properties.VariableNames{1}, 'JD_Glint') || ...
+            ~strcmp(class(T0.UPIX_HIGH), 'int64')
+        error('A visit with no single-epoch detections must return an empty table');
+    end
+end
+
+function searchTrends_unitTest()
+    % A constant, a line, the same line with two epochs missing, a source
+    % with too few epochs, and a forced column. The first three are returned.
+    Nepoch = 20;
+    JD = 2460000 + (0:Nepoch-1).' .* (20./86400);
+    MidAll = mean(JD);
+    Dt = JD - MidAll;
+    Line = 15 + 50.*Dt;
+    Nsrc = 5;
+
+    Mag = nan(Nepoch, Nsrc);
+    Mag(:,1) = 16;
+    Mag(:,2) = Line;
+    Mag(:,3) = Line;
+    Mag([5,6],3) = NaN;
+    Mag(1:5,4) = Line(1:5);
+    Mag(:,5) = Line;
+    Aper = Mag + 0.2;
+
+    RA = ones(Nepoch,1) .* [10, 11, 12, 13, 14];
+    Dec = ones(Nepoch,1) .* [20, 21, 22, 23, 24];
+    Forced = zeros(Nepoch, Nsrc);
+    Forced(:,5) = 1;
+    Flags = zeros(Nepoch, Nsrc);
+
+    MS = MatchedSources;
+    MS.JD = JD;
+    MS.addMatrix(RA, 'RA');
+    MS.addMatrix(Dec, 'Dec');
+    MS.addMatrix(Mag, 'MAG_PSF');
+    MS.addMatrix(Aper, 'MAG_APER_3');
+    MS.addMatrix(Forced, 'FORCED');
+    MS.addMatrix(Flags, 'FLAGS');
+
+    T = lcUtil.searchTrends(MS, 'FlagsList',{});
+    if height(T)~=3 || max(abs(T.RA - [10;11;12]))>0 || max(abs(T.Dec - [20;21;22]))>0
+        error('Trends must keep every unforced source with at least 8 epochs, in source order');
+    end
+    if T.Ndet(1)~=Nepoch || T.Ndet(3)~=Nepoch-2 || abs(T.MidJD(1) - MidAll)>0
+        error('Ndet and MidJD must follow the epochs that entered the fit');
+    end
+    Use3 = true(Nepoch,1);
+    Use3([5,6]) = false;
+    C0gap = 15 + 50.*(mean(JD(Use3)) - MidAll);
+    if abs(T.MeanMAG_PSF(1) - 16)>1e-10 || abs(T.SlopeMAG_PSF(1))>1e-8 || ...
+            abs(T.C0_PSF(1) - 16)>1e-10
+        error('A constant light curve must have a zero slope and that mean');
+    end
+    if abs(T.SlopeMAG_PSF(2) - 50)>1e-4 || abs(T.C0_PSF(2) - 15)>1e-6 || ...
+            abs(T.C1_PSF(2) - 50)>1e-4 || abs(T.C2_PSF(2))>1e-2 || abs(T.C3_PSF(2))>1
+        error('The line coefficients must be in magnitudes per day about MidJD');
+    end
+    if abs(T.SlopeMAG_PSF(3) - 50)>1e-4 || abs(T.C0_PSF(3) - C0gap)>1e-4 || ...
+            abs(T.MidJD(3) - mean(JD(Use3)))>0
+        error('A gappy line must be fitted on its own epochs');
+    end
+    if ~(T.Prob1_PSF(2)==0 || T.Prob1_PSF(2)<1e-8) || ...
+            abs(T.SlopeMAG_APER_3(2) - 50)>1e-4 || abs(T.MeanMAG_APER_3(2) - 15.2)>1e-6
+        error('The line must be significant in both PSF and aperture magnitudes');
+    end
+    Pix = int64(celestial.healpix.ang2pix(2.^16, T.RA, T.Dec, ...
+        'Type','nested', 'CooUnits','deg', 'UniqueID',true));
+    if ~isa(T.UPIX_HIGH, 'int64') || any(T.UPIX_HIGH~=Pix)
+        error('UPIX_HIGH must be the nested Nside=2^16 unique index');
+    end
+
+    BD = BitDictionary;
+    [~, ~, BitDec] = BD.name2bit({'Saturated'});
+    Flags(10,2) = BitDec;
+    MS.addMatrix(Flags, 'FLAGS');
+    Tflag = lcUtil.searchTrends(MS, 'BitDic',BD);
+    Iline = Tflag.RA==11;
+    if nnz(Iline)~=1 || Tflag.Ndet(Iline)~=Nepoch-1 || abs(Tflag.SlopeMAG_PSF(Iline) - 50)>1e-4
+        error('A saturated epoch must leave the fit and the line slope must remain');
+    end
+
+    Quiet = MatchedSources;
+    Quiet.JD = JD;
+    Quiet.addMatrix(repmat(10, Nepoch, 2), 'RA');
+    Quiet.addMatrix(repmat(20, Nepoch, 2), 'Dec');
+    Quiet.addMatrix(nan(Nepoch, 2), 'MAG_PSF');
+    T0 = lcUtil.searchTrends(Quiet, 'FlagsList',{});
+    if height(T0)~=0 || ~strcmp(T0.Properties.VariableNames{9}, 'SlopeMAG_PSF') || ...
+            ~strcmp(class(T0.UPIX_HIGH), 'int64')
+        error('A visit with no usable light curves must return an empty table');
     end
 end
