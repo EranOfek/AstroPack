@@ -13,7 +13,10 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     %   3. Re-fit the PSF photometry (imProc.sources.psfFitPhot) and the
     %      photometric zero point PH_ZP on MAG_PSF (imProc.calib.photometricZP).
     %   4. Optionally calibrate with imProc.calib.fitPhotCalibTrans, unless
-    %      the header already has PT_SPEC.
+    %      the header already has PT_SPEC. An image with PT_SPEC but without
+    %      the 'KeyZP' keyword is calibrated again ('RecalibrateNoZP'), or
+    %      left as is (the caller may then use PH_ZP, see the 'FallbackZP'
+    %      argument of pipeline.generic.registerPairs).
     %   The function only reports: nothing is removed, and nothing is
     %   decided for the caller (see Info).
     %   Moved from pipeline.last.pipes.pipelineII (sections 6, New and Ref).
@@ -58,6 +61,9 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     %                   fitPhotCalibTrans (step 4). Default is true.
     %            'KeyZP' - Zero point keyword whose presence is reported in
     %                   Info.HasZP. Default is 'PT_ZP'.
+    %            'RecalibrateNoZP' - A logical indicating if to run
+    %                   fitPhotCalibTrans on an image that has PT_SPEC but
+    %                   not the 'KeyZP' keyword. Default is true.
     % Output : - The AstroImage object (the input is modified).
     %          - A cell array of the PhotCalibTrans objects returned by
     %            fitPhotCalibTrans, one per image; empty if not calibrated.
@@ -67,6 +73,8 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     %            .PSFNotSane - true if the new PSF was not sane and the
     %                   original one was kept.
     %            .Calibrated - true if fitPhotCalibTrans was run.
+    %            .Recalibrated - true if fitPhotCalibTrans was run on an
+    %                   image that had PT_SPEC but not the 'KeyZP' keyword.
     %            .HasZP - true if the header has the 'KeyZP' keyword at the end.
     %            .Msg - A string message.
     % Author : Dana Kovaleva (Nov 2026)
@@ -98,6 +106,7 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
 
         Args.Calibrate logical         = true;
         Args.KeyZP                     = 'PT_ZP';
+        Args.RecalibrateNoZP logical   = true;
     end
 
     Nobj = numel(Obj);
@@ -106,6 +115,7 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     Info.PSFRepopulated = false(size(Obj));
     Info.PSFNotSane     = false(size(Obj));
     Info.Calibrated     = false(size(Obj));
+    Info.Recalibrated   = false(size(Obj));
     Info.HasZP          = false(size(Obj));
     Info.Msg            = strings(size(Obj));
 
@@ -151,9 +161,12 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
         end
 
         % 4. Calibration
-        if Args.Calibrate && ~Obj(Iobj).HeaderData.isKeyExist('PT_SPEC')
+        HasSpec = Obj(Iobj).HeaderData.isKeyExist('PT_SPEC');
+        NoZP    = ~Obj(Iobj).HeaderData.isKeyExist(Args.KeyZP);
+        if Args.Calibrate && (~HasSpec || (Args.RecalibrateNoZP && NoZP))
             [Obj(Iobj), PC{Iobj}] = imProc.calib.fitPhotCalibTrans(Obj(Iobj), 'IsMeanImages',Args.IsBackgroundSubtracted);
-            Info.Calibrated(Iobj) = true;
+            Info.Calibrated(Iobj)   = true;
+            Info.Recalibrated(Iobj) = HasSpec;
         end
 
         Info.HasZP(Iobj) = Obj(Iobj).HeaderData.isKeyExist(Args.KeyZP);
