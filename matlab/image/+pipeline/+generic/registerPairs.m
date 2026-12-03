@@ -5,9 +5,10 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %      of the New and Ref (BackN, BackR, VarN, VarR); the Back/Var
     %      images are filled if empty.
     %   2. AstroDiff.estimateFnFr - the flux matching factors from the zero
-    %      point header keywords ('NewZP', 'RefZP'). Optionally, if the New
-    %      or the Ref lacks its keyword, both images of the pair use the
-    %      'FallbackZP' keyword, so that Fn and Fr are on the same scale.
+    %      point header keywords ('NewZP', 'RefZP'). If Fn or Fr is not
+    %      finite (the keyword is missing or NaN, e.g. a failed calibration),
+    %      both images of the pair use the 'FallbackZP' keyword, so that Fn
+    %      and Fr are on the same scale.
     %   3. AstroDiff.register - the Ref is resampled to the New grid; the
     %      pixels outside the Ref get the NaN bit in the Ref mask and are
     %      replaced (AstroDiff.replaceNaN).
@@ -17,7 +18,8 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %      pipeline.generic.makeDiffPairs).
     %   A pair is rejected, as in pipelineII, if its overlap fraction is
     %   below 'MinimumOverlapFraction', or if the New or Ref PSF is empty;
-    %   each test can be switched off.
+    %   and, unlike pipelineII, if Fn or Fr is not finite even after the
+    %   fallback. Each test can be switched off.
     %   Moved from pipeline.last.pipes.pipelineII (sections 6, 5 of the
     %   registration and the overlap check).
     % Input  : - An AstroDiff object array of the pairs.
@@ -32,10 +34,9 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %                   AstroDiff.estimateFnFr. Default is 'PT_ZP'.
     %            'RefZP' - Like 'NewZP', for the Ref. Default is 'PT_ZP'.
     %            'FallbackZP' - Zero point header keyword used for both
-    %                   images of a pair in which the New or the Ref lacks
-    %                   its 'NewZP'/'RefZP' keyword (e.g., 'PH_ZP'). If
-    %                   empty, there is no fallback and Fn/Fr of such a pair
-    %                   are not finite. Default is ''.
+    %                   images of a pair whose Fn or Fr from 'NewZP'/'RefZP'
+    %                   is not finite. If empty, there is no fallback.
+    %                   Default is 'PH_ZP'.
     %            'registerArgs' - A cell array of arguments to pass to
     %                   AstroDiff.register. Default is {}.
     %            'NoOverlapBit' - The mask bit marking the pixels outside
@@ -44,6 +45,8 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %            'RejectLowOverlap' - Reject a pair whose overlap fraction
     %                   over the whole New is below 'MinimumOverlapFraction'.
     %                   Default is true.
+    %            'RejectNoFnFr' - Reject a pair whose Fn or Fr is not
+    %                   finite (after the fallback). Default is true.
     %            'RejectNoPSF' - Reject a pair whose New or Ref PSF is empty
     %                   (#1363). Default is true.
     % Output : - The AstroDiff object array of the kept pairs (the input
@@ -69,11 +72,12 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
         Args.estimateBackVarArgs cell      = {};
         Args.NewZP                         = 'PT_ZP';
         Args.RefZP                         = 'PT_ZP';
-        Args.FallbackZP                    = '';
+        Args.FallbackZP                    = 'PH_ZP';
         Args.registerArgs cell             = {};
         Args.NoOverlapBit                  = 'NaN';
         Args.MinimumOverlapFraction        = 0.5;
         Args.RejectLowOverlap logical      = true;
+        Args.RejectNoFnFr logical          = true;
         Args.RejectNoPSF logical           = true;
     end
 
@@ -95,18 +99,13 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     if Nad>0
         % 1-3. as in pipelineII
         AD.estimateBackVar(Args.estimateBackVarArgs{:});
-        if isempty(Args.FallbackZP)
-            AD.estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
-        else
-            % per pair: the fallback keyword for both images if one lacks its keyword
+        AD.estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
+        if ~isempty(Args.FallbackZP)
+            % the fallback keyword for both images of a pair with non-finite Fn or Fr
             for Iad=1:1:Nad
-                NoNewZP = ischar(Args.NewZP) && ~AD(Iad).New.HeaderData.isKeyExist(Args.NewZP);
-                NoRefZP = ischar(Args.RefZP) && ~AD(Iad).Ref.HeaderData.isKeyExist(Args.RefZP);
-                if NoNewZP || NoRefZP
+                if ~(isfinite(AD(Iad).Fn) && isfinite(AD(Iad).Fr))
                     AD(Iad).estimateFnFr('NewZP',Args.FallbackZP, 'RefZP',Args.FallbackZP);
                     PairInfo.ZPFallback(PairInfo.iAD==Iad) = true;
-                else
-                    AD(Iad).estimateFnFr('NewZP',Args.NewZP, 'RefZP',Args.RefZP);
                 end
             end
         end
@@ -132,6 +131,9 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
         PairInfo.HasPSF(Ipair)     = ~AD(Iad).New.isemptyPSF && ~AD(Iad).Ref.isemptyPSF;
 
         if Args.RejectLowOverlap && PairInfo.LowOverlap(Ipair)
+            KeepAD(Iad) = false;
+        end
+        if Args.RejectNoFnFr && ~PairInfo.FnFrFinite(Ipair)
             KeepAD(Iad) = false;
         end
         if Args.RejectNoPSF && ~PairInfo.HasPSF(Ipair)
