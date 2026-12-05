@@ -33,6 +33,11 @@ function Nsrc = buildHTMfromTiles(Args)
 %            'NcatInFile'  - HTM cells per HDF5 file. Default is 100.
 %            'IndStep'     - Index step for HDF5.save_cat. Default is 30.
 %            'LocalDir'    - Output directory. Default is pwd.
+%            'MaxCellsInChunk' - Each tile is built in RA chunks of at
+%                            most this many HTM cells, each chunk with
+%                            only its own rows plus a margin, since the
+%                            cost of build_htm_catalog grows as cells x
+%                            rows. Default is 200.
 %            'Resume'      - Skip the tiles listed in the completion log
 %                            <CatName>_completed.mat. Default is true.
 %            'Verbose'     - Default is true.
@@ -53,7 +58,8 @@ function Nsrc = buildHTMfromTiles(Args)
         Args.NcatInFile   double = 100
         Args.IndStep      double = 30
         Args.LocalDir     string = string(pwd)
-        Args.Resume       logical = true
+        Args.MaxCellsInChunk double = 200
+        Args.Resume      logical = true
         Args.Verbose      logical = true
     end
 
@@ -102,6 +108,8 @@ function Nsrc = buildHTMfromTiles(Args)
     MeanRA  = squeeze(mean(Coo(:,1,:), 1));   % the cell center used by build_htm_catalog
     MeanDec = squeeze(mean(Coo(:,2,:), 1));
     clear Coo
+    % margin [rad] of the per-cell search in build_htm_catalog (1.5 x side)
+    ChunkMargin = 1.01 .* 1.5 .* LevelHTM(Args.HTM_Level).side;
     if Args.Verbose
         fprintf('HTM level %d built (%.0f s), %d tiles\n', Args.HTM_Level, toc(TotalTic), Nfile);
     end
@@ -133,26 +141,48 @@ function Nsrc = buildHTMfromTiles(Args)
             if Ncell > 0
                 Cat = h5read(Files{Ifile}, '/data');
                 Nrows = size(Cat, 1);
-                LevelSub(Args.HTM_Level).ptr = Ptr(InTile).';
-                TileNsrc = VO.prep.build_htm_catalog(Cat, ...
-                    'CatName', CatName, ...
-                    'HTM_Level', Args.HTM_Level, ...
-                    'ColRA', Args.ColRA, ...
-                    'ColDec', Args.ColDec, ...
-                    'ColCell', Args.ColNames, ...
-                    'ColUnits', Args.ColUnits, ...
-                    'DecRange', Bounds(Ifile,3:4), ...
-                    'RARange', Bounds(Ifile,1:2), ...
-                    'HTM', HTM, ...
-                    'LevelHTM', LevelSub, ...
-                    'NfilesInHDF', Args.NcatInFile, ...
-                    'IndStep', Args.IndStep, ...
-                    'SaveInd', false, ...
-                    'CheckExist', CheckExist);
+                Edges = chunkEdges(MeanRA(InTile), Bounds(Ifile,1:2), Args.MaxCellsInChunk);
+                % RA margin of a chunk: the margin the per-cell search of
+                % build_htm_catalog needs (1.5 x side), at the tile's highest |Dec|
+                MaxAbsDec = max(abs(Bounds(Ifile,3:4))) + ChunkMargin;
+                if MaxAbsDec >= pi/2 - 1e-6
+                    Edges = Bounds(Ifile,1:2);   % polar tile: one chunk
+                    MarginRA = 0;
+                else
+                    MarginRA = ChunkMargin ./ cos(MaxAbsDec);
+                end
+                for Ich = 1:numel(Edges)-1
+                    InChunk = InTile & MeanRA >= Edges(Ich) & MeanRA < Edges(Ich+1);
+                    if any(InChunk)
+                        Width = Edges(Ich+1) - Edges(Ich) + 2.*MarginRA;
+                        if numel(Edges) == 2 || Width >= 2.*pi
+                            CatChunk = Cat;
+                        else
+                            CatChunk = Cat(mod(Cat(:,Args.ColRA) - (Edges(Ich) - MarginRA), 2.*pi) < Width, :);
+                        end
+                        LevelSub(Args.HTM_Level).ptr = Ptr(InChunk).';
+                        TileNsrc = VO.prep.build_htm_catalog(CatChunk, ...
+                            'CatName', CatName, ...
+                            'HTM_Level', Args.HTM_Level, ...
+                            'ColRA', Args.ColRA, ...
+                            'ColDec', Args.ColDec, ...
+                            'ColCell', Args.ColNames, ...
+                            'ColUnits', Args.ColUnits, ...
+                            'DecRange', Bounds(Ifile,3:4), ...
+                            'RARange', Edges(Ich:Ich+1), ...
+                            'HTM', HTM, ...
+                            'LevelHTM', LevelSub, ...
+                            'NfilesInHDF', Args.NcatInFile, ...
+                            'IndStep', Args.IndStep, ...
+                            'SaveInd', false, ...
+                            'CheckExist', CheckExist);
+                        clear CatChunk
+                        Done = ~isnan(TileNsrc(:,2));
+                        [~, Pos] = ismember(TileNsrc(Done,1), Ptr);
+                        Nsrc(Pos, 2) = TileNsrc(Done, 2);
+                    end
+                end
                 clear Cat
-                Done = ~isnan(TileNsrc(:,2));
-                [~, Pos] = ismember(TileNsrc(Done,1), Ptr);
-                Nsrc(Pos, 2) = TileNsrc(Done, 2);
             end
             CheckExist = false;
             CompletedFiles{end+1} = Bn; %#ok<AGROW>
@@ -172,4 +202,17 @@ function Nsrc = buildHTMfromTiles(Args)
     if Args.Verbose
         fprintf('Index %s written; total sources %d; %.1f min\n', IndFileName, sum(Nsrc(:,2)), toc(TotalTic)/60);
     end
+end
+
+function Edges = chunkEdges(CellRA, RARange, MaxCells)
+    % RA edges [rad] that split a tile into chunks of at most MaxCells cells
+    % Input  : - Cell-center RA [rad] of the cells in the tile.
+    %          - Tile RA range [Min Max] [rad].
+    %          - Maximum number of cells in a chunk.
+    % Output : - Row vector of edges, from RARange(1) to RARange(2).
+    CellRA = sort(CellRA(:));
+    Ncell  = numel(CellRA);
+    Nchunk = max(1, ceil(Ncell ./ MaxCells));
+    K      = round((1:Nchunk-1) .* Ncell ./ Nchunk);
+    Edges  = [RARange(1), (CellRA(K).' + CellRA(K+1).') ./ 2, RARange(2)];
 end
