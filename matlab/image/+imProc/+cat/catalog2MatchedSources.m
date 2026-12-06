@@ -24,8 +24,13 @@ function [MS] = catalog2MatchedSources(AC, Args)
     %            'CopyJD' - A logical indicating if to copy the JD from he
     %                   AstroCatalog into the MatchedSources object.
     %                   Default is true.
+    %            'AddIndInCat' - A logical indicating if to add to the
+    %                   Data structure the field 'IndInCat' [Epoch X
+    %                   UniqueSources], containing the row index of each
+    %                   source in the catalog of each epoch (NaN if the
+    %                   source doesn't appear). Default is true.
     % Output : - A MatchedSources object.
-    % Author : Eran Ofek (2026 Apr) 
+    % Author : Eran Ofek (2026 Apr); IndInCat: A.M. Krassilchtchikov (Dec 2026)
     % See also: imProc.match.unify
     % Example: MS=imProc.cat.catalog2MatchedSources(AC, 'MasterInd',MasterInd);
 
@@ -34,6 +39,7 @@ function [MS] = catalog2MatchedSources(AC, Args)
         Args.MasterInd         = [];
         Args.Col               = {'RA','Dec','X','Y','FLAGS','MAG_APER_3','MAGERR_APER_3','MAG_PSF','MAGERR_PSF'};
         Args.CopyJD            = true;
+        Args.AddIndInCat logical = true;
     end
 
     % check MasterInd / or catalogs size
@@ -89,6 +95,13 @@ function [MS] = catalog2MatchedSources(AC, Args)
 
         end
 
+    end
+    if Args.AddIndInCat
+        if isempty(Args.MasterInd)
+            Data.IndInCat = repmat(1:1:NrowFinal, Nobj, 1);
+        else
+            Data.IndInCat = double(Args.MasterInd.');
+        end
     end
     MS.Data = Data;
     if Args.CopyJD

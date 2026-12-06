@@ -1041,9 +1041,14 @@ classdef MatchedSources < Component
             %            'CreateNewObj' - A logical indicating if to
             %                   generate a new copy of the MatchedSources object.
             %                   Default is false.
+            %            'AddIndInCat' - A logical indicating if to add
+            %                   the Data field 'IndInCat' [Nepoch X Nsrc]
+            %                   containing the row index of each source in
+            %                   the catalog of each epoch (NaN if not
+            %                   matched). Default is true.
             % Output : - A MatchedSources object.
             %          - The matched AstroCatalog.
-            % Author : Eran Ofek (Nov 2021)
+            % Author : Eran Ofek (Nov 2021); IndInCat: A.M. Krassilchtchikov (Dec 2026)
             % Example: see usage in pipeline.generic.mergeCatalogs
             
             arguments
@@ -1057,6 +1062,7 @@ classdef MatchedSources < Component
                 Args.MatchedColums cell              = {'RA','Dec','X1','Y1','SN_1','SN_2','SN_3','SN_4','MAG_CONV_2','MAGERR_CONV_2','MAG_CONV_3','MAGERR_CONV_3','FLAGS'};
                 
                 Args.CreateNewObj logical            = false;
+                Args.AddIndInCat logical             = true;
             end
            
             if Args.CreateNewObj
@@ -1075,12 +1081,15 @@ classdef MatchedSources < Component
             end
             
             Ifields = 1;
-            [~, ~, Matched(Ifields,:)] = imProc.match.unifiedSourcesCatalog(AT, 'CooType',Args.CooType,...
+            [~, ~, Matched(Ifields,:), IndInCat] = imProc.match.unifiedSourcesCatalog(AT, 'CooType',Args.CooType,...
                                                              'Radius',Args.Radius,...
                                                              'RadiusUnits',Args.RadiusUnits,...
                                                              Args.unifiedSourcesCatalogArgs{:});
 
             Result(Ifields).addMatrix(Matched(Ifields,:), Args.MatchedColums);
+            if Args.AddIndInCat
+                Result(Ifields).addMatrix(IndInCat.', 'IndInCat');
+            end
             % populate JD
             Result(Ifields).JD = Args.JD;  
             
@@ -1492,13 +1501,26 @@ classdef MatchedSources < Component
             %            'MeanFunArgs' - A cell array of additional
             %                   arguments to pass to 'MeanFun' after the
             %                   Dim argument. Default is {'omitnan'}.
+            %            'AddIndInMS' - A logical indicating if to add the
+            %                   Data field 'IndInMS' [Nepoch X Nsrc], whose
+            %                   value on each epoch (row) is the index of the
+            %                   input MatchedSources element from which this
+            %                   epoch was taken. Together with 'IndInCat' it
+            %                   identifies the original catalog row.
+            %                   An existing 'IndInMS' field is replaced.
+            %                   Default is true.
             % Output : - A MatchedSources object with a single element.
             %            This object contains the matched sources in all
             %            the MatchedSources object.
             %            The number of sources in the
             %            output equal to the number of sources in this
             %            object.
-            % Author : Eran Ofek (Jul 2022)
+            %            The epochs are ordered in blocks, one per input
+            %            element, in the order of the input elements.
+            %            Data fields of the reference object which are
+            %            missing in an input element are set to NaN for
+            %            the epochs of that element.
+            % Author : Eran Ofek (Jul 2022); IndInMS: A.M. Krassilchtchikov (Dec 2026)
             
             
             arguments
@@ -1512,6 +1534,7 @@ classdef MatchedSources < Component
                 Args.FieldDec      = AstroCatalog.DefNamesDec;
                 Args.MeanFun       = @median;
                 Args.MeanFunArgs   = {'omitnan'};
+                Args.AddIndInMS logical = true;
             end
             
             UnitsConv = convert.angular(Args.CooUnits, 'rad',1);
@@ -1533,6 +1556,9 @@ classdef MatchedSources < Component
             Obj    = addSrcData(Obj, {FieldRA, FieldDec}, [], 'MeanFun',Args.MeanFun, 'MeanFunArgs',Args.MeanFunArgs);
             
             Fields = fieldnames(ObjRef.Data);
+            if Args.AddIndInMS
+                Fields = [Fields(~strcmp(Fields, 'IndInMS')); {'IndInMS'}];
+            end
             Nfield = numel(Fields);
                   
             Nsrc    = ObjRef.Nsrc;
@@ -1568,7 +1594,11 @@ classdef MatchedSources < Component
 
                     FlagRefI = FlagRef(IndF);
                     % Result = NaN; Result(Ind,:) = Obj(FlagInd, :) insert NaN to Result when appear in FlagInd
-                    Mat(:,FlagRefI) = Obj(Iobj).Data.(Fields{Ifield})(:,FlagI);
+                    if Args.AddIndInMS && strcmp(Fields{Ifield}, 'IndInMS')
+                        Mat(:,:) = Iobj;
+                    elseif isfield(Obj(Iobj).Data, Fields{Ifield})
+                        Mat(:,FlagRefI) = Obj(Iobj).Data.(Fields{Ifield})(:,FlagI);
+                    end
                     if Iobj==1
                         Result.Data.(Fields{Ifield}) = Mat;
                     else

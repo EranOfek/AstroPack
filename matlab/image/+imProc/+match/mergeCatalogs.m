@@ -107,6 +107,10 @@ function [MergedCat, MatchedS, ResZP, ResVar, FitMotion] = mergeCatalogs(Obj, Ar
     %            with element for each field.
     %            The MatchedSources object contains the matrices of the data
     %            retrieved from 'MatchedColums' columns. 
+    %            Its Data field 'IndInCat' contains the row index of each
+    %            source in the input catalog of each epoch (NaN if not
+    %            detected). To skip it, pass
+    %            'unifiedSourcesCatalogArgs',{'AddIndInCat',false}.
     %          - ResZP is a structure array with the ZP info, returned by
     %            lcUtil.zp_lsq
     %          - ResVar is a structure array with the variability info,

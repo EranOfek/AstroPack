@@ -71,6 +71,9 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
     %                   previous behaviour).
     %            'RefineNiter' - Number of refinement passes (used only
     %                   if Refine=true). Default is 1.
+    %            'AddIndInCat' - A logical indicating if to add MasterInd
+    %                   (transposed) to the output MatchedSources object,
+    %                   as the Data field 'IndInCat'. Default is true.
     % Output : - MasterUniqueCoo matrix [Nunique,2]. Coordinates of the
     %            unique sources. If AddUnUse=true, then the unused-source
     %            master list is appended below the used-source master list.
@@ -80,7 +83,9 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
     %            appended below the used-source matrix.
     %          - A MatchedSources object containing the matched/unified
     %            catalogs, generated only if requested as output.
-    % Author : Eran Ofek (2026 Apr); Refine: A.M. Krassilchtchikov (Nov 2026)
+    %            Its Data field 'IndInCat' [Nobj,Nunique] is the transposed
+    %            MasterInd (see 'AddIndInCat').
+    % Author : Eran Ofek (2026 Apr); Refine, IndInCat: A.M. Krassilchtchikov (Nov-Dec 2026)
     % Example:
     %   [MasterUniqueCoo, MasterInd] = imProc.match.unify(Obj, MatchRadius=1.5, ...
     %       MatchRadiusUnits='arcsec');
@@ -105,6 +110,7 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
         Args.InitCap           = [];
         Args.Refine logical    = true;
         Args.RefineNiter       = 1;
+        Args.AddIndInCat logical = true;
     end
 
     Nobj = numel(Obj);
@@ -335,7 +341,7 @@ function [MasterUniqueCoo, MasterInd, MS] = unify(Obj, Args)
 
     if nargout > 2
         % call it with Obj / Note that the catalog was not changed
-        MS = imProc.cat.catalog2MatchedSources(Obj, 'MasterInd', MasterInd, 'Col', Args.Col, 'CopyJD', true);
+        MS = imProc.cat.catalog2MatchedSources(Obj, 'MasterInd', MasterInd, 'Col', Args.Col, 'CopyJD', true, 'AddIndInCat',Args.AddIndInCat);
     end
 end
 

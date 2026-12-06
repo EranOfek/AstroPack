@@ -1,4 +1,4 @@
-function [Result, ResInd, Matched] = unifiedSourcesCatalog(Obj, Args)
+function [Result, ResInd, Matched, IndInCat] = unifiedSourcesCatalog(Obj, Args)
     % Match multiple catalogs and create a catalog of all unique (by position) sources.
     %       i.e., generate a list of all unique positions that appears in all the AstroCatalog object.
     % Input  : - A multi-element AstroCatalog or AstroImage object.
@@ -28,7 +28,12 @@ function [Result, ResInd, Matched] = unifiedSourcesCatalog(Obj, Args)
     %          - An array of matched catalogs. Each catalog size is equal
     %            to that of the unified catalog, and it contains only the
     %            sources which are in the specific catalog.
-    % Author : Eran Ofek (Sep 2021)
+    %          - A matrix [Nunified X Nobj] of indices. Element (I,J) is
+    %            the row index, in the J-th input catalog, of the source
+    %            matched to the I-th source in the unified catalog.
+    %            NaN if there is no match. Calculated only if the
+    %            third output is requested.
+    % Author : Eran Ofek (Sep 2021); IndInCat: A.M. Krassilchtchikov (Dec 2026)
     % Example: AC=AstroCatalog({rand(10,3), rand(10,3), rand(10,3)},'ColNames',{'RA','Dec','Z'},'ColUnits',{'rad','rad',''});
     %          AC(1).Catalog = [AC(1).Catalog; AC(3).Catalog(1:5,:); AC(2).Catalog(1:2,:)];
     %          Result = imProc.match.unifiedSourcesCatalog(AC, 'CooType','sphere');
@@ -149,7 +154,8 @@ function [Result, ResInd, Matched] = unifiedSourcesCatalog(Obj, Args)
     
     % merge the catalogs
     if nargout>2
-        Matched = AstroCatalog([Nobj 1]);
+        Matched  = AstroCatalog([Nobj 1]);
+        IndInCat = nan(Ncat, Nobj);
         for Iobj=1:1:Nobj
             if IsAstroImage
                 Cat = Obj(Iobj).CatData;
@@ -170,6 +176,7 @@ function [Result, ResInd, Matched] = unifiedSourcesCatalog(Obj, Args)
             Matched(Iobj).ColNames        = Cat.ColNames;
             Matched(Iobj).ColUnits        = Cat.ColUnits;
             Matched(Iobj).ColDesc         = Cat.ColDesc;
+            IndInCat(:,Iobj)              = ResMatchInd.Obj1_IndInObj2(:);
             
         end
     end
