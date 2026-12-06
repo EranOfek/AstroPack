@@ -374,6 +374,16 @@ classdef BitDictionary < Component
                     SumBitDec = BitNames;
                 end
 
+                % bitand requires integer-typed inputs. DecFlags may arrive as a
+                % double array - e.g. a NaN-filled MatchedSources FLAGS matrix,
+                % where un-matched epoch/source cells are NaN - which makes bitand
+                % error ("Double inputs must have integer values in the range of
+                % ASSUMEDTYPE"). Cast to the dictionary's integer class: NaN/Inf
+                % become 0 (no bits set) and fractional values are truncated.
+                if ~isinteger(DecFlags)
+                    DecFlags = Obj.Class(DecFlags);
+                end
+
                 switch lower(Args.Method)
                     case 'all'
                         Flag = bitand(DecFlags, SumBitDec) == SumBitDec;
