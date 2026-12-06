@@ -15,7 +15,7 @@ function [speed,JDExtremes]=computeAngSpeed(A,direction)
 
     % rolling shutter correction depending on direction
     Y=A.Y(A.ExtentIndices);
-    if direction==0 || isnan(direction)
+    if direction==0 || isnan(direction) || isempty(Y)
         JDExtremes = [NaN,NaN];
     elseif direction>0
         JDExtremes = [...

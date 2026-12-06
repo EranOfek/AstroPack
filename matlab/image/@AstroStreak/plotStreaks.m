@@ -5,6 +5,7 @@ function plotStreaks(StreakCluster,Args)
         StreakCluster AstroStreak
         Args.LabelStreaklets=false;
         Args.DecTimePlot=false;
+        Args.TimeColor=false;
     end
 
     %ncolors=256;
@@ -15,9 +16,13 @@ function plotStreaks(StreakCluster,Args)
     tt1=min(tt);
     tt2=max(tt);
 
-    linecolors=colormap(lines);
-
-    ncolors=numel(StreakCluster); linecolors=turbo(ncolors);
+    if Args.TimeColor
+        ncolors=256;
+        linecolors=turbo(ncolors);
+    else
+        ncolors=numel(StreakCluster);
+        linecolors=lines(ncolors);
+    end
 
     orphans=0;
     noastro=0;
@@ -43,7 +48,7 @@ function plotStreaks(StreakCluster,Args)
                 else
                     plot(AR,AD,'r-','LineWidth',2)
                     if Args.LabelStreaklets
-                        text(mean(AR),mean(AD),num2str(j))
+                        text(mean(AR),mean(AD),num2str(j),'color','r')
                     end
                 end
             end
@@ -53,25 +58,36 @@ function plotStreaks(StreakCluster,Args)
                 At=(A.JD-tt1)*86400;
                 AR=A.RAExtremes;
                 AD=A.DecExtremes;
-                cc=1+(ncolors-1)*(A.JD(1)-tt1)/(tt2-tt1);
+                if Args.TimeColor
+                    cc=1+(ncolors-1)*(A.JD(1)-tt1)/(tt2-tt1);
+                    c3=linecolors(round(cc),:);
+                else
+                    c3=linecolors(j,:);
+                end
                 if Args.DecTimePlot
-                    plot(At,AD,'color',linecolors(j,:))
+                    plot(At,AD,'color',c3)
                     if Args.LabelStreaklets
                         text(mean(At),mean(AD),sprintf('%d,%d',j,k))
                     end
                 else
-                    plot(AR,AD,'color',linecolors(j,:))
+                    plot(AR,AD,'color',c3)
                     if Args.LabelStreaklets
                         text(mean(AR),mean(AD),sprintf('%d,%d',j,k))
                     end
                 end
-                %        plot(AR,AD,'color',linecolors(round(cc),:))
             end
         end
     end
     hold off
     title(sprintf('%d clusters, %d linked, %d orphans (%d no astrometry)',...
                    numel(StreakCluster),numel(StreakCluster)-orphans,orphans,noastro))
+    if Args.DecTimePlot
+        xlabel('time')
+    else
+        xlabel('RA')
+    end
+    ylabel('Dec')
+
     grid on
 end
 

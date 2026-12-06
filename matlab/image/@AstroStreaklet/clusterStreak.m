@@ -1,9 +1,8 @@
-function StreakCluster = clusterStreak(A,Args)
-% cluster together a set streaklets, reconstructing a set of streaks
+function [StreakCluster,C] = clusterStreak(A,Args)
+% cluster together a set of streaklets, reconstructing a set of streaks
 %
-% Output:
-%
-% StreakCluster - array of AstroStreak
+% Input:
+%     array of AstroStreaklet
 %
 % Optional key-values:
 %     CrossTolerance - max cross-track angular distance, degrees, [0.01]
@@ -11,6 +10,13 @@ function StreakCluster = clusterStreak(A,Args)
 %     SpeedTolerance - fractional speed estimaton tolerance [0.2]
 %     Update - update speeds and JD extremes if possible [false]
 %     TimeJitter - in days; timestamp tolerance [50ms]
+%
+% Output:
+%
+%   StreakCluster - array of AstroStreak (clusters of AstroStreaklets)
+%       C         - compatibility (graph adjacency) matrix
+%
+
 
     arguments
         A AstroStreaklet
