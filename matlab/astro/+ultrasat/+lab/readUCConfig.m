@@ -250,8 +250,17 @@ function S = shutterIntervals(File)
     if isempty(D) || ~all(ismember({'time_stamp','operation'}, D.Properties.VariableNames))
         return;
     end
-    Time = datetime(string(D.time_stamp), 'InputFormat','yyyy-MM-dd HH:mm:ss.SSSSSSXXX', ...
-                    'TimeZone','UTC', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
+    % The 2026 logs stamp the offset ('+02:00'); the 2024-25 ones of lot LT030117
+    % do not, and datetime then throws rather than returning NaT. Both are read,
+    % the bare form taken as UTC (user, 2026-12-01).
+    Txt = string(D.time_stamp);
+    try
+        Time = datetime(Txt, 'InputFormat','yyyy-MM-dd HH:mm:ss.SSSSSSXXX', ...
+                        'TimeZone','UTC', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
+    catch
+        Time = datetime(Txt, 'InputFormat','yyyy-MM-dd HH:mm:ss.SSSSSS', ...
+                        'TimeZone','UTC', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
+    end
     Op   = string(D.operation);
     IsOpen = Op=="open";
     Io = find(IsOpen);
