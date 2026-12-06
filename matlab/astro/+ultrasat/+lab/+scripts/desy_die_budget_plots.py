@@ -116,6 +116,14 @@ ax.legend(fontsize=8, loc='upper left', ncol=2)
 fig.suptitle(f'Noise budget terms, {TAG} ({A.mask.lower()})', fontsize=11)
 savefig(fig, 'fig_budget_terms.png')
 
+# A term the budget could not measure is written as null, not as a number: a unit
+# whose dark ladder carries no gain route has no gain systematic, and a die with no
+# bad column has no mask term. Such a term is drawn as absent (NaN leaves a gap in
+# the bar and no annotation) rather than crashing the plate (user, 2026-12-01).
+def num(v):
+    return float('nan') if v is None else float(v)
+
+
 # ------------------------------------------------------------------ 4. limiting signal
 fig, ax = plt.subplots(figsize=(9.0, 5.4))
 x = np.arange(len(NAMES))
@@ -125,17 +133,19 @@ sets = [('Qlim_cal_5', 'SNR 5, calibrated', '#4c72b0'),
         ('Qlim_cal_3', 'SNR 3, calibrated', '#c44e52'),
         ('Qlim_raw_3', 'SNR 3, raw', '#e0a3a3')]
 for i, (k, l, c) in enumerate(sets):
-    v = [float(M[n][k]) for n in NAMES]
+    v = [num(M[n][k]) for n in NAMES]
     ax.bar(x + (i - 1.5)*w, v, w, color=c, label=l)
     for xi, vi in zip(x + (i - 1.5)*w, v):
-        ax.annotate(f'{vi:.0f}', (xi, vi), ha='center', va='bottom', fontsize=7.5)
-gl = [abs(float(M[n]['Qlim_cal_gmax']) - float(M[n]['Qlim_cal_gmin'])) for n in NAMES]
-ax.errorbar(x - 1.5*w, [float(M[n]['Qlim_cal_5']) for n in NAMES], yerr=gl, fmt='none',
+        if np.isfinite(vi):
+            ax.annotate(f'{vi:.0f}', (xi, vi), ha='center', va='bottom', fontsize=7.5)
+gl = [abs(num(M[n]['Qlim_cal_gmax']) - num(M[n]['Qlim_cal_gmin'])) for n in NAMES]
+gl = [0.0 if not np.isfinite(g) else g for g in gl]   # no gain route: no error bar
+ax.errorbar(x - 1.5*w, [num(M[n]['Qlim_cal_5']) for n in NAMES], yerr=gl, fmt='none',
             ecolor='k', capsize=4, lw=1.2, label='gain window systematic')
 ax.set_xticks(x)
-ax.set_xticklabels([f"{n}\nT = {float(M[n]['Threshold_e']):.1f} e-" for n in NAMES])
+ax.set_xticklabels([f"{n}\nT = {num(M[n]['Threshold_e']):.1f} e-" for n in NAMES])
 ax.set_ylabel('limiting signal [e-]')
-sp = [float(M[n]['Qlim_cal_5']) for n in NAMES]
+sp = [num(M[n]['Qlim_cal_5']) for n in NAMES]
 ax.set_title(f'Smallest measurable signal, {TAG} ({A.mask.lower()})\n'
              f'the intercept route alone moves it from {min(sp):.0f} to {max(sp):.0f} e-, '
              'far more than the gain or the column mask', fontsize=10)

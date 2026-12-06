@@ -56,10 +56,19 @@ ax.legend(fontsize=8.5)
 
 ax = axs[1]
 for lab, ty, col, mk in (('dark ladder', 'D', '#4c72b0', 'o'), ('bright ladder', 'B', '#c44e52', 's')):
-    sel = [e for e in ST if e['Type'] == ty]
-    ax.plot([max(float(e['Signal']), 0.3) for e in sel],
-            [float(e['WidthMeas'])/float(e['WidthPred']) for e in sel],
-            mk + '-', ms=7, lw=1.4, color=col, label=lab)
+    # A step whose width the stage could not measure is written as null there - a
+    # dark ladder that carries no signal has several - and is left out of the ratio
+    # rather than crashing the panel (user, 2026-12-02).
+    sel = [e for e in ST if e['Type'] == ty
+           and e.get('WidthMeas') is not None and e.get('WidthPred')]
+    nleft = len([e for e in ST if e['Type'] == ty]) - len(sel)
+    if sel:
+        ax.plot([max(float(e['Signal']), 0.3) for e in sel],
+                [float(e['WidthMeas'])/float(e['WidthPred']) for e in sel],
+                mk + '-', ms=7, lw=1.4, color=col,
+                label=lab + (f' ({nleft} steps without a width)' if nleft else ''))
+    elif nleft:
+        ax.plot([], [], mk + '-', color=col, label=f'{lab}: no step has a width')
 ax.axhline(1, color='k', lw=1.0)
 ax.set_xscale('log')
 ax.set_xlabel('signal of the step [ADU]')

@@ -36,10 +36,39 @@ def collected(M, g, D):
         if not np.isfinite(m) or m <= 0:
             out[i] = np.nan
             continue
+        # The bracket search must terminate even when the fitted D is not usable.
+        # A die whose photon-transfer fit returns a non-finite or huge D - the dies of
+        # lot LT030117 give a negative charge intercept on one half - sends
+        # exp(-D/Q) to zero for every Q the loop tries, and the doubling never ends:
+        # one run of this spun for three and a quarter hours at 100 per cent of a core.
+        # It is now bounded, and a bracket that cannot be found returns NaN, which the
+        # callers already treat as "no model" (user, 2026-12-02).
+        if not np.isfinite(D):
+            out[i] = np.nan
+            continue
         hi = max(10.0, 10*(m/g + D))
-        while g*qout(hi, D) < m:
-            hi *= 2
-        out[i] = brentq(lambda q: g*qout(q, D) - m, 1e-9, hi, xtol=1e-12)
+        if not np.isfinite(hi):
+            out[i] = np.nan
+            continue
+        ok = False
+        with np.errstate(over='ignore', invalid='ignore'):
+            for _ in range(200):
+                v = g*qout(hi, D)
+                if not np.isfinite(v):
+                    break
+                if v >= m:
+                    ok = True
+                    break
+                hi *= 2
+                if not np.isfinite(hi):
+                    break
+        if not ok:
+            out[i] = np.nan
+            continue
+        try:
+            out[i] = brentq(lambda q: g*qout(q, D) - m, 1e-9, hi, xtol=1e-12)
+        except (ValueError, RuntimeError):
+            out[i] = np.nan
     return out
 
 

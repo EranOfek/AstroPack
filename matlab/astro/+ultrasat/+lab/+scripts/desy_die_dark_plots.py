@@ -53,8 +53,18 @@ def sp(key, par, field):
     return float(F[key][par][field])
 
 LOC   = S.get('Local', {})
-DCLOC = float(LOC.get('DC', {}).get('RelIntr', float('nan')))
-TLOC  = float(LOC.get('T', {}).get('StdIntr', float('nan')))
+
+def _f(v):
+    # A local spread the stage could not express as a FRACTION is null there: a half
+    # whose dark level is exactly zero has no relative spread. It is drawn as absent
+    # rather than crashing the plate (user, 2026-12-02).
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float('nan')
+
+DCLOC = _f(LOC.get('DC', {}).get('RelIntr'))
+TLOC  = _f(LOC.get('T', {}).get('StdIntr'))
 BLK   = int(LOC.get('DC', {}).get('Block', 32))
 DCMED = sp('All', 'SlopeSpread', 'Median')
 DCINT = sp('All', 'SlopeSpread', 'StdIntr')
@@ -218,6 +228,11 @@ with open(os.path.join(OUT, 'darkplots.json'), 'w') as fh:
 fig, axs = plt.subplots(1, 2, figsize=(13.0, 5.0))
 med = np.array(PAT['All']['Median'], dtype=float)
 SHOW = med > 1.0                                   # the two lowest steps sit at ~0 ADU
+# A die whose bulk collects almost nothing has NO step above 1 ADU - sn204 of lot
+# LT030117 reaches 0.8 ADU on the median pixel over 300 s - and a logarithmic axis
+# cannot be drawn from an empty selection. The panels below then say so rather than
+# failing (user, 2026-12-02).
+NOSHOW = not np.any(SHOW)
 ax = axs[0]
 for key, lab, col, mk in (('StdObs', 'observed spread', '#333333', 'o'),
                           ('StdNoise', 'temporal noise of the mean', '#dd8452', 's'),
@@ -229,7 +244,11 @@ b = float(PAT['All']['Multiplicative'])
 xs = np.linspace(1.0, med.max(), 200)
 ax.plot(xs, np.hypot(a, b*xs), 'k--', lw=1.4,
         label=f'a + b*S fit: a = {a:.2f} ADU, b = {100*b:.2f} %')
-ax.set_xscale('log'); ax.set_yscale('log')
+if not NOSHOW:
+    ax.set_xscale('log'); ax.set_yscale('log')
+else:
+    ax.text(0.5, 0.5, 'no step of this ladder reaches 1 ADU on the median pixel',
+            transform=ax.transAxes, ha='center', va='center', fontsize=9, color='#555')
 ax.set_xlabel('median dark signal of the step [ADU]')
 ax.set_ylabel('spread over the pixels [ADU]')
 ax.set_title('Per-step spread and its decomposition', fontsize=10)
@@ -244,7 +263,11 @@ for key in ('All', 'Even', 'Odd'):
     r = 100*np.array(PAT[key]['RelFixed'], dtype=float)
     ax.plot(m[SHOW], r[SHOW], 'o-', ms=4.5, lw=1.2, label=key.lower())
 ax.axhline(100*b, color='k', ls='--', lw=1.2, label=f'asymptote {100*b:.2f} %')
-ax.set_xscale('log')
+if not NOSHOW:
+    ax.set_xscale('log')
+else:
+    ax.text(0.5, 0.5, 'no step of this ladder reaches 1 ADU on the median pixel',
+            transform=ax.transAxes, ha='center', va='center', fontsize=9, color='#555')
 ax.set_xlabel('median dark signal of the step [ADU]')
 ax.set_ylabel('fixed pattern / signal [%]')
 ax.set_ylim(0, min(60, 1.4*100*b + 25))

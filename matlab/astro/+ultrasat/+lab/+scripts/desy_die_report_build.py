@@ -77,7 +77,17 @@ for f in os.listdir(A.rndir):
 TAG  = f"{PT['Lot']} {PT['Die']}, run {PT['Run']}, {PT['GainHalf']}-gain half"
 NY, NX = [int(v) for v in PT['Size']]
 UM   = BU['Unmasked']
-QLIM = [float(UM[k]['Qlim_cal_5']) for k in ('PTC', 'Dark', 'Light')]
+# A route the budget could not measure - a unit whose dark ladder carries no gain
+# has none - is written as null there. The span below is over the routes that HAVE a
+# value, and QMISS names the ones that do not, so the text can say so rather than
+# crash on float(None) (user, 2026-12-02).
+QROUTES = ('PTC', 'Dark', 'Light')
+QLIM  = [float(UM[k]['Qlim_cal_5']) for k in QROUTES
+         if isinstance(UM.get(k), dict) and UM[k].get('Qlim_cal_5') is not None]
+QMISS = [k for k in QROUTES
+         if not isinstance(UM.get(k), dict) or UM[k].get('Qlim_cal_5') is None]
+if not QLIM:
+    QLIM = [float('nan')]
 IN   = UM['Inputs']
 G    = float(IN['GainADU'])
 TT   = float(BU['ExpTime'])
@@ -533,7 +543,10 @@ rows = [
    if HASROUTE['d'] else f"{f3(float(PT['Thresholds']['PTC_e']),1)} e- (shot noise)"),
   ('**the two bright-ladder routes only &mdash; a) and c) need a dark ladder**' if _NODARK
    else '**four routes disagree — section 11**')),
- ('**Limiting signal, SNR 5**', f"**{f3(min(QLIM),0)}** to {f3(max(QLIM),0)} e-",
+ ('**Limiting signal, SNR 5**',
+  f"**{f3(min(QLIM),0)}** to {f3(max(QLIM),0)} e-"
+  + (f" over {len(QLIM)} of {len(QROUTES)} routes; "
+     f"{', '.join(QMISS)} not measurable" if QMISS else ''),
   'calibrated; the range is the intercept'),
 ]
 w('| quantity | value | how it was measured |\n|---|---|---|\n'
