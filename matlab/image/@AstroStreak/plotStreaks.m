@@ -1,6 +1,6 @@
 function plotStreaks(StreakCluster,Args)
-%PLOTSTREAKS Summary of this function goes here
-%   Detailed explanation goes here
+% plot and label all streaklets of an array of AstroStreaks, for
+% visualization and debugging
     arguments
         StreakCluster AstroStreak
         Args.LabelStreaklets=false;
@@ -8,7 +8,7 @@ function plotStreaks(StreakCluster,Args)
     end
 
     %ncolors=256;
-    tt=vertcat(StreakCluster.JDbounds);
+    tt=StreakCluster.JDbounds;
     if isempty(tt)
         tt=[0,1];
     end
@@ -32,40 +32,40 @@ function plotStreaks(StreakCluster,Args)
     %             fprintf('orphan cluster %d, streaklet %d has no astrometry\n',...
     %                 j,StreakCluster(j).indices);
             else
+                At=(StreakCluster(j).Streaklet.JD-tt1)*86400;
+                AR=StreakCluster(j).Streaklet.RAExtremes;
+                AD=StreakCluster(j).Streaklet.DecExtremes;
                 if Args.DecTimePlot
-                    plot((StreakCluster(j).Streaklet.JD-tt1)*86400,...
-                         StreakCluster(j).Streaklet.DecExtremes,...
-                         'r-','LineWidth',2)
+                    plot(At, AD, 'r-','LineWidth',2)
                     if Args.LabelStreaklets
-                        text(mean((StreakCluster(j).Streaklet.JD-tt1)*86400),...
-                             mean(StreakCluster(j).Streaklet.DecExtremes),num2str(j))
+                        text(mean(At),mean(AD),num2str(j))
                     end
                 else
-                    plot(StreakCluster(j).Streaklet.RAExtremes,...
-                         StreakCluster(j).Streaklet.DecExtremes,...
-                         'r-','LineWidth',2)
+                    plot(AR,AD,'r-','LineWidth',2)
                     if Args.LabelStreaklets
-                        text(mean(StreakCluster(j).Streaklet.RAExtremes),...
-                             mean(StreakCluster(j).Streaklet.DecExtremes),num2str(j))
+                        text(mean(AR),mean(AD),num2str(j))
                     end
                 end
             end
         else
             for k=1:numel(StreakCluster(j).Streaklet)
                 A=StreakCluster(j).Streaklet(k);
+                At=(A.JD-tt1)*86400;
+                AR=A.RAExtremes;
+                AD=A.DecExtremes;
                 cc=1+(ncolors-1)*(A.JD(1)-tt1)/(tt2-tt1);
                 if Args.DecTimePlot
-                    plot((A.JD-tt1)*86400,A.DecExtremes,'color',linecolors(j,:))
+                    plot(At,AD,'color',linecolors(j,:))
                     if Args.LabelStreaklets
-                        text(mean((A.JD-tt1)*86400),mean(A.DecExtremes),sprintf('%d,%d',j,k))
+                        text(mean(At),mean(AD),sprintf('%d,%d',j,k))
                     end
                 else
-                    plot(A.RAExtremes,A.DecExtremes,'color',linecolors(j,:))
+                    plot(AR,AD,'color',linecolors(j,:))
                     if Args.LabelStreaklets
-                        text(mean(A.RAExtremes),mean(A.DecExtremes),sprintf('%d,%d',j,k))
+                        text(mean(AR),mean(AD),sprintf('%d,%d',j,k))
                     end
                 end
-                %        plot(A(k).RAExtremes,A(k).DecExtremes,'color',linecolors(round(cc),:))
+                %        plot(AR,AD,'color',linecolors(round(cc),:))
             end
         end
     end
