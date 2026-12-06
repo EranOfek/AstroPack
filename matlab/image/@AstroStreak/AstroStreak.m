@@ -1,4 +1,4 @@
-classdef AstroStreak
+classdef AstroStreak < Base
     %AstroStreak - a collection of clustered AstroStreaklets, representing
     % a set of observations of a track of a streaking object
     
