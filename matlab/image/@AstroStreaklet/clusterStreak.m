@@ -3,11 +3,7 @@ function StreakCluster = clusterStreak(A,Args)
 %
 % Output:
 %
-% StreakCluster=struct('indices',[], ... % N - ref to A(k)
-%                      'JDbounds',[], ... % 1x2 min and max JD of the two endpoints
-%                      'RA',[],'Dec',[],... % 2x1 endpoints of the cluster (time ordered: from->to)
-%                      'directions',[],...  % for each member: +1 like above, -1 opposite, 0 not known (for single streak clusters)
-%                      'speed',[] ); % arcsec/sec, stored for convenience, could be computed a posteriori
+% StreakCluster - array of AstroStreak
 %
 % Optional key-values:
 %     CrossTolerance - max cross-track angular distance, degrees, [0.01]
@@ -17,7 +13,7 @@ function StreakCluster = clusterStreak(A,Args)
 %     TimeJitter - in days; timestamp tolerance [50ms]
 
     arguments
-        A AstroStreak
+        A AstroStreaklet
         Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
         Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
         Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
@@ -43,20 +39,15 @@ for i=1:N
      end
 end
 
-StreakCluster=struct('indices',[], ... % N - ref to A(k)
-                     'JDbounds',[], ... % 1x2 min and max JD of the two endpoints
-                     'RA',[],'Dec',[],... % 2x1 endpoints of the cluster (time ordered: from->to)
-                     'directions',[],...  % for each member: +1 like above, -1 opposite, 0 not known (for single streak clusters)
-                     'speed',[] ); % arcsec/sec, stored for convenience, could be computed a posteriori 
-
 % build clusters from all streaklets which are compatible or reverse
 %  compatible
 G=graph(C | C');
 componentId = conncomp(G);
 ids = unique(componentId);
 Nclusters=numel(ids);
+StreakCluster=AstroStreak.empty(0,Nclusters);
 for k=1:Nclusters
-    StreakCluster(k).indices = find(componentId == ids(k));
+    StreakCluster(k).Streaklet = A(componentId == ids(k));
 end
 
 % now that we have the indices, set all the other properties of each

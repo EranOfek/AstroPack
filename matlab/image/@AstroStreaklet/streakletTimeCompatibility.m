@@ -18,8 +18,8 @@ function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
 % be symmetric. The returned directions are +1 if endpoint 1 precedes endpoint
 % 2 in time, -1 for the reverse, and 0 if direction is ambiguous or incompatible.
     arguments
-        A1 AstroStreak
-        A2 AstroStreak
+        A1 AstroStreaklet
+        A2 AstroStreaklet
         Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
         Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
         Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance

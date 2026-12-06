@@ -9,20 +9,20 @@ function collinear = isCollinear(A1,A2,Args)
 %
 % Output: a logical array of the same size of A1
     arguments
-        A1 AstroStreak
+        A1 AstroStreaklet
         A2
         Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
         Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     end
 
-    if isa(A2,'AstroStreak') && numel(A2)==1
+    if isa(A2,'AstroStreaklet') && numel(A2)==1
         RA=A2.RAExtremes;
         Dec=A2.DecExtremes;
     elseif isnumeric(A2) && all(size(A2)==2)
         RA=A2(1,:);
         Dec=A2(2,:);
     else
-        error('A2 must be a scalar AstroStreak or a 2-by-2 double array.');
+        error('A2 must be a scalar AstroStreaklet or a 2-by-2 double array.');
     end
     
     RAD=180/pi;

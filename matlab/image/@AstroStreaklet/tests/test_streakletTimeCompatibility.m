@@ -12,7 +12,7 @@ function test_streakletTimeCompatibility()
     startSeconds = [0 15 100 15];
     ra = [0 1; 1.5 2.5; 1.5 2.5; 2.5 1.5];
 
-    A(4) = AstroStreak();
+    A(4) = AstroStreaklet();
     for i = 1:4
         A(i).RAExtremes = ra(i,:);
         A(i).DecExtremes = [0 0];

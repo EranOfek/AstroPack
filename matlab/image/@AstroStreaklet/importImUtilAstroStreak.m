@@ -9,7 +9,7 @@ function A=importImUtilAstroStreak(~,imUtilA)
     end
 
     k=0;
-    A=AstroStreak.empty(0,N);
+    A=AstroStreaklet.empty(0,N);
     for i=1:numel(imUtilA)
         imUtilA.setExtent; % if not already populated
         for j=1:numel(imUtilA(i).Flux)
