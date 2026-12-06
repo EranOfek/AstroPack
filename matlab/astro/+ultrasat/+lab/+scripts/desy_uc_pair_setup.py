@@ -46,6 +46,17 @@ P.add_argument('--run', default='', help='short configuration label for the repo
 P.add_argument('--ccdsec', default='', help='"x1 x2 y1 y2" to use a given box instead of finding one')
 P.add_argument('--band', nargs=2, type=float, default=[50.0, 1000.0],
                help='[ADU] mean-signal band of the bright fit window (default 50 1000)')
+# The chain's own signal window, which EVERY hand-written uc selector carries and
+# which this tool used to leave out: without 'WindowMode','signal' the config stays
+# in chi2 mode, ignores the fitwindow.json that stage 2a just wrote, and falls back
+# to the aSpect dark steps [7 8 9] - steps a six-step dark ladder does not have, so
+# the dark fit returns NaN for every pixel (user, 2026-12-01).
+P.add_argument('--siglo', type=float, default=90.0,
+               help="[ADU] floor of the chain's signal window (default 90, the "
+                    'campaign value; the floor is lowered a step at a time if fewer '
+                    'than three steps qualify)')
+P.add_argument('--sighi', type=float, default=1000.0,
+               help="[ADU] ceiling of that window (default 1000); never raised")
 P.add_argument('--frac', type=float, default=0.10, help='contour of the peak that defines the spot (default 0.10)')
 P.add_argument('--block', type=int, default=16, help='block side of the local spreads (default 16)')
 P.add_argument('--gain', default='high', choices=['high', 'low'])
@@ -121,6 +132,17 @@ def read(path, sec=None):
 light = frames(bright, 'LIGHT')
 if not light:
     sys.exit(f'no {A.gain.upper()} LIGHT frames in {bright}')
+# A frame named in --drop is not read HERE either. The ladder below is measured
+# from ONE frame a step, and a run that carries a bad frame - the flooded first
+# frame of a step, which the W22 runs do - would otherwise have the window chosen
+# from exactly the frames the chain is being told to ignore (user, 2026-12-01).
+if A.drop:
+    _dropped = {os.path.basename(d) for d in A.drop}
+    light = {s: [f for f in fs if os.path.basename(f) not in _dropped]
+             for s, fs in light.items()}
+    light = {s: fs for s, fs in light.items() if fs}
+    if not light:
+        sys.exit('every LIGHT frame of this run is in --drop')
 steps = sorted(light)
 top, bot = steps[-1], steps[0]
 
@@ -179,6 +201,12 @@ sig = [float(v) for s, v in zip(steps, ladder) if s in sel]
 # the PTC window must hold the response window, with a hair of margin
 gain_range = [float(np.floor(min(sig) * 0.98)), float(np.ceil(max(sig) * 1.02))]
 
+# The lot and the die come from the die directory's own name, <LOT>_<WAFER>_<DIE>:
+# they used to be the first die of this campaign, written in (user, 2026-12-01).
+_base = os.path.basename(os.path.normpath(A.die)).split('_')
+_lot = _base[0] if _base else ''
+_die = '_'.join(_base[1:]) if len(_base) > 1 else ''
+
 rec = {'Tag': A.tag, 'Run': run_label, 'Die': A.die, 'DarkRun': dark, 'BrightRun': bright, 'Gain': A.gain,
        'SpotCentre': {'Column': int(cy) + 1, 'ReadoutRow': int(cx) + 1}, 'SpotPeakADU': peak,
        'SpotContour': A.frac, 'SpotBoxFound': found, 'CCDSEC': sec,
@@ -216,13 +244,16 @@ DieSelect = struct( ...
     'Test',     '{dark}+{bright}', ...
     'CCDSEC',   [{sec[0]} {sec[1]} {sec[2]} {sec[3]}], ...
     'Tag',      '{A.tag}', ...
-    'Lot',      'LT112181', ...
+    'Lot',      '{_lot}', ...
     'Run',      '{run_label}', ...
     'Folder',   '', ...
-    'Die',      'W14_D1', ...
+    'Die',      '{_die}', ...
     'Gain',     '{A.gain}', ...
     'Flavour',  '{A.flavour}', ...
     'Block',    {A.block}, ...
+    'WindowMode', 'signal', ...  % one signal window for both ladders, and the
+    'SigLo',      {A.siglo:g}, ...        % response fit and the PTC fit of a ladder use
+    'SigHi',      {A.sighi:g}, ...      % exactly the same steps: a) with c), b) with d)
     'IntensityScale', 1, ...     % the bright X axis is the shutter opening in seconds
     'GainRange', [{gain_range[0]:.0f} {gain_range[1]:.0f}], ...
     'FitStepsB', {steps_m}{drop_m});
