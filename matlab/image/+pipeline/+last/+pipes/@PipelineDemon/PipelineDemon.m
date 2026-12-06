@@ -2609,6 +2609,13 @@ classdef PipelineDemon < Component
             %                   file. Default is [].
             %            'ForceReload' - A logical indicating if to force
             %                   reload bias/flat images. Default is false.
+            %            'ProjName' - Camera (project) name, e.g.
+            %                   'LAST.01.08.03'. If given, only bias/flat
+            %                   images of this camera are considered, and
+            %                   an error is thrown if there are none.
+            %                   If empty, images of all cameras in the
+            %                   calib dir are considered (issue #813).
+            %                   Default is ''.
             %
             % Output : - A ipeline.DemonLAST object in which the CI
             %            property is populated with bias, flat, and
@@ -2628,6 +2635,7 @@ classdef PipelineDemon < Component
                 Args.FlatNearJD      = [];
 
                 Args.ForceReload     = false;
+                Args.ProjName        = '';
                 Args.KeyID_Dark      = 'ID_DARK';
                 Args.KeyID_Flat      = 'ID_FLAT';
             end
@@ -2666,6 +2674,7 @@ classdef PipelineDemon < Component
                               'loadCalib: no bias/dark images matching ''%s'' found in %s', ...
                               Args.BiasTemplate, CalibPathUsed);
                     end
+                    FN_Bias = selectCalibCamera(Obj, FN_Bias, Args.ProjName, 'bias', CalibPathUsed);
                     if isempty(Args.BiasNearJD)
                         [~,~,~,FN_Bias] = FN_Bias.selectLastJD;
                     else
@@ -2708,6 +2717,7 @@ classdef PipelineDemon < Component
                               'loadCalib: no flat images matching ''%s'' found in %s', ...
                               Args.FlatTemplate, CalibPathUsed);
                     end
+                    FN_Flat = selectCalibCamera(Obj, FN_Flat, Args.ProjName, 'flat', CalibPathUsed);
                     if isempty(Args.FlatNearJD)
                         [~,~,~,FN_Flat] = FN_Flat.selectLastJD;
                     else
@@ -3997,6 +4007,7 @@ classdef PipelineDemon < Component
 
             % loop indefently
             JDlastCalib = 0;
+            ProjLastCalib = "";   % camera of the loaded calibration (issue #813)
             StuckRaw    = {};   % frames of failed visits left in new/ - not grouped again (issue #1345)
             FewLogged   = false;   % the wait with too few images in new/ was logged
             Cont = true;
@@ -4229,10 +4240,12 @@ classdef PipelineDemon < Component
                             % reload calibration files
                             FN_I = FN_Sci_Groups(IndStartGroup);
                             JDgr = FN_I.juldayFun(@mean);
-                            if abs(JDgr-JDlastCalib)>Args.ReloadCalibTimeDiff
-                                % if time difference between the last time
+                            ProjGr = string(FN_I.ProjName(1));
+                            IsNewCam = ~strcmpi(Obj.Telescope,'PAST') && ~strcmpi(ProjGr, ProjLastCalib);
+                            if abs(JDgr-JDlastCalib)>Args.ReloadCalibTimeDiff || IsNewCam
+                                % reload if the time difference between the last time
                                 % calibration was loaded and current image >
-                                % 0.7 days, then reload...
+                                % 0.7 days, or if the visit is of another camera (issue #813)
                                 if strcmpi(Obj.Telescope,'PAST')
                                     % PAST: missing master calibration is non-fatal
                                     try
@@ -4243,8 +4256,10 @@ classdef PipelineDemon < Component
                                         Obj.writeLog(sprintf('PAST: no master calibration to reload (%s) - running uncalibrated', MEcal2.message), LogLevel.Warning);
                                     end
                                 else
-                                    Obj.loadCalib('FlatNearJD',JDgr, 'BiasNearJD',JDgr, 'ForceReload',true);
-                                    JDlastCalib = JDgr(1);
+                                    % only this camera's dark/flat; an error if there are none (issue #813)
+                                    Obj.loadCalib('FlatNearJD',JDgr, 'BiasNearJD',JDgr, 'ForceReload',true, 'ProjName',ProjGr);
+                                    JDlastCalib   = JDgr(1);
+                                    ProjLastCalib = ProjGr;
 
                                     Msg = 'Reload calibration files';
                                     Obj.writeLog(Msg, LogLevel.Info);
@@ -4582,4 +4597,33 @@ classdef PipelineDemon < Component
         Result = unitTest()
     end
     
+end
+
+
+function FN = selectCalibCamera(Obj, FN, ProjName, Kind, CalibPath)
+    % Keep only the calibration files of one camera (issue #813)
+    % Input  : - A PipelineDemon object (for logging).
+    %          - An AstroFileName object of calibration images.
+    %          - Camera (project) name, e.g. 'LAST.01.08.03'.
+    %            If empty, FN is returned unchanged.
+    %          - Calibration kind for messages: 'bias' or 'flat'.
+    %          - The calib dir, for messages.
+    % Output : - The AstroFileName object with this camera's files only.
+    %            An error is thrown if none is left.
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+
+    if isempty(ProjName) || strlength(string(ProjName))==0
+        return
+    end
+    Flag = strcmpi(FN.ProjName, string(ProjName));   % one ProjName per file
+    if numel(Flag)~=FN.nFiles
+        error('PipelineDemon:loadCalib:ProjNameSize', 'loadCalib: %d ProjName entries for %d files', numel(Flag), FN.nFiles);
+    end
+    if ~any(Flag)
+        Msg = sprintf('loadCalib: no %s images of camera %s in %s (found: %s)', Kind, ProjName, CalibPath, ...
+                      strjoin(unique(FN.ProjName), ', '));
+        Obj.writeLog(Msg, LogLevel.Error);
+        error('PipelineDemon:loadCalib:NoCameraCalib', '%s', Msg);
+    end
+    FN = FN.reorderEntries(Flag);
 end
