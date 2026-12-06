@@ -169,8 +169,48 @@ function Result = unitTest()
             error('fitPolyHyp probability for HypMethod %s does not match', Method{1});
         end
     end
-    
-    
+
+    % IndInCat / IndInMS: row index of each source in its epoch catalog (issue #580)
+    rng(580);
+    Nsrc = 50;
+    Nep  = 4;
+    [GX,GY] = meshgrid(0:9, 0:4);
+    RA0  = 150 + GX(:).*20/3600;   % [deg], sources 20" apart
+    Dec0 =  30 + GY(:).*20/3600;
+    AC   = AstroCatalog([Nep 1]);
+    for Iep=1:Nep
+        Det = find(rand(Nsrc,1) < 0.8);
+        Det = Det(randperm(numel(Det)));   % detected sources, shuffled rows
+        AC(Iep).Catalog  = [RA0(Det), Dec0(Det), Det];
+        AC(Iep).ColNames = {'RA','Dec','ID'};
+        AC(Iep).ColUnits = {'deg','deg',''};
+        AC(Iep).JD       = Iep;
+    end
+    [~,~,MSu] = imProc.match.unify(AC, 'Col',{'RA','Dec','ID'});
+    MSl = MatchedSources;
+    MSl.unifiedCatalogsIntoMatched(AC, 'MatchedColums',{'RA','Dec','ID'});
+    for MSt = [MSu, MSl]
+        for Iep=1:Nep
+            Ind = MSt.Data.IndInCat(Iep,:);
+            Has = ~isnan(Ind);
+            if ~isequal(Has, ~isnan(MSt.Data.ID(Iep,:))) || ~isequal(AC(Iep).Catalog(Ind(Has),3).', MSt.Data.ID(Iep,Has))
+                error('IndInCat does not point to the matched catalog rows');
+            end
+        end
+    end
+    [~,~,MSoff] = imProc.match.unify(AC, 'Col',{'RA','Dec','ID'}, 'AddIndInCat',false);
+    if isfield(MSoff.Data, 'IndInCat')
+        error('AddIndInCat=false did not skip IndInCat');
+    end
+    % mergeByCoo: IndInMS per epoch; input without IndInCat (old file) gets NaN
+    MSold = MSl.copy;
+    MSold.Data = rmfield(MSold.Data, 'IndInCat');
+    MSm = mergeByCoo([MSu, MSold], MSu);
+    if ~isequal(MSm.Data.IndInMS, repelem([1;2], Nep).*ones(1, MSm.Nsrc)) || ...
+            ~all(isnan(MSm.Data.IndInCat(Nep+1:end,:)), 'all') || all(isnan(MSm.Data.IndInCat(1:Nep,:)), 'all')
+        error('mergeByCoo IndInMS/IndInCat problem');
+    end
+
 	%io.msgStyle(LogLevel.Test, '@passed', 'MatchedSources test passed');
 	Result = true;
 end
