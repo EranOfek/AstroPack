@@ -14,10 +14,12 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %      replaced (AstroDiff.replaceNaN).
     %   4. The overlap fraction: the fraction of the New pixels without the
     %      NaN bit in the registered Ref mask, over the whole New, and over
-    %      the owned box of the pair (if PairInfo has OwnedBox, see
-    %      pipeline.generic.makeDiffPairs).
+    %      the owned part of the pair (the OwnedBlocks of PairInfo, else
+    %      its OwnedBox, see pipeline.generic.makeDiffPairs).
     %   A pair is rejected, as in pipelineII, if its overlap fraction is
-    %   below 'MinimumOverlapFraction', or if the New or Ref PSF is empty;
+    %   below 'MinimumOverlapFraction' (over the owned part if known, which
+    %   is the whole New for a New with one pair, as in pipelineII; else
+    %   over the whole New), or if the New or Ref PSF is empty;
     %   and, unlike pipelineII, if Fn or Fr is not finite even after the
     %   fallback. Each test can be switched off.
     %   Moved from pipeline.last.pipes.pipelineII (sections 6, 5 of the
@@ -43,7 +45,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %                   the registered Ref. Default is 'NaN'.
     %            'MinimumOverlapFraction' - Default is 0.5.
     %            'RejectLowOverlap' - Reject a pair whose overlap fraction
-    %                   over the whole New is below 'MinimumOverlapFraction'.
+    %                   is below 'MinimumOverlapFraction'.
     %                   Default is true.
     %            'RejectNoFnFr' - Reject a pair whose Fn or Fr is not
     %                   finite (after the fallback). Default is true.
@@ -57,10 +59,10 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %            .ZPFallback - true if the pair used 'FallbackZP'.
     %            .FnFrFinite - true if Fn and Fr are finite.
     %            .RegOverlapFrac - Overlap fraction over the whole New.
-    %            .OwnedOverlapFrac - Overlap fraction over the owned box
-    %                   (NaN without OwnedBox).
-    %            .LowOverlap - true if RegOverlapFrac is below
-    %                   'MinimumOverlapFraction'.
+    %            .OwnedOverlapFrac - Overlap fraction over the owned part
+    %                   (NaN without OwnedBlocks and OwnedBox).
+    %            .LowOverlap - true if OwnedOverlapFrac (or RegOverlapFrac
+    %                   if NaN) is below 'MinimumOverlapFraction'.
     %            .HasPSF - true if both the New and Ref PSF are not empty.
     % Author : Dana Kovaleva (Nov 2026)
     % Example: [AD, PairInfo] = pipeline.generic.makeDiffPairs(New, Ref, RefMap);
@@ -94,7 +96,8 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     PairInfo.OwnedOverlapFrac = nan(Npair,1);
     PairInfo.LowOverlap       = false(Npair,1);
     PairInfo.HasPSF           = false(Npair,1);
-    HasOwnedBox = ismember('OwnedBox', PairInfo.Properties.VariableNames);
+    HasOwnedBox    = ismember('OwnedBox', PairInfo.Properties.VariableNames);
+    HasOwnedBlocks = ismember('OwnedBlocks', PairInfo.Properties.VariableNames);
 
     if Nad>0
         % 1-3. as in pipelineII
@@ -122,12 +125,21 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
 
         NoOverlap = AD(Iad).Ref.MaskData.findBit(Args.NoOverlapBit);
         PairInfo.RegOverlapFrac(Ipair) = 1 - sum(NoOverlap, 'all')./numel(NoOverlap);
-        if HasOwnedBox && all(isfinite(PairInfo.OwnedBox(Ipair,:)))
+        if HasOwnedBlocks && ~isempty(PairInfo.OwnedBlocks{Ipair})
+            Step  = PairInfo.OwnerStep(Ipair);
+            Owned = repelem(PairInfo.OwnedBlocks{Ipair}, Step, Step);
+            Owned = Owned(1:size(NoOverlap,1), 1:size(NoOverlap,2));
+            PairInfo.OwnedOverlapFrac(Ipair) = 1 - sum(NoOverlap & Owned, 'all')./sum(Owned, 'all');
+        elseif HasOwnedBox && all(isfinite(PairInfo.OwnedBox(Ipair,:)))
             B = round(PairInfo.OwnedBox(Ipair,:));
             NoOverlapOwned = NoOverlap(B(3):B(4), B(1):B(2));
             PairInfo.OwnedOverlapFrac(Ipair) = 1 - sum(NoOverlapOwned, 'all')./numel(NoOverlapOwned);
         end
-        PairInfo.LowOverlap(Ipair) = PairInfo.RegOverlapFrac(Ipair) < Args.MinimumOverlapFraction;
+        if isfinite(PairInfo.OwnedOverlapFrac(Ipair))
+            PairInfo.LowOverlap(Ipair) = PairInfo.OwnedOverlapFrac(Ipair) < Args.MinimumOverlapFraction;
+        else
+            PairInfo.LowOverlap(Ipair) = PairInfo.RegOverlapFrac(Ipair) < Args.MinimumOverlapFraction;
+        end
         PairInfo.HasPSF(Ipair)     = ~AD(Iad).New.isemptyPSF && ~AD(Iad).Ref.isemptyPSF;
 
         if Args.RejectLowOverlap && PairInfo.LowOverlap(Ipair)

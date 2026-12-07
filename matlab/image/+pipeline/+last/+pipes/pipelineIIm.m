@@ -14,8 +14,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %    9. pipeline.last.transients.matchKnown - galaxies, stars, asteroids, comets.
     %   10. pipeline.generic.flagCandidates - measure, flag, meta data, calibrate.
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
-    %   Blocks 6 (injection), 11 (several references per New) and 13
-    %   (injection evaluation) are not written yet.
+    %   Blocks 6 (injection) and 13 (injection evaluation) are not
+    %   written yet. With several references per New ('RefMode','all'),
+    %   each pair owns a part of its New (block 4) and keeps only the
+    %   candidates in it (block 8), so the lists of the pairs do not
+    %   overlap and block 11 is not needed.
     %   With 'RefMode','nearest' and the arguments of pipelineII (in
     %   particular 'NewZP' and 'RefZP' 'PH_ZP'), the result is the same as
     %   that of pipelineII.
@@ -28,8 +31,13 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %                   pipeline.last.reference.findRefsForNew.
     %                   Default is 'field'.
     %            'RefMode' - 'nearest' | 'all', see
-    %                   pipeline.last.reference.findRefsForNew. 'all' is
-    %                   not supported yet. Default is 'nearest'.
+    %                   pipeline.last.reference.findRefsForNew.
+    %                   Default is 'nearest'.
+    %            'OwnerRule' - With several references per New, the rule
+    %                   dividing the New among them, see
+    %                   pipeline.generic.makeDiffPairs. Default is 'centerorder'.
+    %            'MinOwnedPix' - The minimum owned area [pix] of a pair, see
+    %                   pipeline.generic.makeDiffPairs. Default is 1e5.
     %            'SameTelOnly' - Default is false.
     %            'MaximumCenterOffset' - The maximum distance between the
     %                   New and Ref centers [deg]. Default is 0.86.
@@ -37,7 +45,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %                   searched. Default is 18.
     %            'CropIDs' - If not empty, search only these crops.
     %                   Default is [].
-    %            'MinimumOverlapFraction' - Default is 0.5.
+    %            'MinimumOverlapFraction' - The minimum overlap of a pair
+    %                   over its owned part (the whole New with one
+    %                   reference). Default is 0.5.
     %            'RefCatName' - The Gaia catalog, used if the New images
     %                   have no usable AST_CAT keyword. Default is 'GAIADR3'.
     %            'GaiaCone' - The Gaia cones of the visit from pipelineI.
@@ -116,6 +126,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
         Args.RefPath                       = '';
         Args.RefLayout                     = 'field';
         Args.RefMode                       = 'nearest';
+        Args.OwnerRule                     = 'centerorder';
+        Args.MinOwnedPix                   = 1e5;
         Args.SameTelOnly logical           = false;
         Args.MaximumCenterOffset           = 0.86;
         Args.MinimumNCoadd                 = 18;
@@ -190,10 +202,6 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     ADc  = AstroZOGY();
     TCL1 = AstroCatalog();
     TCL2 = AstroCatalog();
-
-    if ~strcmp(Args.RefMode, 'nearest')
-        error('pipelineIIm:RefMode', 'Only ''RefMode'',''nearest'' is supported yet (several references per New: block 11)');
-    end
 
     % ----- paths -----
     if isempty(Args.RefPath)
@@ -310,7 +318,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
             'Calibrate',Args.ApplyCalibration, Args.prepNewArgs{:});
 
     % ----- 4-5. pairs and registration -----
-    [AD, PairInfo, Info.MakePairs] = pipeline.generic.makeDiffPairs(New, Ref, RefMap, Args.makeDiffPairsArgs{:});
+    [AD, PairInfo, Info.MakePairs] = pipeline.generic.makeDiffPairs(New, Ref, RefMap, ...
+                                         'OwnerRule',Args.OwnerRule, 'MinOwnedPix',Args.MinOwnedPix, ...
+                                         Args.makeDiffPairsArgs{:});
     clear Ref;
     Status.NPairs = height(PairInfo);
     if isempty(AD)
@@ -339,6 +349,12 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
                          'PrecompKxKySize',Args.PrecompKxKySize, Args.subtractPairsArgs{:});
     Status.NSubFailed = sum(Info.Sub.Failed);
     AD = AD(~Info.Sub.Failed);
+    % renumber the pairs in PairInfo
+    NewIAD = nan(numel(Info.Sub.Failed),1);
+    NewIAD(~Info.Sub.Failed) = (1:numel(AD))';
+    InAD = isfinite(PairInfo.iAD);
+    PairInfo.iAD(InAD) = NewIAD(PairInfo.iAD(InAD));
+    Info.PairInfo = PairInfo;
     if isempty(AD)
         Status.Msg = 'The subtraction failed for all pairs.';
         AD = AstroZOGY();
@@ -346,7 +362,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     end
 
     % ----- 8-10. candidates -----
-    [AD, Info.Find]  = pipeline.generic.findCandidates(AD, Args.findCandidatesArgs{:});
+    [AD, Info.Find]  = pipeline.generic.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
     [AD, Info.Match] = pipeline.last.transients.matchKnown(AD, ...
                            'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
                            'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...
