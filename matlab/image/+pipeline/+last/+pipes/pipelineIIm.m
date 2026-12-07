@@ -1,4 +1,4 @@
-function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
+function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData, Args)
     % The modular PipelineII: image subtraction and transient search of a visit, as a chain of blocks.
     %   The same algorithm as pipeline.last.pipes.pipelineII, split into
     %   blocks; the wrapper holds the selection rules, the decisions and
@@ -14,8 +14,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %    9. pipeline.last.transients.matchKnown - galaxies, stars, asteroids, comets.
     %   10. pipeline.generic.flagCandidates - measure, flag, meta data, calibrate.
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
-    %   Blocks 6 (injection) and 13 (injection evaluation) are not
-    %   written yet. With several references per New ('RefMode','all'),
+    %    6. pipeline.generic.makeInjectionList, injectSources - artificial
+    %       sources (optional, 'Injection').
+    %   13. pipeline.generic.evalInjection - the recovery of the
+    %       artificial sources (optional).
+    %   With several references per New ('RefMode','all'),
     %   each pair owns a part of its New (block 4) and keeps only the
     %   candidates in it (block 8), so the lists of the pairs do not
     %   overlap and block 11 is not needed.
@@ -81,7 +84,23 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %            'CometSearchRad' - [arcsec]. Default is 90.
     %            'PixScale' - [arcsec/pix]. Default is 1.25.
     %            'FilterConfigFile' - Default is ''.
-    %            'InjectedSrcs' - Default is [].
+    %            'InjectedSrcs' - [RA, Dec] [deg] of sources injected
+    %                   before this pipeline (e.g. in the epochs), excluded
+    %                   from the overdensity comparison of
+    %                   imProc.sub.flagNonTransients. Default is [].
+    %            'Injection' - Artificial sources injected into the New
+    %                   images after the registration:
+    %                   'none' - no injection.
+    %                   'inrun' - into the searched pairs; the injected
+    %                       candidates are removed from the candidate lists
+    %                       before TCL1/TCL2 are made.
+    %                   'copy' - into copies of the pairs, searched
+    %                       separately (blocks 7-10 run twice); TCL1/TCL2
+    %                       come from the pairs without injection.
+    %                   Default is 'none'.
+    %            'InjectionList' - The table of the sources to inject (see
+    %                   pipeline.generic.makeInjectionList). If empty, made
+    %                   by makeInjectionList. Default is table().
     %            'AddMeta' - Default is true.
     %            'KillDuplicates' - Default is true.
     %            'SubselectionFalse' - The FLAGS_TRANSIENT bits that remove
@@ -91,7 +110,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %            'findRefsForNewArgs', 'readRefsArgs', 'prepRefArgs',
     %            'prepNewArgs', 'makeDiffPairsArgs', 'registerPairsArgs',
     %            'subtractPairsArgs', 'findCandidatesArgs', 'matchKnownArgs',
-    %            'flagCandidatesArgs', 'buildTCLArgs' - Cell arrays of
+    %            'flagCandidatesArgs', 'buildTCLArgs',
+    %            'makeInjectionListArgs', 'injectSourcesArgs',
+    %            'evalInjectionArgs' - Cell arrays of
     %                   additional arguments to pass to each block; they
     %                   come last, so they override the arguments above.
     %                   Default is {}.
@@ -114,11 +135,18 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     %            .Select (one element per New: NCOADD, BelowMinNCoadd,
     %            NoCatalog, NotInCropIDs, Searched), .FindRefs, .ReadRefs,
     %            .PrepRef, .PrepNew, .MakePairs, .PairInfo, .Sub, .Find,
-    %            .Match, .Flag, .TCL, and .GaiaCatName.
+    %            .Match, .Flag, .TCL, .GaiaCatName, and with injection
+    %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
+    %            .InjMatch, .InjFlag with 'copy').
+    %          - InjResult: the injected sources with their recovery (see
+    %            pipeline.generic.evalInjection); empty without injection.
     % Author : Dana Kovaleva (Dec 2026)
     % Example: [AD, ADc, TCL1, TCL2, Status, Info] = pipeline.last.pipes.pipelineIIm(VisitPath);
     %          % as pipelineII:
     %          [AD, ADc, TCL1, TCL2, Status] = pipeline.last.pipes.pipelineIIm(VisitPath, 'NewZP','PH_ZP', 'RefZP','PH_ZP');
+    %          % with 100 artificial sources per New, S/N 3 to 20
+    %          [~, ~, ~, ~, ~, Info, InjResult] = pipeline.last.pipes.pipelineIIm(VisitPath, 'Injection','inrun', ...
+    %                  'makeInjectionListArgs',{'Nsrc',100, 'Brightness','snr', 'SNRRange',[3 20]});
 
     arguments
         VisitData
@@ -166,6 +194,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
 
         Args.FilterConfigFile              = '';
         Args.InjectedSrcs                  = [];
+        Args.Injection                     = 'none';
+        Args.InjectionList table           = table();
         Args.AddMeta logical               = true;
 
         Args.KillDuplicates logical        = true;
@@ -183,6 +213,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
         Args.matchKnownArgs cell           = {};
         Args.flagCandidatesArgs cell       = {};
         Args.buildTCLArgs cell             = {};
+        Args.makeInjectionListArgs cell    = {};
+        Args.injectSourcesArgs cell        = {};
+        Args.evalInjectionArgs cell        = {};
     end
 
     % ----- outputs and Status -----
@@ -197,6 +230,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
     Status.NSubFailed      = 0;
     Status.NCutouts        = 0;
     Info = struct();
+    InjResult = table();
+    if ~any(strcmpi(Args.Injection, {'none','inrun','copy'}))
+        error('pipelineIIm:Injection', 'Unknown Injection %s', Args.Injection);
+    end
+    DoInject = ~strcmpi(Args.Injection, 'none');
 
     AD   = AstroZOGY();
     ADc  = AstroZOGY();
@@ -341,36 +379,66 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
         return
     end
 
-    % ----- 7. subtraction -----
-    [AD, Info.Sub] = pipeline.generic.subtractPairs(AD, ...
-                         'subtractionDArgs',{'DumpComplexPath',Args.DumpComplexPath}, ...
-                         'subtractionSArgs',{'smearTemplateArgs',{'StarCatName',GaiaCatName, 'StarCone',Args.GaiaCone, ...
-                                                                  'StarProperMotion',Args.GaiaProperMotion}}, ...
-                         'PrecompKxKySize',Args.PrecompKxKySize, Args.subtractPairsArgs{:});
-    Status.NSubFailed = sum(Info.Sub.Failed);
-    AD = AD(~Info.Sub.Failed);
-    % renumber the pairs in PairInfo
-    NewIAD = nan(numel(Info.Sub.Failed),1);
-    NewIAD(~Info.Sub.Failed) = (1:numel(AD))';
-    InAD = isfinite(PairInfo.iAD);
-    PairInfo.iAD(InAD) = NewIAD(PairInfo.iAD(InAD));
+    % ----- 6. injection -----
+    if DoInject
+        if isempty(Args.InjectionList)
+            [InjCat, Info.InjList] = pipeline.generic.makeInjectionList(AD, PairInfo, Args.makeInjectionListArgs{:});
+        else
+            InjCat = Args.InjectionList;
+        end
+        [ADinj, Info.Inject] = pipeline.generic.injectSources(AD, InjCat, ...
+                                   'CreateNewObj',strcmpi(Args.Injection,'copy'), Args.injectSourcesArgs{:});
+        InjRADec = [InjCat.RA InjCat.Dec];
+        if strcmpi(Args.Injection, 'inrun')
+            AD = ADinj;
+            clear ADinj;
+        end
+    else
+        InjRADec = zeros(0,2);
+    end
+
+    % ----- 7-10. subtraction and candidates -----
+    if strcmpi(Args.Injection, 'copy')
+        % loaded once for the two searches (as in matchKnown)
+        if isempty(Args.INPOP)
+            Args.INPOP = celestial.INPOP;
+            Args.INPOP.populateAll;
+        end
+        if isempty(Args.OrbEl)
+            Args.OrbEl = celestial.OrbitalEl.loadSolarSystem('merge');
+        end
+    end
+    if strcmpi(Args.Injection, 'inrun')
+        InjectedSrcs = [Args.InjectedSrcs; InjRADec];
+    else
+        InjectedSrcs = Args.InjectedSrcs;
+    end
+    PairInfoReg = PairInfo;   % the pairs after the registration
+    [AD, PairInfo, Failed, Info.Sub, Info.Find, Info.Match, Info.Flag] = searchPairs(AD, PairInfo, Args, GaiaCatName, InjectedSrcs);
     Info.PairInfo = PairInfo;
+    Status.NSubFailed = sum(Failed);
+
+    % ----- 13. injection evaluation -----
+    if DoInject
+        if strcmpi(Args.Injection, 'inrun')
+            InjCat = renumberInj(InjCat, Failed);
+            [InjResult, AD, Info.InjEval] = pipeline.generic.evalInjection(AD, InjCat, 'RemoveInjected',true, ...
+                                                'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
+        else
+            [ADinj, ~, FailedInj, Info.InjSub, Info.InjFind, Info.InjMatch, Info.InjFlag] = searchPairs(ADinj, PairInfoReg, Args, GaiaCatName, ...
+                                                                                       [Args.InjectedSrcs; InjRADec]);
+            InjCat = renumberInj(InjCat, FailedInj);
+            [InjResult, ~, Info.InjEval] = pipeline.generic.evalInjection(ADinj, InjCat, ...
+                                               'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
+            clear ADinj;
+        end
+    end
+
     if isempty(AD)
         Status.Msg = 'The subtraction failed for all pairs.';
         AD = AstroZOGY();
         return
     end
-
-    % ----- 8-10. candidates -----
-    [AD, Info.Find]  = pipeline.generic.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
-    [AD, Info.Match] = pipeline.last.transients.matchKnown(AD, ...
-                           'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
-                           'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...
-                           'AsteroidLimMag',Args.AsteroidLimMag, 'AsteroidSearchRad',Args.AsteroidSearchRad, ...
-                           'CometSearchRad',Args.CometSearchRad, Args.matchKnownArgs{:});
-    [AD, Info.Flag]  = pipeline.generic.flagCandidates(AD, ...
-                           'FilterConfigFile',Args.FilterConfigFile, 'InjectedSrcs',Args.InjectedSrcs, ...
-                           'AddMeta',Args.AddMeta, 'ApplyCalibration',Args.ApplyCalibration, Args.flagCandidatesArgs{:});
 
     % ----- 12. output products -----
     [TCL1, ADc, TCL2, Info.TCL] = pipeline.last.transients.buildTCL(AD, ...
@@ -383,4 +451,46 @@ function [AD, ADc, TCL1, TCL2, Status, Info] = pipelineIIm(VisitData, Args)
         Status.Msg = sprintf('%s %d New image(s) without a catalog skipped (issue #1364).', Status.Msg, Status.NnoCatalog);
     end
     Status.Success = true;
+end
+
+
+function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = searchPairs(AD, PairInfo, Args, GaiaCatName, InjectedSrcs)
+    % Blocks 7-10: subtraction, candidates, matching to known objects, flags;
+    % the pairs whose subtraction failed are dropped and PairInfo.iAD renumbered
+    [AD, InfoSub] = pipeline.generic.subtractPairs(AD, ...
+                        'subtractionDArgs',{'DumpComplexPath',Args.DumpComplexPath}, ...
+                        'subtractionSArgs',{'smearTemplateArgs',{'StarCatName',GaiaCatName, 'StarCone',Args.GaiaCone, ...
+                                                                 'StarProperMotion',Args.GaiaProperMotion}}, ...
+                        'PrecompKxKySize',Args.PrecompKxKySize, Args.subtractPairsArgs{:});
+    Failed = InfoSub.Failed;
+    AD = AD(~Failed);
+    NewIAD = nan(numel(Failed),1);
+    NewIAD(~Failed) = (1:numel(AD))';
+    InAD = isfinite(PairInfo.iAD);
+    PairInfo.iAD(InAD) = NewIAD(PairInfo.iAD(InAD));
+
+    InfoFind  = struct();
+    InfoMatch = struct();
+    InfoFlag  = struct();
+    if ~isempty(AD)
+        [AD, InfoFind]  = pipeline.generic.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
+        [AD, InfoMatch] = pipeline.last.transients.matchKnown(AD, ...
+                              'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
+                              'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...
+                              'AsteroidLimMag',Args.AsteroidLimMag, 'AsteroidSearchRad',Args.AsteroidSearchRad, ...
+                              'CometSearchRad',Args.CometSearchRad, Args.matchKnownArgs{:});
+        [AD, InfoFlag]  = pipeline.generic.flagCandidates(AD, ...
+                              'FilterConfigFile',Args.FilterConfigFile, 'InjectedSrcs',InjectedSrcs, ...
+                              'AddMeta',Args.AddMeta, 'ApplyCalibration',Args.ApplyCalibration, Args.flagCandidatesArgs{:});
+    end
+end
+
+
+function InjCat = renumberInj(InjCat, Failed)
+    % The injected sources of the pairs whose subtraction failed are dropped
+    % and iAD renumbered
+    NewIAD = nan(numel(Failed),1);
+    NewIAD(~Failed) = (1:sum(~Failed))';
+    InjCat.iAD = NewIAD(InjCat.iAD);
+    InjCat = InjCat(isfinite(InjCat.iAD),:);
 end
