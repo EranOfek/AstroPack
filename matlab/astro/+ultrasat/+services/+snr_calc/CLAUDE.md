@@ -10,7 +10,7 @@ marked superseded there. Host specific installation and operation are documented
 `astro-infra` repository, `servers/aws-linux-01/snr_calc/` (start with its
 `CLAUDE.md`).
 
-## State (01/12/2026)
+## State (07/12/2026)
 
 | Item | State |
 |---|---|
@@ -18,11 +18,10 @@ marked superseded there. Host specific installation and operation are documented
 | MATLAB tests / web tests | 8 / 52 passed |
 | End to end, 176 reference requests | passed (exchange folder and web API) |
 | Windows run scripts | tested |
-| Linux run scripts, systemd units, watchdog | checked in Git Bash with stand-ins only |
-| Docker image | never built |
-| Linux compile, MATLAB Runtime, systemd | never run |
+| Linux compile, MATLAB Runtime, systemd worker | run; self test passed (07/12/2026) |
+| Linux web container, 176 reference requests | passed locally and through the load balancer (07/12/2026) |
 
-Expect the first Linux build to need fixes.
+Not yet tested on Linux: watchdog restart of a stuck worker, start after a reboot.
 
 ## Rules
 
