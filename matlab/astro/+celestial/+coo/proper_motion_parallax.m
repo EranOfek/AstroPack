@@ -21,6 +21,10 @@ function varargout=proper_motion_parallax(EpochOut,EpochInRA,EpochInDec,RA,Dec,P
 %          If three output arguments, these are the X,Y,Z cosine directions
 %          in units of AU.
 %          [X,Y,Z] = proper_motion(...);
+%          The Earth barycentric position is taken from INPOP (loaded
+%          once per MATLAB session and kept in memory); VSOP87 is used
+%          if INPOP is not available or the epoch is outside its range
+%          (1897-2102).
 % Tested : Matlab 7.11
 %     By : Eran O. Ofek                    Jan 2011
 %    URL : http://weizmann.ac.il/home/eofek/matlab/
@@ -56,9 +60,9 @@ Parallax(Parallax<Def.Parallax) = Def.Parallax;
 if (SameEpoch)
     % assume EpochInRA and EpochInDec are the same
     %Calculate the bayrcentric position for the Out epoch
-    [Coo,Vel] = celestial.SolarSys.calc_vsop87(EpochOut, 'Earth', 'e', 'E');
+    Coo = earthBaryPos(EpochOut);
     %Calculate the bayrcentric position for the in epoch (catalog epoch)
-    [CooRef,Vel] = celestial.SolarSys.calc_vsop87(EpochInRA(1), 'Earth', 'e', 'E');
+    CooRef = earthBaryPos(EpochInRA(1));
     
     % pi Eb [mas au] - the correction of the barycentric position at the
     % output epoch (piEb) and catalog epoch 
@@ -81,11 +85,11 @@ if (SameEpoch)
 else
     % assume EpochInRA and EpochInDec are different
     %Calculate the bayrcentric position for the Out epoch
-    [Coo,Vel] = celestial.SolarSys.calc_vsop87(EpochOut, 'Earth', 'e', 'E');
+    Coo = earthBaryPos(EpochOut);
     
     %Calculate the bayrcentric position for the in epoch (catalog epoch RA and Dec)
-    [CooRefRA,Vel] = celestial.SolarSys.calc_vsop87(EpochInRA(1), 'Earth', 'e', 'E');
-    [CooRefDec,Vel] = celestial.SolarSys.calc_vsop87(EpochInDec(1), 'Earth', 'e', 'E');
+    CooRefRA  = earthBaryPos(EpochInRA(1));
+    CooRefDec = earthBaryPos(EpochInDec(1));
     %{
     if (numel(unique(EpochInRA))~=1)
         %rotate the eliptict coordinates to be equotorial
@@ -124,6 +128,25 @@ else
     end   
 end
 
+
+
+function Coo = earthBaryPos(JD)
+% Earth barycentric position [AU], equatorial J2000, 3 x numel(JD).
+% INPOP (loaded once and kept in a persistent variable); VSOP87 if INPOP
+% is not available or JD is outside the loaded range.
+persistent InPop   % false if INPOP could not be loaded
+if isempty(InPop)
+    try
+        InPop = celestial.INPOP.init({'Ear'}, true, false);
+    catch
+        InPop = false;
+    end
+end
+try
+    Coo = InPop.getPos('Ear', JD(:).');
+catch
+    Coo = celestial.SolarSys.calc_vsop87(JD, 'Earth', 'e', 'E');
+end
 
 
 function [SpaceMotion,SpaceVec]=pm2space_motion_rad(RA,Dec,PM_RA,PM_Dec,Parallax,RadVel)
