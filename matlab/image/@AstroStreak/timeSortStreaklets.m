@@ -8,7 +8,7 @@ function timeSortStreaklets(S)
        for i=1:N
            if ~isempty(s.Streaklet(i).JDExtremes)
                midtime(i)=(s.Streaklet(i).JDExtremes(1)+s.Streaklet(i).JDExtremes(2))/2;
-           else
+           elseif ~isempty(s.Streaklet(i).JD)
                midtime(i)=(s.Streaklet(i).JD(1)+s.Streaklet(i).JD(2))/2;
            end
        end

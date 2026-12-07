@@ -9,8 +9,8 @@ function setJDbounds(S)
            else
                t=s.Streaklet(i).JD;
            end
-       s.JDbounds=[min(s.JDbounds(1),min(t)), ...
-                   max(s.JDbounds(2),max(t))];
+           s.JDbounds=[min(s.JDbounds(1),min(t)), ...
+                       max(s.JDbounds(2),max(t))];
        end
    end
 

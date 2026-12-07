@@ -17,17 +17,16 @@ arguments
     Decp double
 end
 
-v=[cos(RA).*cos(Dec); sin(RA).*cos(Dec); sin(Dec)];
+% base pole vector
+[pole,v] = imUtil.streaks.greatCirclePoleVector(RA,Dec);
 
-% pole vector
-c=cross(v(:,1),v(:,2));
-pole=c/sqrt(c'*c);
+% test points vectors and pole of the second arc
+[polep,vp] = imUtil.streaks.greatCirclePoleVector(RAp,Decp);
 
 % maybe this could be vectorized
 ct=NaN(size(RAp));
 at1=ct;
 at2=at1;
-vp=[cos(RAp).*cos(Decp); sin(RAp).*cos(Decp); sin(Decp)];
 for i=1:numel(RAp)
     dp=vp(:,i)'*pole;
     ct(i)=asin(dp);
@@ -38,8 +37,6 @@ for i=1:numel(RAp)
 end
 
 if numel(RAp)>=2
-    cp=cross(vp(:,1),vp(:,2));
-    polep=cp/sqrt(cp'*cp);
     pp=cross(pole,polep);
     ca=asin(sqrt(pp'*pp));
 else

@@ -40,7 +40,8 @@ for i=1:N
                 (A(i).isCollinear(A(j), ...
                  'CrossTolerance',Args.CrossTolerance,...
                  'AngleTolerance',Args.AngleTolerance))
-             [C(i,j),dir1(i,j),dir2(i,j)]=A(i).streakletTimeCompatibility(A(j),'SpeedTolerance',.2);
+             [C(i,j),dir1(i,j),dir2(i,j)]=A(i).streakletTimeCompatibility(A(j),...
+                 'SpeedTolerance',Args.SpeedTolerance);
         end
      end
 end
@@ -53,10 +54,5 @@ ids = unique(componentId);
 Nclusters=numel(ids);
 StreakCluster=AstroStreak.empty(0,Nclusters);
 for k=1:Nclusters
-    StreakCluster(k).Streaklet = A(componentId == ids(k));
-end
-
-% now that we have the indices, set all the other properties of each
-%  cluster (TODO)
-for k=1:Nclusters
+    StreakCluster(k) = AstroStreak(A(componentId == ids(k)));
 end
