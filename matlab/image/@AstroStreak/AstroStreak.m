@@ -24,6 +24,7 @@ classdef AstroStreak < Base
                 S.Streaklet=Streaklets;
                 S.setJDbounds
                 S.timeSortStreaklets
+                S.fitGreatCircleArc
             end
         end
         
