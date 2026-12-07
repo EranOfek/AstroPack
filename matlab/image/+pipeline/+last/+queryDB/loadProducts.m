@@ -2,7 +2,8 @@ function [AI, AllPaths, AllFiles, AFN] = loadProducts(T, Level, Product, Args)
     % Given a table output from last_visits query, load all the data products belonging to some Level/Product.
     %    See also: pipeline.last.queryDB.table2path
     % Input  : - A table which is the output of a query of the
-    %            last.last_visits DB table.
+    %            last.last_visits DB table, or of a v1 table of the last1
+    %            DB (e.g. last1.image_visit; see table2path).
     %            Alternatively, a cell array or string array of visit paths
     %            from which to extract the products.
     %          - Level name. Default is 'coadd'.
@@ -33,6 +34,10 @@ function [AI, AllPaths, AllFiles, AFN] = loadProducts(T, Level, Product, Args)
     %                   holds the MAT file name.
     %            'CatMatTemplate' - File template of that MAT file.
     %                   Default is '*_sci_proc_Cat_1.mat'.
+    %            'Fields' - When Level='merged' and Product='MergedMat', a
+    %                   cell array of the Data fields to read from the HDF5
+    %                   files; include 'JD', otherwise the epoch times are
+    %                   not read. [] reads all. Default is [].
     % Output : - An array of either AstroImage, AstroCatalog, tables, 
     %            MatchedSources object, or MovingSources object.
     %          - A string array of all paths.
@@ -62,15 +67,15 @@ function [AI, AllPaths, AllFiles, AFN] = loadProducts(T, Level, Product, Args)
         Args.CatMatTemplate    = '*_sci_proc_Cat_1.mat';
 
         Args.CropID            = [];
+        Args.Fields            = [];
 
     end
 
     if istable(T)
         Nextra = numel(Args.ExtraOutProduct);
     
-        [AFN] = pipeline.last.queryDB.table2path(T, Args.table2pathArgs{:});
-    
-        AllPaths      = AFN.genPath([],'AddSubDir',true);
+        % paths from table2path (v1 tables: night directory, several base paths)
+        [AFN, AllPaths] = pipeline.last.queryDB.table2path(T, Args.table2pathArgs{:});
     % elseif iscell(T) || isstring(T)
     %     AllPaths = T;
     else
@@ -266,7 +271,7 @@ function [AI, AllPaths, AllFiles, AFN] = loadProducts(T, Level, Product, Args)
                             AFND = AstroFileName.dir(FileTemp);
                             AllFiles(Ipath) = AFND.genFile;
                             if Args.Load
-                                AI(K) = MatchedSources.read(AllFiles{Ipath});
+                                AI(K) = MatchedSources.read(AllFiles{Ipath}, 'Fields',Args.Fields);
                             end
     
                         case 'Cat'

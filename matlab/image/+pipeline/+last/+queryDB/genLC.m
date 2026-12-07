@@ -1,11 +1,88 @@
 function [MS1s, Flags] = genLC(RA, Dec, Args)
     % Generated relative photometric LCs for a field.
-    % Input  : - J2000 RA [deg], or Table of visit images, of a
+    %   Search the visits covering a position in the visit DB table, load
+    %   their merged MergedMat files (one crop of one camera per visit),
+    %   merge them by coordinates into one MatchedSources object, remove
+    %   flagged points, calibrate each magnitude field by a zero point per
+    %   epoch (lcUtil.zp_meddiff) and SysRem, and drop bad epochs.
+    % Input  : - J2000 RA [deg], or Table of visit images, or a
     %            MatchedSources object.
     %          - J2000.0 Dec [deg].
     %          * ...,key,val,... 
-    %            
-    % Output : - 
+    %            'FieldID' - Keep only visits of this field ID. [] for all.
+    %                   Default is [].
+    %            'CamNum' - Keep only visits of this camera. [] for all.
+    %                   Default is 1.
+    %            'CropID' - Keep only visits of this crop. [] for all.
+    %                   Default is [].
+    %            'TableName' - Visit table: "last.visit_images", or a v1
+    %                   table of the last1 DB, e.g. "last1.image_visit".
+    %                   Default is "last.visit_images".
+    %            'RangeJD' - [JDmin JDmax] of the visits. Default is [] (all).
+    %            'searchVisitsByCooArgs' - Cell array of additional arguments
+    %                   to pipeline.last.queryDB.searchVisitsByCoo.
+    %                   Default is {}.
+    %            'BasePath' - Base path(s) of the archive, passed to
+    %                   pipeline.last.queryDB.table2path. [] for its
+    %                   defaults. Default is [].
+    %            'Fields' - Data fields read from the MergedMat files
+    %                   (must include 'JD'). [] reads all.
+    %                   Default is {'JD','RA','Dec','MAG_APER_2','MAG_APER_3',
+    %                   'MAG_PSF','MAGERR_PSF','FLAGS','X2','FLUX_APER_3'}.
+    %            'MaxDist' - Keep only sources within this distance of the
+    %                   searched position before merging (needs numeric
+    %                   RA/Dec). Default is Inf (all sources).
+    %            'MaxDistUnits' - Units of 'MaxDist'. Default is 'arcmin'.
+    %            'MinRMS' - Use only MatchedSources elements (visits) whose
+    %                   minimal RMS of MAG_APER_3 is below this. Default is 0.01.
+    %            'MinNotNanFrac' - Keep sources measured in at least this
+    %                   fraction of epochs. Default is 0.1.
+    %            'UseMagMinRMS' - Keep only sources fainter than the
+    %                   magnitude of minimal RMS. Default is false.
+    %            'Nsysrem' - Number of SysRem passes (0 - none). SysRem is
+    %                   applied to the quiet stars only; the other stars
+    %                   (variables, the target) keep the zero-point
+    %                   calibration. Default is 2.
+    %            'SysremQuietRatio' - A star is quiet if the std of its
+    %                   residuals is at most this times the typical RMS of
+    %                   stars of its magnitude. Inf - all stars. Only the
+    %                   stars quiet in all MagField are used by the cut of bad
+    %                   epochs (mean chi^2 per epoch >= 3). Default is 3.
+    %            'SysremExcludeRadius' - Stars within this radius [arcsec]
+    %                   of the searched position are never quiet, i.e.
+    %                   not detrended (0 - none). Default is 10.
+    %            'SysremMinQuiet' - If fewer quiet stars remain, SysRem is
+    %                   applied to all stars (with a warning). Default is 20.
+    %            'MagField' - Magnitude fields to calibrate.
+    %                   Default is {'MAG_APER_3','MAG_PSF'}.
+    %            'GeoCoo' - Observatory [Lon Lat] [deg] for the air mass.
+    %                   Default is [35.0407331 30.0529838].
+    %            'AddExtColor' - Add the external (GAIA) magnitude and color.
+    %                   Default is true.
+    %            'AddAM' - Add the air mass and parallactic angle.
+    %                   Default is true.
+    %            'MaxDAper' - Flag BadDAper is set when the median of
+    %                   MAG_APER_3-MAG_APER_2 is below this. Default is -0.2.
+    %            'MinNeighFlux' - Flag BadNeighFlux is set when the
+    %                   flux-weighted neighbour sum is above this.
+    %                   Default is 0.001.
+    %            'IsBadFlags' - FLAGS bits that set a point to NaN.
+    %                   Default is {'Saturated', 'NearEdge'}.
+    %            'DB' - A db.Db object. If empty, one is created.
+    %                   Default is [].
+    %            'SelectBestField' - Use only visits of the first standard
+    %                   field (1..1784) when FieldID is empty. Default is false.
+    % Output : - A MatchedSources object with the calibrated light curves
+    %            of all selected sources; MAG_BEST is the best of 'MagField'.
+    %          - Structure of per-source flags:
+    %            .Quiet - [Nmagf x Nsrc] logical, quiet stars for MagField(I)
+    %                   (see 'SysremQuietRatio').
+    %            .SysremApplied - [Nmagf x Nsrc] logical, true where SysRem
+    %                   was applied to the source for MagField(I).
+    %            Computed only if this output is requested:
+    %            .BadNeighFlux - Bright neighbour within a few arcsec.
+    %            .BadDAper - Aperture magnitudes suggest an extended or
+    %                   blended source.
     % Author : Eran Ofek (2025 May) 
     % Example:
     % MS1s = pipeline.last.queryDB.genLC(88.1157006,15.8858523,'FieldID','WD0549');
@@ -17,6 +94,8 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
     % MS3s = pipeline.last.queryDB.genLC(60.2176197876583  ,  34.0772710251479 ,'FieldID','MasterOT','CamNum',4)
     % MS3s = pipeline.last.queryDB.genLC(60.2176197876583  ,  34.0772710251479 ,'FieldID','MasterOT','CamNum',4)
     % MS3s = pipeline.last.queryDB.genLC(236.236624284269 ,   45.2560870113117  ,'FieldID','1513','CamNum',4)
+    % % v1 DB (last1), DQ Her, June 2026, camera 1:
+    % MS = pipeline.last.queryDB.genLC(271.876044,45.859052,'TableName',"last1.image_visit",'FieldID',"DQHer",'CamNum',1,'CropID',14,'RangeJD',[2461192.5 2461222.5],'MaxDist',20);
     %
     % RA=233.970883040643; Dec=-14.22005886708; FieldID='686'; CamNum=1; CropID=2;  % HP Lib
     % RA=212.952668267765; Dec=-18.584465563234; FieldID='213-18'; CamNum=2; CropID=5;  %
@@ -66,6 +145,18 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
 
         Args.DB                = [];
         Args.SelectBestField   = false;
+
+        Args.TableName         = "last.visit_images";
+        Args.RangeJD           = [];
+        Args.searchVisitsByCooArgs cell = {};
+        Args.BasePath          = [];
+        Args.Fields            = {'JD','RA','Dec','MAG_APER_2','MAG_APER_3','MAG_PSF','MAGERR_PSF','FLAGS','X2','FLUX_APER_3'};
+        Args.MaxDist           = Inf;
+        Args.MaxDistUnits      = 'arcmin';
+
+        Args.SysremQuietRatio  = 3;
+        Args.SysremExcludeRadius = 10;
+        Args.SysremMinQuiet    = 20;
     end
 
 
@@ -87,7 +178,9 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
         if istable(RA)
             TmpT = RA;
         else
-            TmpT =pipeline.last.queryDB.searchVisitsByCoo(RA, Dec, 'QueryMethod','radec','DB',Args.DB);
+            TmpT =pipeline.last.queryDB.searchVisitsByCoo(RA, Dec, 'QueryMethod','radec','DB',Args.DB,...
+                                                          'TableName',Args.TableName, 'RangeJD',Args.RangeJD,...
+                                                          Args.searchVisitsByCooArgs{:});
 
             [RA, Dec]=celestial.convert.cooResolve(RA, Dec);
 
@@ -101,10 +194,6 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
                 FieldID = TT.fieldid(Ind(1));
                 Flag = startsWith(TT.fieldid, FieldID);
                 TT   = TT(Flag,:);
-                unique([TT.camnum, TT.cropid])
-
-                'hi'
-
             end
 
         end
@@ -128,7 +217,24 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
         end
         
 
-        MS=pipeline.last.queryDB.loadProducts(TT,'merged','MergedMat'); 
+        MS=pipeline.last.queryDB.loadProducts(TT,'merged','MergedMat', 'Fields',Args.Fields,...
+                                              'table2pathArgs',{'BasePath',Args.BasePath}); 
+    end
+
+    % keep only sources near the searched position
+    if isfinite(Args.MaxDist)
+        if ~isnumeric(RA) || ~isnumeric(Dec) || isempty(Dec)
+            error('genLC:MaxDist', 'MaxDist needs a numeric RA/Dec position');
+        end
+        MaxDistRad = convert.angular(Args.MaxDistUnits, 'rad', Args.MaxDist);
+        for Ims=1:1:numel(MS)
+            FieldRA  = getFieldNameDic(MS(Ims), MatchedSources.DefNamesRA);
+            FieldDec = getFieldNameDic(MS(Ims), MatchedSources.DefNamesDec);
+            SrcRA    = median(MS(Ims).Data.(FieldRA),  1, 'omitnan');
+            SrcDec   = median(MS(Ims).Data.(FieldDec), 1, 'omitnan');
+            Dist     = celestial.coo.sphere_dist_fast(RA./RAD, Dec./RAD, SrcRA./RAD, SrcDec./RAD);
+            MS(Ims)  = MS(Ims).selectBySrcIndex(Dist<=MaxDistRad, 'CreateNewObj',false);
+        end
     end
 
     Rrms = MS.calcRMS('FieldX',{'MAG_APER_3'});
@@ -180,6 +286,8 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
     FlagSrc = MedMag>MagMinRMS & (Nnn./Nepoch)>=Args.MinNotNanFrac;
     
     MS1s = MS1.selectBySrcIndex(FlagSrc, 'CreateNewObj',true);
+    Flags.Quiet         = false(Nmagf, MS1s.Nsrc);
+    Flags.SysremApplied = false(Nmagf, MS1s.Nsrc);
     
     for Imagf=1:1:Nmagf
         %MS1s.plotRMS('FieldX',MagField(Imagf));
@@ -193,18 +301,40 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
         Rrms    = MS1s.calcRMS('FieldX', MagField(Imagf));
         MedMag  = median(MS1s.Data.(MagField{Imagf}), 1, 'omitnan');
         RealErr = interp1(Rrms.B(:,1),Rrms.B(:,2), MedMag, 'linear','extrap');
-        
-        if Args.Nsysrem>0
 
-            Resid{Imagf} = MS1s.Data.(MagField{Imagf}) - MedMag;
-            [S2,Res{Imagf}]=timeSeries.detrend.sysrem(Resid{Imagf}, RealErr, 'Niter',Args.Nsysrem);
-    
-            CalibMag{Imagf} = Res{Imagf}(2).Resid + MedMag;
+        Resid{Imagf} = MS1s.Data.(MagField{Imagf}) - MedMag;
+
+        % quiet stars (used by SysRem and the epoch cut): a large-amplitude
+        % variable would otherwise become the SysRem trend and be removed,
+        % or mark its own extreme epochs as bad
+        Quiet = std(Resid{Imagf}, 0, 1, 'omitnan') <= Args.SysremQuietRatio.*RealErr;
+        if Args.SysremExcludeRadius>0 && isnumeric(RA) && isnumeric(Dec) && ~isempty(Dec)
+            FieldRA  = getFieldNameDic(MS1s, MatchedSources.DefNamesRA);
+            FieldDec = getFieldNameDic(MS1s, MatchedSources.DefNamesDec);
+            DistT    = celestial.coo.sphere_dist_fast(RA./RAD, Dec./RAD, ...
+                           median(MS1s.Data.(FieldRA), 1, 'omitnan')./RAD, median(MS1s.Data.(FieldDec), 1, 'omitnan')./RAD);
+            Quiet    = Quiet & DistT > convert.angular('arcsec', 'rad', Args.SysremExcludeRadius);
+        end
+        if sum(Quiet) < Args.SysremMinQuiet
+            warning('genLC:FewQuiet', 'Only %d quiet stars for %s - using all stars', sum(Quiet), MagField{Imagf});
+            Quiet = true(size(Quiet));
+        end
+        Flags.Quiet(Imagf,:) = Quiet;
+
+        if Args.Nsysrem>0
+            % SysRem on the quiet stars; the other stars keep the
+            % zero-point calibration only (fitting a variable's own
+            % coefficient to the trend adds noise)
+            [~, Res]               = timeSeries.detrend.sysrem(Resid{Imagf}(:,Quiet), RealErr(Quiet), 'Niter',Args.Nsysrem);
+            Resid{Imagf}(:,Quiet)  = Res(end).Resid;
+            CalibMag{Imagf}        = Resid{Imagf} + MedMag;
+            Flags.SysremApplied(Imagf,:) = Quiet;
     
             %semilogy(MedMag, std(MS1.Data.(MagField{Imagf})),'.');
             %hold on
             %semilogy(MedMag, std(CalibMag{Imagf}), 'r.'); %MedMag(ii), std(Res(2).Resid),'.')
     
+
             MS1s.Data.(MagField{Imagf}) = CalibMag{Imagf};
         end
 
@@ -216,7 +346,12 @@ function [MS1s, Flags] = genLC(RA, Dec, Args)
     MS1s.addSrcData;
 
 
-    ResidZ    = MS1s.Data.MAG_BEST-MS1s.SrcData.MAG_BEST;
+    % epoch cut on the stars quiet in all MagField
+    QuietAll  = all(Flags.Quiet, 1);
+    if sum(QuietAll) < Args.SysremMinQuiet
+        QuietAll = true(1, MS1s.Nsrc);
+    end
+    ResidZ    = MS1s.Data.MAG_BEST(:,QuietAll)-MS1s.SrcData.MAG_BEST(QuietAll);
     RStd      = tools.math.stat.rstd(ResidZ);
     Z         = ResidZ./RStd;
     EpochChi2 = sum(Z.^2,2,'omitnan')./size(ResidZ,2);
