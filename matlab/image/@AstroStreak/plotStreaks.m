@@ -6,10 +6,11 @@ function plotStreaks(StreakCluster,Args)
         Args.LabelStreaklets=false;
         Args.DecTimePlot=false;
         Args.TimeColor=false;
+        Args.RedOrphans = true;
     end
 
     %ncolors=256;
-    tt=StreakCluster.JDbounds;
+    tt=[StreakCluster.JDbounds];
     if isempty(tt)
         tt=[0,1];
     end
@@ -46,7 +47,13 @@ function plotStreaks(StreakCluster,Args)
                         text(mean(At),mean(AD),num2str(j))
                     end
                 else
-                    plot(AR,AD,'r-','LineWidth',2)
+                    if Args.RedOrphans
+                        plot(AR,AD,'r-','LineWidth',2)
+                    else
+                        cc=1+(ncolors-1)*(mean(At))/(tt2-tt1)/86400;
+                        c3=linecolors(round(cc),:);
+                        plot(AR,AD,'color',c3,'LineWidth',2)
+                    end
                     if Args.LabelStreaklets
                         text(mean(AR),mean(AD),num2str(j),'color','r')
                     end
@@ -58,8 +65,12 @@ function plotStreaks(StreakCluster,Args)
                 At=(A.JD-tt1)*86400;
                 AR=A.RAExtremes;
                 AD=A.DecExtremes;
+                if StreakCluster(j).Directions(k)<0
+                    AR=AR([2 1]);
+                    AD=AD([2 1]);
+                end
                 if Args.TimeColor
-                    cc=1+(ncolors-1)*(A.JD(1)-tt1)/(tt2-tt1);
+                    cc=1+(ncolors-1)*(mean(A.JD)-tt1)/(tt2-tt1);
                     c3=linecolors(round(cc),:);
                 else
                     c3=linecolors(j,:);
