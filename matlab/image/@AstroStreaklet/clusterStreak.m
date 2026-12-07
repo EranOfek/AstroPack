@@ -15,19 +15,15 @@ function [StreakCluster,C] = clusterStreak(A,Args)
 %
 %   StreakCluster - array of AstroStreak (clusters of AstroStreaklets)
 %       C         - compatibility (graph adjacency) matrix
-%
 
-
-    arguments
-        A AstroStreaklet
-        Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
-        Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
-        Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
-        Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
-        Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
-    end
-
-RAD=180/pi;
+arguments
+    A AstroStreaklet
+    Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
+    Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
+    Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
+    Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
+    Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
+end
 
 N=numel(A);
 % build the adjacency matrix first
@@ -40,7 +36,7 @@ for i=1:N
                 (A(i).isCollinear(A(j), ...
                  'CrossTolerance',Args.CrossTolerance,...
                  'AngleTolerance',Args.AngleTolerance))
-             [C(i,j),dir1(i,j),dir2(i,j)]=A(i).streakletTimeCompatibility(A(j),...
+             [C(i,j),dir1(i,j),dir2(i,j)]=A(i).timeCompatibility(A(j),...
                  'SpeedTolerance',Args.SpeedTolerance);
         end
      end
@@ -54,5 +50,6 @@ ids = unique(componentId);
 Nclusters=numel(ids);
 StreakCluster=AstroStreak.empty(0,Nclusters);
 for k=1:Nclusters
+    % (AstroStreak's creator called this way also populates various properties)
     StreakCluster(k) = AstroStreak(A(componentId == ids(k)));
 end

@@ -1,4 +1,4 @@
-function [compatible,dir1,dir2] = streakletTimeCompatibility(A1,A2,Args)
+function [compatible,dir1,dir2] = timeCompatibility(A1,A2,Args)
 % check if a couple of streaklets are time compatible, in the sense that
 %  their time stamps and extents are such that they are sampled from
 %  the same trajectory. For that, it has to be possible to define a signed

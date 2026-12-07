@@ -26,7 +26,7 @@ function test_streakletTimeCompatibility()
     C = false(numel(A));
     for i = 1:numel(A)
         for j = 1:numel(A)
-            C(i,j) = A(i).streakletTimeCompatibility(A(j));
+            C(i,j) = A(i).timeCompatibility(A(j));
         end
     end
 
@@ -36,11 +36,11 @@ function test_streakletTimeCompatibility()
         0 0 1 0; ...
         1 1 0 1]);
     assert(isequal(C,expected), ...
-        'streakletTimeCompatibility incidence matrix differs from expected.');
+        'TimeCompatibility incidence matrix differs from expected.');
 
-    [compatible,d1,d2] = A(1).streakletTimeCompatibility(A(1));
+    [compatible,d1,d2] = A(1).timeCompatibility(A(1));
     assert(compatible && d1 == 0 && d2 == 0, ...
         'Identical streaklets should be compatible with ambiguous directions.');
 
-    fprintf('streakletTimeCompatibility tests passed.\n');
+    fprintf('TimeCompatibility tests passed.\n');
 end
