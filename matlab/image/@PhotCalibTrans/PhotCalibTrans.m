@@ -94,6 +94,7 @@ classdef PhotCalibTrans < Component
     %   Header I/O Methods:
     %     photCalibTransToHeader - Write calibration results to AstroHeader
     %     photCalibTransFromHeader - Read calibration data from AstroHeader
+    %     restoreParamMapping - (Static) Rebuild parameter names and global mapping of a header-restored model
     %   Catalog Operations:
     %     calcAperCorr - Calculate aperture corrections vs reference flux/mag column.
     %                    Stores AperCorr, AperCorrColNames, AperCorrNStars on object.
@@ -4311,6 +4312,11 @@ classdef PhotCalibTrans < Component
                 IFun = IFun + 1;
             end
 
+            % The header carries no parameter names or global mapping;
+            % rebuild them so the restored model can be re-applied
+            % (getAllFunPar, applyPhotCalibShifts, per-source evaluation).
+            Obj.TransModel = PhotCalibTrans.restoreParamMapping(Obj.TransModel);
+
             % A header without PT_NORMU predates issue #1431: its Norm is
             % relative to LAST's collecting area. Convert it to the effective
             % area [m^2] the model now expects, or every re-evaluation is off
@@ -8329,6 +8335,112 @@ classdef PhotCalibTrans < Component
                     Norm = Model.Funs(IFun).Par(1);
                     return
                 end
+            end
+        end
+
+        function Model = restoreParamMapping(Model)
+            % Restore parameter names and the global parameter mapping of a model read from a header.
+            % Description: the header stores, per function, only the handle
+            %              (PT_<i>_N), the values (PT_<i>_V<j>) and the fit
+            %              flags (PT_<i>_F<j>). Without ArgNames/ArgMapping
+            %              every method that works with the global parameter
+            %              list (getAllFunPar, setAllFunPar, getFittedPar,
+            %              evaluateAllFunParInput) fails. The names are
+            %              taken from the function catalog that builds the
+            %              model for the fit (imUtil.calib.predefSeqCompositeFun),
+            %              matched by handle and number of parameters; if
+            %              there is no match, from the function itself
+            %              (GetArgNames); otherwise generic names unique to
+            %              the function. The mapping is then rebuilt as
+            %              CompositeFun.argMapping does: parameters with the
+            %              same name share one global index, numbered in the
+            %              order of first appearance.
+            % Input  : - Model - tools.math.fun.CompositeFun with Funs restored from a header.
+            % Output : - Model - with Funs(i).ArgNames, ArgMapping and Desc filled.
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: Model = PhotCalibTrans.restoreParamMapping(Model);
+            if isempty(Model) || isempty(Model.Funs)
+                return
+            end
+
+            % Catalog entries: handle (without '@') -> function name and ParamInfo
+            FunCatalog = imUtil.calib.predefSeqCompositeFun();
+            CatFields  = fieldnames(FunCatalog);
+            CatHandles = {}; CatNames = {}; CatInfo = {};
+            for If = 1:numel(CatFields)
+                Entry = FunCatalog.(CatFields{If});
+                if isstruct(Entry) && isfield(Entry, 'Handle') && isfield(Entry, 'ParamInfo')
+                    for Ie = 1:numel(Entry)
+                        CatHandles{end+1} = regexprep(char(Entry(Ie).Handle), '^@', ''); %#ok<AGROW>
+                        CatNames{end+1}   = char(Entry(Ie).Name); %#ok<AGROW>
+                        CatInfo{end+1}    = Entry(Ie).ParamInfo; %#ok<AGROW>
+                    end
+                end
+            end
+
+            GlobalNames = {};
+            for IFun = 1:numel(Model.Funs)
+                Fun  = Model.Funs(IFun);
+                NPar = numel(Fun.Par);
+                HStr = regexprep(func2str(Fun.Handle), '^@', '');
+
+                ArgNames = struct('Name', {}, 'Description', {}, 'Min', {}, 'Max', {});
+                Desc = Fun.Desc;
+                Icat = find(strcmp(CatHandles, HStr) & cellfun(@numel, CatInfo) == NPar, 1);
+                if ~isempty(Icat)
+                    PInfo = CatInfo{Icat};
+                    for Ipar = 1:NPar
+                        ArgNames(Ipar).Name        = PInfo(Ipar).Name;
+                        ArgNames(Ipar).Description = PInfo(Ipar).Name;
+                        ArgNames(Ipar).Min         = PInfo(Ipar).Min;
+                        ArgNames(Ipar).Max         = PInfo(Ipar).Max;
+                    end
+                    if isempty(Desc)
+                        Desc = CatNames{Icat};
+                    end
+                else
+                    FromFun = [];
+                    try
+                        FromFun = Fun.Handle('GetArgNames', true);
+                    catch
+                        FromFun = [];
+                    end
+                    if isstruct(FromFun) && numel(FromFun) == NPar && isfield(FromFun, 'Description')
+                        for Ipar = 1:NPar
+                            ArgNames(Ipar).Name        = Ipar;
+                            ArgNames(Ipar).Description = FromFun(Ipar).Description;
+                            ArgNames(Ipar).Min         = [];
+                            ArgNames(Ipar).Max         = [];
+                            if isfield(FromFun, 'Min'); ArgNames(Ipar).Min = FromFun(Ipar).Min; end
+                            if isfield(FromFun, 'Max'); ArgNames(Ipar).Max = FromFun(Ipar).Max; end
+                        end
+                    else
+                        for Ipar = 1:NPar
+                            ArgNames(Ipar).Name        = Ipar;
+                            ArgNames(Ipar).Description = sprintf('Fun%d_Par%d', IFun, Ipar);
+                            ArgNames(Ipar).Min         = [];
+                            ArgNames(Ipar).Max         = [];
+                        end
+                    end
+                    if isempty(Desc)
+                        Desc = HStr;
+                    end
+                end
+
+                % Global mapping by name, first appearance first
+                Mapping = zeros(1, NPar);
+                for Ipar = 1:NPar
+                    Iglob = find(strcmp(GlobalNames, ArgNames(Ipar).Description), 1);
+                    if isempty(Iglob)
+                        GlobalNames{end+1} = ArgNames(Ipar).Description; %#ok<AGROW>
+                        Iglob = numel(GlobalNames);
+                    end
+                    Mapping(Ipar) = Iglob;
+                end
+
+                Model.Funs(IFun).ArgNames   = ArgNames;
+                Model.Funs(IFun).ArgMapping = Mapping;
+                Model.Funs(IFun).Desc       = Desc;
             end
         end
 
