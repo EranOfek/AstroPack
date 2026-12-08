@@ -70,32 +70,66 @@ end
 
 function testExposureMagnitudes(TestCase)
     % The restored calibration applied to an exposure catalog gives the same
-    % reference-aperture magnitudes as the original (zero point rescaled to
-    % the exposure through Norm, plus the Tran2D term at each position).
+    % magnitudes as the original, including the position-dependent
+    % aperture correction (the default 'auto' mode).
     PC  = TestCase.TestData.PC;
     PR  = TestCase.TestData.PR;
     Cat = localExposureCat();
-    MC = localApply(PC, Cat, {'MAG_AB_APER_3'});
-    MR = localApply(PR, Cat, {'MAG_AB_APER_3'});
+    MagCols = {'MAG_AB_APER_1', 'MAG_AB_APER_3', 'MAG_AB_PSF'};
+    MC = localApply(PC, Cat, 'auto', MagCols);
+    MR = localApply(PR, Cat, 'auto', MagCols);
     verifyTrue(TestCase, all(isfinite(MC(:))), 'Original magnitudes must be finite.');
     verifyEqual(TestCase, MR, MC, 'AbsTol', 1e-9, 'Exposure magnitudes from the restored calibration differ.');
 end
 
-function testAperCorrRestoredAsCenterValue(TestCase)
+function testExposureCorrectionIsTheSurface(TestCase)
+    % In 'auto' mode an exposure source gets the coadd's surface at its
+    % position instead of the scalar median; the reference aperture is
+    % not corrected.
+    PC  = TestCase.TestData.PC;
+    Cat = localExposureCat();
+    MagCols = {'MAG_AB_APER_1', 'MAG_AB_PSF', 'MAG_AB_APER_3'};
+    MA = localApply(PC, Cat, 'auto',   MagCols);
+    MS = localApply(PC, Cat, 'scalar', MagCols);
+    X = Cat.getCol('X'); Y = Cat.getCol('Y');
+    for Iap = 1:2
+        Surf = PhotCalibTrans.evalAperPos(PC.AperCorrPositional{Iap}.Par, X, Y, PC.CCDSEC);
+        verifyEqual(TestCase, MA(:,Iap) - MS(:,Iap), Surf(:) - PC.AperCorr(Iap), 'AbsTol', 1e-9, ...
+            sprintf('%s: auto - scalar should be surface - median.', MagCols{Iap}));
+    end
+    verifyEqual(TestCase, MA(:,3), MS(:,3), 'AbsTol', 1e-12, 'Reference aperture must not change.');
+end
+
+function testScalarModeUsesCenterValue(TestCase)
     % The header does not carry the scalar median aperture correction; the
-    % restored scalar is the surface value at the center (APC0). The
-    % restored MAG_APER_1 and MAG_PSF of an exposure differ from the
+    % restored scalar is the surface value at the center (APC0). In
+    % 'scalar' mode the restored MAG_APER_1 and MAG_PSF differ from the
     % original by exactly APC0 - median of their aperture.
     PC  = TestCase.TestData.PC;
     PR  = TestCase.TestData.PR;
     Cat = localExposureCat();
     MagCols = {'MAG_AB_APER_1', 'MAG_AB_PSF'};
-    MC = localApply(PC, Cat, MagCols);
-    MR = localApply(PR, Cat, MagCols);
+    MC = localApply(PC, Cat, 'scalar', MagCols);
+    MR = localApply(PR, Cat, 'scalar', MagCols);
     for Iap = 1:2
         Expected = PC.AperCorrPositional{Iap}.Par(1) - PC.AperCorr(Iap);
         verifyEqual(TestCase, MR(:,Iap) - MC(:,Iap), repmat(Expected, size(MC,1), 1), 'AbsTol', 1e-9, ...
             sprintf('%s offset should be APC0 - median.', MagCols{Iap}));
+    end
+end
+
+function testFluxModeColumnNames(TestCase)
+    % calcAperCorr's flux mode keys the corrections by FLUX_* names; they
+    % must correct the matching MAG columns exactly as the mag-mode names.
+    PC  = TestCase.TestData.PC;
+    PF  = localFittedPC();
+    PF.AperCorrColNames = {'FLUX_APER_1', 'FLUX_PSF'};
+    Cat = localExposureCat();
+    MagCols = {'MAG_AB_APER_1', 'MAG_AB_PSF'};
+    for Mode = {'auto', 'scalar'}
+        verifyEqual(TestCase, localApply(PF, Cat, Mode{1}, [MagCols, {'FLUX_APER_1'}]), ...
+                              localApply(PC, Cat, Mode{1}, [MagCols, {'FLUX_APER_1'}]), 'AbsTol', 1e-12, ...
+            sprintf('Flux-mode names must give the mag-mode result (%s); fluxes unchanged.', Mode{1}));
     end
 end
 
@@ -135,8 +169,8 @@ function Cat = localExposureCat()
                        'ColNames', ColNames);
 end
 
-function M = localApply(PC, Cat, MagCols)
-    Out = PC.applyPhotCalibShifts(Cat.copy(), 'DeltaZP', 0, ...
+function M = localApply(PC, Cat, Mode, MagCols)
+    Out = PC.applyPhotCalibShifts(Cat.copy(), 'DeltaZP', 0, 'AperCorrMode', Mode, ...
         'UpdateHeader', false, 'Verbose', false);
     M = Out.getCol(MagCols);
 end

@@ -5087,8 +5087,9 @@ classdef PhotCalibTrans < Component
         function CatObj = applyAperCorr(Obj, CatObj, Args)
             % Apply scalar or position-dependent aperture corrections in place.
             %   For each calibrated-magnitude column in AperCorrColNames that
-            %   is present in CatObj, adds either the per-source bilinear
-            %   correction (when a position-dependent fit is stored in
+            %   is present in CatObj (a FLUX_<x> name, from calcAperCorr's
+            %   flux mode, means the column <MagColPrefix><x>), adds either
+            %   the per-source bilinear correction (when a position-dependent fit is stored in
             %   AperCorrPositional and Obj.CCDSEC is set) or the scalar
             %   AperCorr. Positions come from ColX/ColY (native), falling back
             %   to XFULL/YFULL. Behaves identically whether the fit just ran
@@ -5129,7 +5130,9 @@ classdef PhotCalibTrans < Component
             if isempty(Obj.AperCorr) || isempty(Obj.AperCorrColNames)
                 return;
             end
-            AllCol = CatObj.Table.Properties.VariableNames;
+            % Column names directly (CatObj.Table would convert the whole
+            % catalog; applyPhotCalibShifts calls this once per epoch catalog).
+            AllCol = CatObj.ColNames;
             HasPos = iscell(Obj.AperCorrPositional) && ...
                      numel(Obj.AperCorrPositional) == numel(Obj.AperCorr);
             HasCol = iscell(Obj.AperCorrColorTerm) && ...
@@ -5155,21 +5158,16 @@ classdef PhotCalibTrans < Component
             end
             for Iap = 1:numel(Obj.AperCorrColNames)
                 ColName = Obj.AperCorrColNames{Iap};
+                % calcAperCorr's flux mode keys the (magnitude) correction by
+                % the flux column; it applies to the matching mag column.
+                if startsWith(ColName, 'FLUX_')
+                    ColName = [Obj.MagColPrefix, ColName(6:end)];
+                end
                 if ~ismember(ColName, AllCol); continue; end
-                PosFit = [];
-                if HasPos; PosFit = Obj.AperCorrPositional{Iap}; end
                 dCorr = [];
                 % Position-dependent shift, unless the caller forced 'scalar'.
-                if ~strcmp(Args.Mode, 'scalar') && HasPos && ...
-                        ~isempty(Xper) && ~isempty(Yper) && ...
-                        isstruct(PosFit) && isfield(PosFit, 'Par')
-                    if isfield(PosFit, 'Fun') && ~isempty(PosFit.Fun)
-                        % Fit-time: fitPositionalDiff's own evaluator (any model order).
-                        dCorr = PosFit.Fun(Xper, Yper, PosFit.Par);
-                    elseif numel(PosFit.Par) >= 4 && ~isempty(Obj.CCDSEC)
-                        % Header-restored: bilinear coefficients + CCDSEC.
-                        dCorr = PhotCalibTrans.evalAperPos(PosFit.Par, Xper, Yper, Obj.CCDSEC);
-                    end
+                if ~strcmp(Args.Mode, 'scalar')
+                    dCorr = Obj.aperCorrAtPos(Iap, Xper, Yper);
                 end
                 % Colour term, added on top of the positional surface. Off by
                 % default: the fitted coefficient is published in the header
@@ -5201,6 +5199,42 @@ classdef PhotCalibTrans < Component
                     CatObj.replaceCol(Vals, ColName);
                 end
             end
+        end
+
+        function dCorr = aperCorrAtPos(Obj, Iap, X, Y)
+            % Evaluate the position-dependent aperture correction of one column.
+            %   Returns the correction [mag] of aperture column Iap (an index
+            %   into AperCorrColNames) at the positions X, Y, from the fit
+            %   stored in AperCorrPositional{Iap}. A fresh fit is evaluated
+            %   with its own function (.Fun, any model order); a fit restored
+            %   from a header has only the bilinear coefficients (.Par) and is
+            %   evaluated with evalAperPos and Obj.CCDSEC. Returns [] when
+            %   there is no usable positional fit, no positions, or (for a
+            %   header-restored fit) no CCDSEC, so the caller can fall back
+            %   to the scalar AperCorr(Iap).
+            % Input  : - PhotCalibTrans object.
+            %          - Iap - index into AperCorrColNames.
+            %          - X, Y - source positions, same frame as the fit.
+            % Output : - dCorr - column vector [mag], or [].
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: d = PC.aperCorrAtPos(2, Cat.getCol('X'), Cat.getCol('Y'));
+            dCorr = [];
+            HasPos = iscell(Obj.AperCorrPositional) && ...
+                     numel(Obj.AperCorrPositional) == numel(Obj.AperCorr) && ...
+                     Iap >= 1 && Iap <= numel(Obj.AperCorrPositional);
+            if HasPos && ~isempty(X) && ~isempty(Y)
+                PosFit = Obj.AperCorrPositional{Iap};
+                if isstruct(PosFit) && isfield(PosFit, 'Par')
+                    if isfield(PosFit, 'Fun') && ~isempty(PosFit.Fun)
+                        % Fit-time: fitPositionalDiff's own evaluator (any model order).
+                        dCorr = PosFit.Fun(X(:), Y(:), PosFit.Par);
+                    elseif numel(PosFit.Par) >= 4 && ~isempty(Obj.CCDSEC)
+                        % Header-restored: bilinear coefficients + CCDSEC.
+                        dCorr = PhotCalibTrans.evalAperPos(PosFit.Par, X, Y, Obj.CCDSEC);
+                    end
+                end
+            end
+            dCorr = dCorr(:);
         end
 
         function HeaderObj = aperCorrToHeader(Obj, HeaderObj)
@@ -7500,6 +7534,15 @@ classdef PhotCalibTrans < Component
             %            'AddZP'     - Add ZP column. Default is true.
             %            'ApplyAperCorr' - Apply inherited aperture corrections
             %                        to MAG_<System>_* columns. Default is true.
+            %            'AperCorrMode' - passed to applyAperCorr as 'Mode',
+            %                        the same code that corrects the coadd
+            %                        catalog: 'auto' (default) - the coadd's
+            %                        position-dependent correction evaluated at
+            %                        each epoch source's X,Y when the coadd has
+            %                        a positional fit, else the scalar median;
+            %                        'scalar' - always the scalar median (the
+            %                        behavior before Dec 2026); 'positional' -
+            %                        the positional fit only.
             %            'UpdateHeader' - Write PT_* to epoch headers. Default is true.
             %            'MagSystem' - Magnitude system. Default is 'AB'.
             %            'Verbose'   - Print progress. Default is true.
@@ -7582,6 +7625,7 @@ classdef PhotCalibTrans < Component
                 Args.AddMag logical = true
                 Args.AddZP logical = true
                 Args.ApplyAperCorr logical = true
+                Args.AperCorrMode (1,:) char {mustBeMember(Args.AperCorrMode, {'auto','scalar','positional'})} = 'auto'
                 Args.UpdateHeader logical = true
                 Args.MagSystem char = 'AB'
                 Args.Verbose logical = false
@@ -7845,20 +7889,6 @@ classdef PhotCalibTrans < Component
                                     Flux_col / ExpTime_epoch, ZP_epoch);
                                 NewMagColName = strrep(FluxColNames{I}, 'FLUX_', MagPrefix);
 
-                                if Args.ApplyAperCorr && ~isempty(PC_c.AperCorr) && ...
-                                        ~isempty(PC_c.AperCorrColNames)
-                                    % Match AperCorrColNames stored in either
-                                    % mag mode (MAG_<sys>_*) or flux mode (FLUX_*).
-                                    AperIdx = find(strcmp(PC_c.AperCorrColNames, NewMagColName) | ...
-                                                   strcmp(PC_c.AperCorrColNames, FluxColNames{I}), 1);
-                                    if ~isempty(AperIdx) && isfinite(PC_c.AperCorr(AperIdx))
-                                        % Sign matches fitPhotCalibTrans / calcAperCorr:
-                                        % AperCorr = MagRef - MagAper (<=0 for smaller apertures),
-                                        % applied as Mag + AperCorr.
-                                        Mag = Mag + PC_c.AperCorr(AperIdx);
-                                    end
-                                end
-
                                 CatObj = CatObj.insertCol(Mag, Inf, NewMagColName, {}, 'OmitValidation', true);
 
                                 % MAGERR source priority:
@@ -7889,6 +7919,17 @@ classdef PhotCalibTrans < Component
                                         CatObj = CatObj.insertCol(MagErr, Inf, MagErrCol, {}, 'OmitValidation', true);
                                     end
                                 end
+                            end
+
+                            % Aperture corrections: the same code as for the
+                            % coadd catalog (applyAperCorr) - the coadd's
+                            % position-dependent surface evaluated at each
+                            % epoch source's X,Y, or the scalar median when
+                            % there is no positional fit. Sign as in
+                            % calcAperCorr: AperCorr = MagRef - MagAper,
+                            % applied as Mag + AperCorr.
+                            if Args.ApplyAperCorr
+                                CatObj = PC_c.applyAperCorr(CatObj, 'Mode', Args.AperCorrMode);
                             end
                         end
                     end
