@@ -74,6 +74,32 @@ function Result = unitTest()
         error('Problem with celestial.healpix.findNeighbors');
     end
 
+    %% celestial.healpix.findNeighbors: all pixels on all faces (#1534)
+    % compare with the official HEALPix library and check symmetry
+    for NSide = [1 4 32]
+        NPix  = 12.*NSide.^2;
+        Pix   = int64(0:NPix-1);
+        Out   = celestial.healpix.findNeighbors(NSide, Pix);
+        Ref   = int64(celestial.healpix.mex.neighbors_nested(NSide, Pix));
+        Valid = Ref >= 0;
+        Bad   = any(Valid & Out ~= Ref, 1);
+        % 7-neighbour pixels: the duplicate must be one of the valid neighbours
+        for J = find(any(~Valid, 1))
+            Bad(J) = Bad(J) | ~all(ismember(Out(~Valid(:,J),J), Ref(Valid(:,J),J)));
+        end
+        if any(Bad)
+            error('Problem with celestial.healpix.findNeighbors: %d pixels differ from HEALPix at NSide=%d', sum(Bad), NSide);
+        end
+
+        % if j is a neighbour of i, then i is a neighbour of j
+        I   = repmat(Pix, 8, 1);
+        Adj = sparse(double(I(:))+1, double(Out(:))+1, 1, NPix, NPix) > 0;
+        Adj = Adj & ~speye(NPix);
+        if ~isequal(Adj, Adj.')
+            error('Problem with celestial.healpix.findNeighbors: neighbour relation not symmetric at NSide=%d', NSide);
+        end
+    end
+
 
     %% nestedNeighbors(NSide, Pix)
     % NSide = 8;
