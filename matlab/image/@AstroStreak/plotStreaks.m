@@ -41,6 +41,13 @@ function plotStreaks(StreakCluster,Args)
                 At=(StreakCluster(j).Streaklet.JD-tt1)*86400;
                 AR=StreakCluster(j).Streaklet.RAExtremes;
                 AD=StreakCluster(j).Streaklet.DecExtremes;
+                % even if the directions of orphans are not set by
+                %  clustering, honor them in case they are set at hand
+                if StreakCluster(j).Directions(1)<0
+                    At=At([2 1]);
+                    AR=AR([2 1]);
+                    AD=AD([2 1]);
+                end
                 if Args.DecTimePlot
                     plot(At, AD, 'r-','LineWidth',2)
                     if Args.LabelStreaklets

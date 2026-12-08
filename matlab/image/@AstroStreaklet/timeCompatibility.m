@@ -1,4 +1,4 @@
-function [compatible,dir1,dir2] = timeCompatibility(A1,A2,Args)
+function [compatible,dir1,dir2,w] = timeCompatibility(A1,A2,Args)
 % check if a couple of streaklets are time compatible, in the sense that
 %  their time stamps and extents are such that they are sampled from
 %  the same trajectory. For that, it has to be possible to define a signed
@@ -26,6 +26,7 @@ function [compatible,dir1,dir2] = timeCompatibility(A1,A2,Args)
     end
 
     compatible = false;
+    w=Inf;
     dir1 = 0;
     dir2 = 0;
     RAD = 180/pi;
@@ -146,7 +147,7 @@ function [compatible,dir1,dir2] = timeCompatibility(A1,A2,Args)
     % If more than one assignment passes, choose the one with the smallest
     % endpoint residuals, as described in the tex.
     score(~passed) = inf;
-    [~,k] = min(score);
+    [w,k] = min(score);
     dir1 = d1(k);
     dir2 = d2(k);
 

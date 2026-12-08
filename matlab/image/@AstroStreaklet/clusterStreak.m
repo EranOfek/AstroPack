@@ -10,6 +10,7 @@ function [StreakCluster,C] = clusterStreak(A,Args)
 %     SpeedTolerance - fractional speed estimaton tolerance [0.2]
 %     Update - update speeds and JD extremes if possible [false]
 %     TimeJitter - in days; timestamp tolerance [50ms]
+%     DirectedGraph - if true, use asymmetric adjacency matrix [false]
 %
 % Output:
 %
@@ -23,6 +24,7 @@ arguments
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
     Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
     Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
+    Args.DirectedGraph (1,1) logical = false; % nonsymmetric adjacency
 end
 
 N=numel(A);
@@ -44,7 +46,11 @@ end
 
 % build clusters from all streaklets which are compatible or reverse
 %  compatible
-G=graph(C | C');
+if Args.DirectedGraph
+    G=digraph(C);
+else
+    G=graph(C | C');
+end
 componentId = conncomp(G);
 ids = unique(componentId);
 Nclusters=numel(ids);

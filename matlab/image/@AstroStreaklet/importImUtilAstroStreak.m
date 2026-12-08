@@ -12,6 +12,11 @@ function A=importImUtilAstroStreak(~,imUtilA)
     A=AstroStreaklet.empty(0,N);
     for i=1:numel(imUtilA)
         imUtilA.setExtent; % if not already populated
+        % once the flags were only based on the detexted segment; fix that
+        %  with the photometric extent if needed
+        % FIXME - the hardwriting of image size and guard size is ugly,
+        %   but hopefully this importer is transitional
+        imUtilA.setIsEdge([1716,1716],20);
         for j=1:numel(imUtilA(i).Flux)
             k=k+1;
             A(k).Xdetect = imUtilA(i).X(:,j)';
