@@ -116,24 +116,25 @@ function Table = searchPeriod(Obj, Args)
         UPIX_HIGH(Ok) = Pix(:);
     end
 
+    SrcIndex = Isrc(:);   % MatchedSources column index of each source (merge key)
     UsePSF = UseAll(Isrc).';
     MagCross = repmat(MagCrossVal, N, 1);
 
-    Table = table(MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, UsePSF, MagCross, ...
+    Table = table(SrcIndex, MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, UsePSF, MagCross, ...
         MeanMAG_BEST, RMS_MAG_BEST, ...
         Freq1, Power1, Freq2, Power2, Freq3, Power3);
     Table.Properties.VariableNames = Names;
 end
 
 function Names = periodNames()
-    Names = {'MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS','UsePSF','MagCross', ...
+    Names = {'SrcIndex','MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS','UsePSF','MagCross', ...
              'MeanMAG_BEST','RMS_MAG_BEST', ...
              'Freq1','Power1','Freq2','Power2','Freq3','Power3'};
 end
 
 function Table = emptyTable(Names)
     Types = repmat({'double'}, 1, numel(Names));
-    Types{4} = 'int64';
+    Types{strcmp(Names,'UPIX_HIGH')} = 'int64';   % by name, so column order can change
     Table = table('Size',[0, numel(Names)], 'VariableTypes',Types, 'VariableNames',Names);
 end
 

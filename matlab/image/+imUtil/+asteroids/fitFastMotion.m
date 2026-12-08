@@ -37,6 +37,13 @@ function [Result, ResultRS] = fitFastMotion(VecJD, MatRA, MatDec, Args)
     %                   best fit solution from the linear motion.
     %                   Default is 3 arcsec.
     %            'Tag' - Optional tag to add to the output structure.
+    %            'LinkMethod' - How to build the single-linkage groups:
+    %                   'graph' - connected components via conncomp(graph),
+    %                             edges collected vectorized (faster);
+    %                   'union' - the per-edge union-find (original).
+    %                   Both give the same partition, hence the same tracks
+    %                   (the order of tracks in the output may differ).
+    %                   Default is 'graph'.
     % Output : - A structure array, with element per asteroid candidate, of:
     %            .JD - A vector of JD for moving source.
     %            .RA - A vector of RA (units like input units).
@@ -83,6 +90,7 @@ function [Result, ResultRS] = fitFastMotion(VecJD, MatRA, MatDec, Args)
         Args.MinNpt            = 8;
         Args.ThresholdDist     = 3;  % arcsec
         Args.Tag               = [];
+        Args.LinkMethod char   = 'graph';   % 'graph' (conncomp) | 'union' (union-find)
     end
     RAD = 180./pi;
     ARCSEC_DEG = 3600;
@@ -174,18 +182,39 @@ function [Result, ResultRS] = fitFastMotion(VecJD, MatRA, MatDec, Args)
 
     if Npt>=Args.MinNpt
         % Single-linkage groups: an edge exists when two detections are
-        % closer than MaxDist. A track can then be longer than MaxDist.
-        Parent = (1:Npt).';
-        for Ipt=1:1:Npt-1
-            Dist = celestial.coo.sphere_dist_fast(CandsRA(Ipt), CandsDec(Ipt), CandsRA(Ipt+1:end), CandsDec(Ipt+1:end));
-            Neigh = find(Dist<Args.MaxDist);
-            for Inei=1:1:numel(Neigh)
-                Parent = linkUnion(Parent, Ipt, Ipt+Neigh(Inei));
-            end
-        end
-        Root = zeros(Npt,1);
-        for Ipt=1:1:Npt
-            [Parent, Root(Ipt)] = linkRoot(Parent, Ipt);
+        % closer than MaxDist. A track can then be longer than MaxDist. Both
+        % methods return the same connected-component partition (Root is a
+        % label per detection); 'graph' avoids the per-edge interpreted
+        % union-find and is faster.
+        switch lower(Args.LinkMethod)
+            case 'graph'
+                Ecell = cell(Npt-1, 1);
+                for Ipt=1:1:Npt-1
+                    Dist  = celestial.coo.sphere_dist_fast(CandsRA(Ipt), CandsDec(Ipt), CandsRA(Ipt+1:end), CandsDec(Ipt+1:end));
+                    Neigh = find(Dist<Args.MaxDist);
+                    Ecell{Ipt} = [repmat(Ipt, numel(Neigh), 1), Ipt + Neigh(:)];
+                end
+                E = cell2mat(Ecell);
+                if isempty(E)
+                    Root = (1:Npt).';               % no edges: every detection isolated
+                else
+                    Root = conncomp(graph(E(:,1), E(:,2), [], Npt)).';
+                end
+            case 'union'
+                Parent = (1:Npt).';
+                for Ipt=1:1:Npt-1
+                    Dist = celestial.coo.sphere_dist_fast(CandsRA(Ipt), CandsDec(Ipt), CandsRA(Ipt+1:end), CandsDec(Ipt+1:end));
+                    Neigh = find(Dist<Args.MaxDist);
+                    for Inei=1:1:numel(Neigh)
+                        Parent = linkUnion(Parent, Ipt, Ipt+Neigh(Inei));
+                    end
+                end
+                Root = zeros(Npt,1);
+                for Ipt=1:1:Npt
+                    [Parent, Root(Ipt)] = linkRoot(Parent, Ipt);
+                end
+            otherwise
+                error('fitFastMotion:BadLinkMethod', 'LinkMethod must be ''graph'' or ''union''');
         end
 
         GroupId = unique(Root);

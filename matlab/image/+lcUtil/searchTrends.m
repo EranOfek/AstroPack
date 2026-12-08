@@ -20,6 +20,9 @@ function Table = searchTrends(Obj, Args)
     %                   positions are degrees. Default is 'deg'.
     % Output : - A table, one row per source. UsePSF is 1 for MAG_PSF and 0
     %            for MAG_APER_3. Slopes are magnitudes per day about MidJD.
+    %            VN is the normalized von Neumann statistic of the MAG_BEST
+    %            light curve (timeSeries.stat.vonNeumannStat): ~0 for white
+    %            noise, negative for a correlated / variable source.
     %            An empty visit returns the same columns.
     % Author : Eran Ofek (Dec 2026)
     % Example: Best = lcUtil.selectMagBest(MS);
@@ -122,6 +125,14 @@ function Table = searchTrends(Obj, Args)
         UPIX_HIGH(Ok) = Pix(:);
     end
 
+    % von Neumann statistic (normalized; << 0 flags a correlated / variable
+    % light curve), per source on the masked MAG_BEST series - the same good
+    % epochs the trend fit uses. timeSeries.stat.vonNeumannStat omits NaN.
+    MagVN = Mag(:, Isrc);
+    MagVN(~Good(:, Isrc)) = NaN;
+    VN = timeSeries.stat.vonNeumannStat(MagVN, 1, true).';
+
+    SrcIndex = Isrc(:);   % MatchedSources column index of each source (merge key)
     UsePSF = UseAll(Isrc).';
     MagCross = repmat(MagCrossVal, N, 1);
     MeanMAG_BEST = MeanB;
@@ -129,23 +140,23 @@ function Table = searchTrends(Obj, Args)
     SlopeMAG_BEST = SlopeB;
     ProbMin = min([Prob1, Prob2, Prob3], [], 2, 'omitnan');
 
-    Table = table(MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, UsePSF, MagCross, ...
-        MeanMAG_BEST, RMS_MAG_BEST, SlopeMAG_BEST, ...
+    Table = table(SrcIndex, MidJD, RA, Dec, UPIX_HIGH, Ndet, FLAGS, UsePSF, MagCross, ...
+        MeanMAG_BEST, RMS_MAG_BEST, SlopeMAG_BEST, VN, ...
         F1, Prob1, F2, Prob2, F3, Prob3, ...
         C0, C1, C2, C3, ProbMin);
     Table.Properties.VariableNames = Names;
 end
 
 function Names = trendNames()
-    Names = {'MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS','UsePSF','MagCross', ...
-             'MeanMAG_BEST','RMS_MAG_BEST','SlopeMAG_BEST', ...
+    Names = {'SrcIndex','MidJD','RA','Dec','UPIX_HIGH','Ndet','FLAGS','UsePSF','MagCross', ...
+             'MeanMAG_BEST','RMS_MAG_BEST','SlopeMAG_BEST','VN', ...
              'F1','Prob1','F2','Prob2','F3','Prob3', ...
              'C0','C1','C2','C3','ProbMin'};
 end
 
 function Table = emptyTable(Names)
     Types = repmat({'double'}, 1, numel(Names));
-    Types{4} = 'int64';
+    Types{strcmp(Names,'UPIX_HIGH')} = 'int64';   % by name, so column order can change
     Table = table('Size',[0, numel(Names)], 'VariableTypes',Types, 'VariableNames',Names);
 end
 
