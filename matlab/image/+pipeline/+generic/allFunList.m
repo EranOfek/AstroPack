@@ -14,4 +14,7 @@
 %    pipeline.generic.subtractPairs - Image subtraction of registered (New, Ref) pairs: D, Gabor, S, Scorr and Z2.
 %    pipeline.generic.findCandidates - Find the transient candidates in the subtraction images of each (New, Ref) pair.
 %    pipeline.generic.flagCandidates - Measure, flag and calibrate the transient candidates of each (New, Ref) pair.
+%    pipeline.generic.evalInjection - Find the injected sources among the transient candidates, and the recovery statistics.
+%    pipeline.generic.injectSources - Inject artificial point sources into the New image of each (New, Ref) pair.
+%    pipeline.generic.makeInjectionList - Make the list of artificial point sources to inject into the New image of each (New, Ref) pair.
  help pipeline.generic.allFunList

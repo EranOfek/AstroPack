@@ -13,7 +13,7 @@ function Result = applyProperMotion(Obj, EpochIn, EpochOut, Args)
     %            'EpochOutUnits' - Units of output epoch ('mjd','jd','j').
     %                   Default is 'jd'.
     %            'ApplyPlx' - A logical indicating if to apply parallax.
-    %                   Requires the VSOP87 data directory.
+    %                   Uses the INPOP data directory (VSOP87 as a fallback).
     %                   Defaut is false.
     %            'ColRA' - Default is Obj(1).DefNamesRA
     %            'ColDec' - Default is Obj(1).DefNamesDec
@@ -27,7 +27,7 @@ function Result = applyProperMotion(Obj, EpochIn, EpochOut, Args)
     %                   Default is false.
     % Output : - An AstroCatalog object with the RA/Dec at the new epoch.
     % Author : Eran Ofek (May 2021)
-    % Requires: VSOP87 data directory
+    % Requires: INPOP data directory (VSOP87 as a fallback)
     % Example: C = catsHTM.cone_search('GAIADR2',1,1,1000,'OutType','astrocatalog');
     %          Result = imProc.cat.applyProperMotion(C, 2015,2021,'EpochInUnits','J','EpochOutUnits','J','ApplyPlx',0)
 
