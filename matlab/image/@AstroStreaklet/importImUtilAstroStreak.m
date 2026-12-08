@@ -21,11 +21,6 @@ function A=importImUtilAstroStreak(~,imUtilA)
             k=k+1;
             A(k).Xdetect = imUtilA(i).X(:,j)';
             A(k).Ydetect = imUtilA(i).Y(:,j)';
-            try
-                A(k).RAExtremes = imUtilA(i).RA(:,j)';
-                A(k).DecExtremes = imUtilA(i).Dec(:,j)';
-            catch
-            end
             A(k).JD = imUtilA(i).JD;
             A(k).IsEdge = imUtilA(i).IsEdge(:,j)';
             A(k).Flux = imUtilA(i).Flux(j);
@@ -46,6 +41,13 @@ function A=importImUtilAstroStreak(~,imUtilA)
                 A(k).Dec = imUtilA(i).Curve(j).Dec;
             catch
             end
+%            imUtilA(i).RA, Dec may exist or not, and may be wrong
+%             try
+%                 A(k).RAExtremes = imUtilA(i).RA(:,j)';
+%                 A(k).DecExtremes = imUtilA(i).Dec(:,j)';
+%             catch
+%             end
+            A(k).fixRADecExtremes  % takes good care in all cases
             A(k).SliceFlux = imUtilA(i).Curve(j).Flux;
             A(k).TransverseSigma = imUtilA(i).Curve(j).TransverseSigma;
             A(k).Hmean = imUtilA(i).Curve(j).Hmean;

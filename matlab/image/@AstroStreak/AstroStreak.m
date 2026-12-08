@@ -18,7 +18,7 @@ classdef AstroStreak < Base
             % of streaklets (whether related or not, responsibility of the
             % caller
             arguments
-                Streaklets {mustBeA(Streaklets,'AstroStreaklet')}
+                Streaklets {mustBeA(Streaklets,'AstroStreaklet')} =AstroStreaklet.empty;
             end
             if ~isempty(Streaklets)
                 S.Streaklet=Streaklets;
