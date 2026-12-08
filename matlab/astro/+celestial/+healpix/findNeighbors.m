@@ -94,7 +94,7 @@ function NeighPix = findNeighbors(NSide, Pix, Args)
 
         ValidCross = Boundary & (NewFace >= 0) & (NewFace < 12);
 
-        FaceGrp = floor(OrigFace./4) + 1;  % 1..3
+        FaceGrp = idivide(OrigFace, int64(4), 'floor') + 1;  % 1..3 (int64 ./ rounds, so floor(F./4) was wrong for F = 2,3,6,7,10,11)
         LinSA   = sub2ind(size(SwapArray), double(NbNum), double(FaceGrp));
         SB      = SwapArray(LinSA);
 
