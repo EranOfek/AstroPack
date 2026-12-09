@@ -17,15 +17,14 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     %     The applied correction is in no header; it is recovered from the catalog:
     %         r = MAG_<x> - MAG_<ref> + 2.5*log10(FLUX_<x>/FLUX_<ref>)
     %     equals the correction applied to MAG_<x> (zero point, transmission and
-    %     exposure time cancel). Its median over the sources of a catalog with SN
-    %     in SNRange is the applied constant; MAG_<x> becomes MAG_<x> - constant + d(X,Y).
-    %     A catalog whose r already follows the surface (written by a fixed
-    %     pipeline, or corrected before) is left as it is, so the function can be
-    %     run twice. The reference aperture, the errors and the fluxes are not
-    %     changed; NaN magnitudes stay NaN.
-    %     First, the pipeline version of every catalog is read from its header
-    %     (PIPEVER, e.g. ':lv1.2.4'); only catalogs made by an affected version
-    %     (VerRange) are corrected. A missing or unreadable version is not corrected.
+    %     exposure time cancel), so every row of a catalog gives the same constant;
+    %     it is taken as the median of r over the rows where r is finite.
+    %     MAG_<x> becomes MAG_<x> - constant + d(X,Y). The reference aperture, the
+    %     errors and the fluxes are not changed; NaN magnitudes stay NaN.
+    %     Whether a catalog is corrected is decided by its pipeline version only,
+    %     read from its header (PIPEVER, e.g. ':lv1.2.4'): catalogs made by an
+    %     affected version (VerRange) are corrected, all others (including a
+    %     missing or unreadable version) are left as they are.
     % Input  : - AstroCatalog array of epoch catalogs.
     %          - AstroHeader array of their image headers (same number of elements, same order).
     %          * ...,key,val,...
@@ -41,21 +40,13 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     %            'RefFlux'   - Flux column of the reference aperture. Default is 'FLUX_APER_3'.
     %            'ColX'      - X column (native, CCDSEC frame). Default is 'X'.
     %            'ColY'      - Y column. Default is 'Y'.
-    %            'ColSN'     - S/N column selecting the sources that give the applied
-    %                          constant. Default is 'SN'.
-    %            'SNRange'   - S/N range of those sources. Default is [30 1000].
-    %            'MinSources'- Minimum number of such sources; with fewer that aperture
-    %                          of that catalog is not corrected. Default is 10.
-    %            'Tol'       - [mag] r is taken to follow the surface (already
-    %                          corrected) if the robust std of r - d is below Tol
-    %                          and below that of r - constant. Default is 1e-3.
     % Output : - The AstroCatalog array with the corrected magnitude columns (classes
     %            kept; AstroCatalog is a handle class, so the input objects change too).
     %          - Structure with numel(Cat) x numel(Tags) arrays: .Status
-    %            ("corrected", "already", "version" (not an affected version),
-    %            "no version", "no surface", "few sources", "empty",
+    %            ("corrected", "version" (not an affected version), "no version",
+    %            "no surface", "no sources" (no row with a finite r), "empty",
     %            "no columns"), .Applied (the recovered constant [mag], NaN if not
-    %            found), .Nused (sources used).
+    %            found), .Nused (rows it was taken from).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [CatP, HeadP] = pipeline.last.load.loadEpochCatMat(VisitDir);
     %          [CatP, Info] = pipeline.last.insertDB.util.correctAperCorr(CatP, HeadP);
@@ -72,10 +63,6 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
         Args.RefFlux       = 'FLUX_APER_3';
         Args.ColX          = 'X';
         Args.ColY          = 'Y';
-        Args.ColSN         = 'SN';
-        Args.SNRange       = [30 1000];
-        Args.MinSources    = 10;
-        Args.Tol           = 1e-3;
     end
 
     Ncat = numel(Cat);
@@ -104,7 +91,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     Info.Status(isnan(Ver), :) = "no version";
 
     % stack the needed columns of all the catalogs that have them: one row per source
-    Needed = [string({Args.ColX, Args.ColY, Args.ColSN, Args.RefMag, Args.RefFlux}), Args.MagCols(:).', Args.FluxCols(:).'];
+    Needed = [string({Args.ColX, Args.ColY, Args.RefMag, Args.RefFlux}), Args.MagCols(:).', Args.FluxCols(:).'];
     Ind  = zeros(Ncat, numel(Needed));
     Nrow = zeros(Ncat, 1);
     Part = cell(Ncat, 1);
@@ -122,7 +109,8 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     if any(Nrow > 0)
         A  = vertcat(Part{:});
         G  = repelem((1:Ncat)', Nrow);                     % catalog of every row
-        X  = A(:,1);  Y = A(:,2);  SN = A(:,3);  M3 = A(:,4);  F3 = A(:,5);
+        X  = A(:,1);  Y = A(:,2);  M3 = A(:,3);  F3 = A(:,4);
+        Nc = 4;                                            % columns before the magnitudes
 
         % header values of every catalog: CCDSEC and the 4 coefficients of every tag
         Sec = nan(Ncat, 4);
@@ -146,39 +134,32 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
         % normalized positions, as PhotCalibTrans.evalAperPos / imUtil.calib.fitPositionalDiff
         Xn = (X - 0.5 .* (Sec(G,2) + Sec(G,1))) ./ (0.5 .* (Sec(G,2) - Sec(G,1)));
         Yn = (Y - 0.5 .* (Sec(G,4) + Sec(G,3))) ./ (0.5 .* (Sec(G,4) - Sec(G,3)));
-        Sel = SN >= Args.SNRange(1) & SN <= Args.SNRange(2) & F3 > 0;
-        rs  = @(V) 1.4826 .* median(abs(V - median(V)));
 
         for It = 1:Ntag
             P  = Par(:,:,It);
             HasSurf = all(isfinite(P), 2) & all(isfinite(Sec), 2);
             D  = P(G,1) + P(G,2).*Xn + P(G,3).*Yn + P(G,4).*Xn.*Yn;
-            Mx = A(:, 5 + It);
-            Fx = A(:, 5 + Ntag + It);
-            R  = Mx - M3 + 2.5 .* log10(Fx ./ F3);         % applied correction of every row
-            Use = Sel & Fx > 0 & isfinite(R) & isfinite(D);
+            Mx = A(:, Nc + It);
+            Fx = A(:, Nc + Ntag + It);
+            R  = Mx - M3 + 2.5 .* log10(Fx ./ F3);         % the same constant in every row of a catalog
+            Use = Fx > 0 & F3 > 0 & isfinite(R);
             Gu  = G(Use);
             Nused   = accumarray(Gu, 1, [Ncat 1]);
             Applied = accumarray(Gu, R(Use), [Ncat 1], @median, NaN);
-            SpreadSurf  = accumarray(Gu, R(Use) - D(Use), [Ncat 1], rs, NaN);
-            SpreadConst = accumarray(Gu, R(Use) - Applied(Gu), [Ncat 1], rs, NaN);
-            Enough  = Nused >= Args.MinSources;
-            Already = Enough & SpreadSurf < Args.Tol & SpreadSurf < SpreadConst;
-            Do      = HasSurf & Enough & ~Already;
+            Do      = Affected & HasCols & HasSurf & Nused > 0;
 
-            St = repmat("few sources", Ncat, 1);
+            St = repmat("no sources", Ncat, 1);
             St(Nrow == 0) = "empty";
             St(~HasCols) = "no columns";
             St(~Affected) = Info.Status(~Affected, It);
             St(Nrow > 0 & ~HasSurf) = "no surface";
-            St(HasSurf & Already) = "already";
             St(Do) = "corrected";
             Info.Status(:, It)  = St;
             Info.Applied(:, It) = Applied;
             Info.Nused(:, It)   = Nused;
 
             Rows = Do(G);
-            A(Rows, 5 + It) = Mx(Rows) - Applied(G(Rows)) + D(Rows);
+            A(Rows, Nc + It) = Mx(Rows) - Applied(G(Rows)) + D(Rows);
             Info.Do(:, It) = Do;
         end
 
@@ -187,7 +168,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
         for Ic = find(any(Info.Do, 2))'
             Rows = Last(Ic) - Nrow(Ic) + (1:Nrow(Ic));
             Its  = find(Info.Do(Ic, :));
-            Cat(Ic).Catalog = setColumns(Cat(Ic).Catalog, Ind(Ic, 5 + Its), A(Rows, 5 + Its));
+            Cat(Ic).Catalog = setColumns(Cat(Ic).Catalog, Ind(Ic, Nc + Its), A(Rows, Nc + Its));
         end
         Info = rmfield(Info, 'Do');
     end
