@@ -3,6 +3,8 @@
 % output : See below
 % Compilation: mex -R2018a CXXFLAGS='$CXXFLAGS -O3 -fopenmp' LDFLAGS='$LDFLAGS -fopenmp' psfPhotCube_chi2flux_mex.cpp
 % Author : ChatGPT + Eran Ofek (Apr 2026)
+%          FitRadius2 may be empty, a scalar, or a vector with one value
+%          per stamp - A.M. Krassilchtchikov (Dec 2026, issue #1160)
 % Example: [Chi2, Flux, Dof, FluxErr] = psfPhotCube_chi2flux_mex(Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel, FitRadius2);
 % Notes  : This function performs the following block:
 %{

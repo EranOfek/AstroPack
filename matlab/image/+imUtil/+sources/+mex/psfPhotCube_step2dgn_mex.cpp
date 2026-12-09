@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <algorithm>
+#include <vector>
 
 #if defined(_OPENMP)
 #include <omp.h>
@@ -123,18 +124,20 @@ void ComputeStepsKernel(
     mwSize Ny,
     mwSize Nx,
     mwSize Nim,
-    double FitRadius2,
+    const double* FitRadius2Vec,
     double MaxStep,
     T* StepX,
     T* StepY)
 {
     const mwSize Npix = Ny * Nx;
-    const double Radius = USE_RADIUS ? std::sqrt(FitRadius2) : 0.0;
 
     #if defined(_OPENMP)
     #pragma omp parallel for
     #endif
     for (mwIndex Iim = 0; Iim < Nim; ++Iim) {
+        // fit radius of this stamp (scalar input is replicated)
+        const double FitRadius2 = USE_RADIUS ? FitRadius2Vec[Iim] : 0.0;
+        const double Radius     = USE_RADIUS ? std::sqrt(FitRadius2) : 0.0;
 
         const T* CubeI = Cube + Iim * Npix;
 
@@ -308,7 +311,7 @@ void DispatchStdMode(
     mwSize Ny,
     mwSize Nx,
     mwSize Nim,
-    double FitRadius2,
+    const double* FitRadius2Vec,
     double MaxStep,
     T* StepX,
     T* StepY)
@@ -319,14 +322,14 @@ void DispatchStdMode(
                 ComputeStepsKernel<T, StdMode::SCALAR, true>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
 
             case StdMode::VECTOR_NIM:
                 ComputeStepsKernel<T, StdMode::VECTOR_NIM, true>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
 
             case StdMode::CUBE:
@@ -334,7 +337,7 @@ void DispatchStdMode(
                 ComputeStepsKernel<T, StdMode::CUBE, true>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
         }
     } else {
@@ -343,14 +346,14 @@ void DispatchStdMode(
                 ComputeStepsKernel<T, StdMode::SCALAR, false>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
 
             case StdMode::VECTOR_NIM:
                 ComputeStepsKernel<T, StdMode::VECTOR_NIM, false>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
 
             case StdMode::CUBE:
@@ -358,7 +361,7 @@ void DispatchStdMode(
                 ComputeStepsKernel<T, StdMode::CUBE, false>(
                     Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym,
                     SX, SY, Flux, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, MaxStep, StepX, StepY);
+                    Ny, Nx, Nim, FitRadius2Vec, MaxStep, StepX, StepY);
                 break;
         }
     }
@@ -459,15 +462,22 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
     }
 
     bool UseFitRadius = false;
-    double FitRadius2 = 0.0;
+    std::vector<double> FitRadius2Vec;
 
     if (!mxIsEmpty(FitRadiusArr)) {
-        if (mxGetNumberOfElements(FitRadiusArr) != 1) {
+        const mwSize NR = mxGetNumberOfElements(FitRadiusArr);
+        if (!(NR == 1 || NR == Nim)) {
             mexErrMsgIdAndTxt("psfPhotCube_step2dgn_mex:Size",
-                              "FitRadius2 must be empty or scalar.");
+                              "FitRadius2 must be empty, scalar, or a vector of length Nim.");
+        }
+        ValidateRealSingleOrDouble(FitRadiusArr, "FitRadius2");
+
+        NumericReader FitRadiusReader(FitRadiusArr);
+        FitRadius2Vec.resize(Nim);
+        for (mwIndex Iim = 0; Iim < Nim; ++Iim) {
+            FitRadius2Vec[Iim] = FitRadiusReader.get(NR == 1 ? 0 : Iim);
         }
 
-        FitRadius2 = mxGetScalar(FitRadiusArr);
         UseFitRadius = true;
     }
 
@@ -513,7 +523,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
             DYReader,
             VecXrelReader,
             VecYrelReader,
-            Ny, Nx, Nim, FitRadius2, MaxStep,
+            Ny, Nx, Nim, FitRadius2Vec.data(), MaxStep,
             static_cast<double*>(mxGetData(plhs[0])),
             static_cast<double*>(mxGetData(plhs[1]))
         );
@@ -534,7 +544,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
             DYReader,
             VecXrelReader,
             VecYrelReader,
-            Ny, Nx, Nim, FitRadius2, MaxStep,
+            Ny, Nx, Nim, FitRadius2Vec.data(), MaxStep,
             static_cast<float*>(mxGetData(plhs[0])),
             static_cast<float*>(mxGetData(plhs[1]))
         );

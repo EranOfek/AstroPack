@@ -27,7 +27,8 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     %            'FitRadius' - Radius around source center to fit.
     %                   This can be used in order to exclude regions
     %                   outside the stellar core.
-    %                   Default is 3.
+    %                   For '2DGN' it may be increased for broad PSFs
+    %                   (see ScaleWithPSF). Default is 3.
     %            'AnnulusRad' - If UseMex is true, then this is the
     %                   background annulus width. Default is 3.
     %            'backgroundCubeArgs' - A cell array of additional
@@ -43,7 +44,8 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     %            Fitting-related parameters:
     %            'SmallStep' - Gradient step size. Default is 1e-4 (pix).
     %            'MaxStep' - Maximum step size in each iteration.
-    %                   Default is 0.2.
+    %                   For '2DGN' it may be increased for broad PSFs
+    %                   (see ScaleWithPSF). Default is 0.2.
     %            'ConvThresh' - Convergence threshold. Default is 1e-4.
     %            'MaxIter' - Max number of iterations. Default is 10.
     %            'SN' - Vector S/N to use for the conversion. (not useful)
@@ -56,6 +58,31 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     %                   'last' - use only in the last (additional) iteration. 
     %                   'off' - only background noise. 
     %                   Default is 'last'.
+    %            'FitCircle' - Where the fit circle (FitRadius) is centred
+    %                   during the iterations ('2DGN' only):
+    %                   'start' - at the starting position of each source,
+    %                           so the set of fitted pixels does not change
+    %                           between iterations (issue #1160).
+    %                   'step' - at the current position, moving with the
+    %                           source at every iteration (old behaviour;
+    %                           may bounce between two positions).
+    %                   The final step with source noise and the returned
+    %                   flux and chi2 always use a circle centred on the
+    %                   final position. Default is 'start'.
+    %            'CycleDetect' - A logical. If true, a source whose step
+    %                   brings it back near its position of two iterations
+    %                   ago gets half the step, and its maximum step is
+    %                   halved ('2DGN' only). Default is true.
+    %            'ScaleWithPSF' - A logical. If true, the fit radius and the
+    %                   maximum step of each stamp are increased to
+    %                   FitRadiusFWHM and MaxStepFWHM times the FWHM of its
+    %                   PSF (FitRadius and MaxStep act as lower limits; a
+    %                   larger radius is at most half the stamp size minus 1).
+    %                   The FWHM is from the second moments of the PSF
+    %                   stamp (one value per PSF plane). '2DGN' only.
+    %                   Default is true.
+    %            'FitRadiusFWHM' - See ScaleWithPSF. Default is 0.75.
+    %            'MaxStepFWHM' - See ScaleWithPSF. Default is 0.05.
     %            'ZP' - ZP for magnitude calculations. Default is 25.
     % Output : - A structure with the following fields:
     %            .Chi2 - Vector of \chi^2 (element per stamp).
@@ -82,6 +109,9 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     %            .NiterSrc - A column vector with the number of iterations
     %                   used for each stamp.
     %            .Niter - Number of iterations used.
+    %            .FitRadius - A column vector with the fit radius used for
+    %                   each stamp (see ScaleWithPSF). Empty if FitRadius
+    %                   is empty.
     %            .Mag   - Magnitude (luptitude).
     %            .ShiftedPSF - Shifted PSF stamps
     %          - The input cube, after subtracting the fitted PSF from each
@@ -118,6 +148,12 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
         Args.ConvThresh = 1e-3;
         Args.MaxIter    = 8;
 
+        Args.FitCircle char {mustBeMember(Args.FitCircle, {'start','step'})} = 'start';
+        Args.CycleDetect logical  = true;
+        Args.ScaleWithPSF logical = true;
+        Args.FitRadiusFWHM        = 0.75;
+        Args.MaxStepFWHM          = 0.05;
+
         Args.SN         = [];
         Args.UseSNR     = true; % false;
         
@@ -152,6 +188,7 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
         Result.ConvergeFlagIter = [];
         Result.NiterSrc     = [];
         Result.Niter        = [];
+        Result.FitRadius    = [];
         Result.ShiftedPSF   = [];
         Result.Back         = [];
         Result.StdBack      = [];
@@ -242,8 +279,27 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     Args.MaxStep    = cast(Args.MaxStep, 'like',Cube);
     [SmallStep, ConvThresh] = localPrepareStepControl(Args, Nim);
 
+    % convergence controls of issue #1160 ('2DGN' only)
+    IsGN        = strcmpi(Args.PsfPhotMethod, '2DGN');
+    FixedCircle = IsGN && strcmp(Args.FitCircle, 'start');
+    CycleDetect = IsGN && Args.CycleDetect;
+    MaxStepSrc  = repmat(Args.MaxStep, 1, Nim);   % per-stamp step limit
+    if IsGN && Args.ScaleWithPSF
+        PsfFWHM = localPsfFwhm(Args.PSF, Nim);
+        MaxStepSrc = max(MaxStepSrc, cast(Args.MaxStepFWHM .* PsfFWHM, 'like',Cube));
+        if ~isempty(FitRadius2)
+            MaxRadius  = max(min(Nx, Ny).*0.5 - 1, Args.FitRadius);
+            FitRadius2 = min(max(Args.FitRadius, Args.FitRadiusFWHM .* PsfFWHM), MaxRadius).^2;
+            FitRadius2 = reshape(double(FitRadius2), 1, 1, Nim);
+        end
+    end
+    MaxStepFit   = double(max(MaxStepSrc));       % scalar limit for the solver
+    MaxStepFirst = MaxStepSrc;                    % before cycle halving
+
     DX = cast(Args.Xinit(:).' - Xcenter, 'like',Cube);
     DY = cast(Args.Yinit(:).' - Ycenter, 'like',Cube);
+    DX0 = DX;
+    DY0 = DY;
 
     ConvergeFlag = false(Args.MaxIter, Nim);
     AppFlux      = nan(Args.MaxIter, Nim);
@@ -265,6 +321,8 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     Ind = 0;
     Active = true(1, Nim);
     NiterSrc = zeros(1, Nim);
+    PrevDX   = DX;
+    PrevDY   = DY;
 
     while Ind < Args.MaxIter && any(Active)
         Ind = Ind + 1;
@@ -287,12 +345,33 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
                     FitRadius2, SmallStep, Args.MaxStep, Args.ShiftMethod, Args.UseMex);
 
             case '2DGN'
+                if FixedCircle
+                    DXm = DX0;
+                    DYm = DY0;
+                else
+                    DXm = DX;
+                    DYm = DY;
+                end
                 [StepX, StepY, AppFlux(Ind,:)] = gradDescentPSF2DGN( ...
                     CubeFit, Std, Args.PSF, DX, DY, VecXrel, VecYrel, ...
-                    FitRadius2, SmallStep, Args.MaxStep, Args.ShiftMethod, Args.UseMex);
+                    FitRadius2, SmallStep, MaxStepFit, Args.ShiftMethod, Args.UseMex, DXm, DYm);
+                StepX = sign(StepX) .* min(abs(StepX), MaxStepSrc);
+                StepY = sign(StepY) .* min(abs(StepY), MaxStepSrc);
             otherwise
                 error('Unknown PsfPhotMethod option');
         end
+
+        if CycleDetect && Ind >= 2
+            % back near the position of two iterations ago: half step
+            StepLen = hypot(StepX, StepY);
+            Cycled = Active & StepLen > 0 & ...
+                     hypot(DX + StepX - PrevDX, DY + StepY - PrevDY) < 0.25 .* StepLen;
+            StepX(Cycled)      = 0.5 .* StepX(Cycled);
+            StepY(Cycled)      = 0.5 .* StepY(Cycled);
+            MaxStepSrc(Cycled) = 0.5 .* MaxStepSrc(Cycled);
+        end
+        PrevDX = DX;
+        PrevDY = DY;
 
         StepX(~Active) = 0;
         StepY(~Active) = 0;
@@ -328,7 +407,9 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
             case '2DGN'
                 [StepX, StepY] = gradDescentPSF2DGN( ...
                     CubeFit, Std, Args.PSF, DX, DY, VecXrel, VecYrel, ...
-                    FitRadius2, SmallStep, Args.MaxStep, Args.ShiftMethod, Args.UseMex);
+                    FitRadius2, SmallStep, MaxStepFit, Args.ShiftMethod, Args.UseMex, DX, DY);
+                StepX = sign(StepX) .* min(abs(StepX), MaxStepFirst);
+                StepY = sign(StepY) .* min(abs(StepY), MaxStepFirst);
             otherwise
                 error('Unknown PsfPhotMethod option');    
         end
@@ -375,6 +456,11 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     Result.ConvergeFlagIter = ConvergeFlag;
     Result.NiterSrc         = NiterSrc(:);
     Result.Niter        = Ind;
+    if isempty(FitRadius2)
+        Result.FitRadius = [];
+    else
+        Result.FitRadius = sqrt(double(FitRadius2(:))) .* ones(Nim, 1);
+    end
     Result.ShiftedPSF   = ShiftedPSF;
     Result.Back         = Back;
     Result.StdBack      = StdBack;
@@ -706,12 +792,14 @@ end
 
 
 function [StepX, StepY, AppFlux] = gradDescentPSF2DGN( ...
-    Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, SmallStep, MaxStep, ShiftMethod, UseMex)
+    Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, SmallStep, MaxStep, ShiftMethod, UseMex, DXm, DYm)
+    % Gauss-Newton step for the PSF at (DX,DY), fitting the pixels inside
+    % the circle centred at (DXm,DYm).
 
     Nim = numel(DX);
 
     [~, Flux, ShiftedPSF] = internalCalcChi2( ...
-        Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, ShiftMethod, UseMex);
+        Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, ShiftMethod, UseMex, DXm, DYm);
 
     AppFlux = Flux(:).';
 
@@ -728,9 +816,10 @@ function [StepX, StepY, AppFlux] = gradDescentPSF2DGN( ...
          %                        Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym, ...
          %                        SmallStep(:), SmallStep(:), Flux(:), DX(:), DY(:), VecXrel(:), VecYrel(:), ...
          %                        FitRadius2, MaxStep);
+         % DX/DY of the mex are used only for the fit circle
          [StepX, StepY] = imUtil.sources.mex.psfPhotCube_step2dgn_mex( ...
                                 Cube, Std, ShiftedPSF, PSF_Xp, PSF_Xm, PSF_Yp, PSF_Ym, ...
-                                SmallStep(:), SmallStep(:), Flux(:), DX(:), DY(:), VecXrel(:), VecYrel(:), ...
+                                SmallStep(:), SmallStep(:), Flux(:), DXm(:), DYm(:), VecXrel(:), VecYrel(:), ...
                                 FitRadius2, MaxStep);
     else
 
@@ -741,8 +830,8 @@ function [StepX, StepY, AppFlux] = gradDescentPSF2DGN( ...
         if isempty(FitRadius2)
             Flag = true(Ny, Nx, Nim);
         else
-            MatX = reshape(VecXrel, 1, Nx, 1) - reshape(DX, 1, 1, []);
-            MatY = reshape(VecYrel, Ny, 1, 1) - reshape(DY, 1, 1, []);
+            MatX = reshape(VecXrel, 1, Nx, 1) - reshape(DXm, 1, 1, []);
+            MatY = reshape(VecYrel, Ny, 1, 1) - reshape(DYm, 1, 1, []);
             MatR2 = MatX.^2 + MatY.^2;
             Flag = MatR2 < FitRadius2;
         end
@@ -839,7 +928,14 @@ end
 
 
 function [Chi2, Flux, ShiftedPSF, Dof, FluxErr] = internalCalcChi2( ...
-    Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, ShiftMethod, UseMex)
+    Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, ShiftMethod, UseMex, DXm, DYm)
+    % chi2 and flux of the PSF at (DX,DY); the fit circle is centred at
+    % (DXm,DYm), which default to (DX,DY).
+
+    if nargin < 12
+        DXm = DX;
+        DYm = DY;
+    end
 
     [Ny, Nx, Nim] = size(Cube);
 
@@ -851,14 +947,14 @@ function [Chi2, Flux, ShiftedPSF, Dof, FluxErr] = internalCalcChi2( ...
         %[Chi2a, Fluxa, Dofa, FluxErra] = imUtil.sources.mex.obsolete.psfPhotCube_chi2flux_mex( ...
         %                    Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel, FitRadius2);
         [Chi2, Flux, Dof, FluxErr] = imUtil.sources.mex.psfPhotCube_chi2flux_mex( ...
-                            Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel, FitRadius2);
+                            Cube, Std, ShiftedPSF, DXm, DYm, VecXrel, VecYrel, FitRadius2);
     else
 
         if isempty(FitRadius2)
             Flag = true(Ny, Nx, Nim);
         else
-            MatX = reshape(VecXrel, 1, Nx, 1) - reshape(DX, 1, 1, []);
-            MatY = reshape(VecYrel, Ny, 1, 1) - reshape(DY, 1, 1, []);
+            MatX = reshape(VecXrel, 1, Nx, 1) - reshape(DXm, 1, 1, []);
+            MatY = reshape(VecYrel, Ny, 1, 1) - reshape(DYm, 1, 1, []);
             MatR2 = MatX.^2 + MatY.^2;
             Flag  = MatR2 < FitRadius2;
         end
@@ -910,5 +1006,23 @@ function ShiftedPSF = localShiftPSF(PSF, DX, DY, ShiftMethod)
             ShiftedPSF = imUtil.trans.shift_fft(PSF, DX, DY);
         otherwise
             error('Uknkonw  ShiftMethod option');
+    end
+end
+
+
+function FWHM = localPsfFwhm(PSF, Nim)
+    % Gaussian-equivalent FWHM [pix] from the second moments of each PSF
+    % plane; returns a 1 x Nim row vector.
+    P = double(PSF);
+    [Ny, Nx, Np] = size(P);
+    P = P ./ sum(P, [1 2]);
+    X = reshape(1:Nx, 1, Nx);
+    Y = reshape(1:Ny, Ny, 1);
+    Mx = sum(P .* X, [1 2]);
+    My = sum(P .* Y, [1 2]);
+    Var = 0.5 .* (sum(P .* (X - Mx).^2, [1 2]) + sum(P .* (Y - My).^2, [1 2]));
+    FWHM = 2.3548 .* sqrt(max(reshape(Var, 1, Np), 0));
+    if Np == 1
+        FWHM = repmat(FWHM, 1, Nim);
     end
 end

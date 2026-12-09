@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <algorithm>
+#include <vector>
 
 #if defined(_OPENMP)
 #include <omp.h>
@@ -92,19 +93,22 @@ void ComputeChi2FluxKernel(
     mwSize Ny,
     mwSize Nx,
     mwSize Nim,
-    double FitRadius2,
+    const double* FitRadius2Vec,
     T* Chi2,
     T* Flux,
     T* Dof,
     T* FluxErr)
 {
     const mwSize Npix = Ny * Nx;
-    const double Radius = USE_RADIUS ? std::sqrt(FitRadius2) : 0.0;
 
     #if defined(_OPENMP)
     #pragma omp parallel for
     #endif
     for (mwIndex Iim = 0; Iim < Nim; ++Iim) {
+        // fit radius of this stamp (scalar input is replicated)
+        const double FitRadius2 = USE_RADIUS ? FitRadius2Vec[Iim] : 0.0;
+        const double Radius     = USE_RADIUS ? std::sqrt(FitRadius2) : 0.0;
+
         const T* CubeI = Cube + Iim * Npix;
 
         const double DXI = DX.get(Iim);
@@ -252,7 +256,7 @@ void DispatchStdMode(
     mwSize Ny,
     mwSize Nx,
     mwSize Nim,
-    double FitRadius2,
+    const double* FitRadius2Vec,
     T* Chi2,
     T* Flux,
     T* Dof,
@@ -263,20 +267,20 @@ void DispatchStdMode(
             case StdMode::SCALAR:
                 ComputeChi2FluxKernel<T, StdMode::SCALAR, true>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
 
             case StdMode::VECTOR_NIM:
                 ComputeChi2FluxKernel<T, StdMode::VECTOR_NIM, true>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
 
             case StdMode::CUBE:
             default:
                 ComputeChi2FluxKernel<T, StdMode::CUBE, true>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
         }
     } else {
@@ -284,20 +288,20 @@ void DispatchStdMode(
             case StdMode::SCALAR:
                 ComputeChi2FluxKernel<T, StdMode::SCALAR, false>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
 
             case StdMode::VECTOR_NIM:
                 ComputeChi2FluxKernel<T, StdMode::VECTOR_NIM, false>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
 
             case StdMode::CUBE:
             default:
                 ComputeChi2FluxKernel<T, StdMode::CUBE, false>(
                     Cube, Std, ShiftedPSF, DX, DY, VecXrel, VecYrel,
-                    Ny, Nx, Nim, FitRadius2, Chi2, Flux, Dof, FluxErr);
+                    Ny, Nx, Nim, FitRadius2Vec, Chi2, Flux, Dof, FluxErr);
                 break;
         }
     }
@@ -380,19 +384,24 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
     }
 
     bool UseFitRadius = false;
-    double FitRadius2 = 0.0;
+    std::vector<double> FitRadius2Vec;
 
     if (!mxIsEmpty(FitRadiusArr)) {
-        if (mxGetNumberOfElements(FitRadiusArr) != 1) {
+        const mwSize NR = mxGetNumberOfElements(FitRadiusArr);
+        if (!(NR == 1 || NR == Nim)) {
             mexErrMsgIdAndTxt("psfPhotCube_chi2flux_mex:Size",
-                              "FitRadius2 must be empty or scalar.");
+                              "FitRadius2 must be empty, scalar, or a vector of length Nim.");
         }
+        ValidateRealSingleOrDouble(FitRadiusArr, "FitRadius2");
 
-        FitRadius2 = mxGetScalar(FitRadiusArr);
-
-        if (!(std::isfinite(FitRadius2)) || FitRadius2 <= 0.0) {
-            mexErrMsgIdAndTxt("psfPhotCube_chi2flux_mex:Value",
-                              "FitRadius2 must be positive and finite.");
+        NumericReader FitRadiusReader(FitRadiusArr);
+        FitRadius2Vec.resize(Nim);
+        for (mwIndex Iim = 0; Iim < Nim; ++Iim) {
+            FitRadius2Vec[Iim] = FitRadiusReader.get(NR == 1 ? 0 : Iim);
+            if (!(std::isfinite(FitRadius2Vec[Iim])) || FitRadius2Vec[Iim] <= 0.0) {
+                mexErrMsgIdAndTxt("psfPhotCube_chi2flux_mex:Value",
+                                  "FitRadius2 must be positive and finite.");
+            }
         }
 
         UseFitRadius = true;
@@ -422,7 +431,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
             DYReader,
             VecXrelReader,
             VecYrelReader,
-            Ny, Nx, Nim, FitRadius2,
+            Ny, Nx, Nim, FitRadius2Vec.data(),
             static_cast<double*>(mxGetData(plhs[0])),
             static_cast<double*>(mxGetData(plhs[1])),
             static_cast<double*>(mxGetData(plhs[2])),
@@ -438,7 +447,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
             DYReader,
             VecXrelReader,
             VecYrelReader,
-            Ny, Nx, Nim, FitRadius2,
+            Ny, Nx, Nim, FitRadius2Vec.data(),
             static_cast<float*>(mxGetData(plhs[0])),
             static_cast<float*>(mxGetData(plhs[1])),
             static_cast<float*>(mxGetData(plhs[2])),
