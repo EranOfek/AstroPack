@@ -99,6 +99,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                (letters, digits, . _ -). The matcher then takes a visit
     %                                it has already stored as new data: its detections are
     %                                stored once more. Default is "".
+    %            'CorrectAperCorr' - If true, give the epoch magnitudes the position-dependent aperture
+    %                                correction (util.correctAperCorr, issue #1535). Default is false.
     %            'KeepTables'      - If true, also return .Visit and .Proc (the tables built)
     %                                of an inserted visit. Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
@@ -161,6 +163,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.MatcherQueue      = "auto";
         Args.MatcherTimeout    = 600;
         Args.MatcherBatchSuffix = "";
+        Args.CorrectAperCorr logical = false;
         Args.KeepTables logical = false;
         Args.MaxVisits         = Inf;
         Args.Perf logical      = true;
@@ -373,6 +376,9 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                 perfLog(Perf, sprintf('readProc source=%s catalogs=%d', Source, numel(CatP)), R.Time.ReadProc);
                 if isempty(CatP)
                     error('insertArchiveSourceCatalogs2DB:noProc', 'no epoch catalogues');
+                end
+                if Args.CorrectAperCorr
+                    CatP = pipeline.last.insertDB.util.correctAperCorr(CatP, HeadP);
                 end
                 T0 = tic;
                 [TP, Missing] = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
