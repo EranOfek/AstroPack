@@ -5,9 +5,12 @@ function plotTracks(StreakCluster,Args)
         StreakCluster AstroTrack
         Args.LabelStreaklets=false;
         Args.DecTimePlot=false;
+        Args.HADecPlot=false;
         Args.TimeColor=false;
         Args.RedOrphans = true;
     end
+
+    Lon=35.0407331; % for Neot Smadar; consider changing
 
     %ncolors=256;
     tt=[StreakCluster.JDbounds];
@@ -41,6 +44,8 @@ function plotTracks(StreakCluster,Args)
                 At=(StreakCluster(j).Streaklets.JD-tt1)*86400;
                 AR=StreakCluster(j).Streaklets.RAExtremes;
                 AD=StreakCluster(j).Streaklets.DecExtremes;
+                LST = celestial.time.lst(StreakCluster(j).Streaklets.JD, deg2rad(Lon),'a').*360;  % deg
+                AH=LST-AR;
                 % even if the directions of orphans are not set by
                 %  clustering, honor them in case they are set at hand
                 if StreakCluster(j).Directions(1)<0
@@ -52,6 +57,15 @@ function plotTracks(StreakCluster,Args)
                     plot(At, AD, 'r-','LineWidth',2)
                     if Args.LabelStreaklets
                         text(mean(At),mean(AD),num2str(j))
+                    end
+                elseif Args.HADecPlot
+                    if Args.RedOrphans
+                        plot(AH,AD,'r-','LineWidth',2)
+                    else
+                        plot(AH,AD,'color',c3)
+                        if Args.LabelStreaklets
+                            text(mean(AH),mean(AD),sprintf('%d,%d',j,k))
+                        end
                     end
                 else
                     if Args.RedOrphans
@@ -72,8 +86,11 @@ function plotTracks(StreakCluster,Args)
                 At=(A.JD-tt1)*86400;
                 AR=A.RAExtremes;
                 AD=A.DecExtremes;
+                LST = celestial.time.lst(A.JD, deg2rad(Lon),'a').*360;  % deg
+                AH=LST-AR;
                 if StreakCluster(j).Directions(k)<0
                     AR=AR([2 1]);
+                    AH=AH([2 1]);
                     AD=AD([2 1]);
                 end
                 if Args.TimeColor
@@ -86,6 +103,11 @@ function plotTracks(StreakCluster,Args)
                     plot(At,AD,'color',c3)
                     if Args.LabelStreaklets
                         text(mean(At),mean(AD),sprintf('%d,%d',j,k))
+                    end
+                elseif Args.HADecPlot
+                    plot(AH,AD,'color',c3)
+                    if Args.LabelStreaklets
+                        text(mean(AH),mean(AD),sprintf('%d,%d',j,k))
                     end
                 else
                     plot(AR,AD,'color',c3)
@@ -101,10 +123,12 @@ function plotTracks(StreakCluster,Args)
                    numel(StreakCluster),numel(StreakCluster)-orphans,orphans,noastro))
     if Args.DecTimePlot
         xlabel('time')
+    elseif Args.HADecPlot
+        xlabel('\circHA')
     else
-        xlabel('RA')
+        xlabel('\circRA')
     end
-    ylabel('Dec')
+    ylabel('\circDec')
 
     grid on
 end
