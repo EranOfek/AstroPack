@@ -7,16 +7,16 @@ function fitGreatCircleArc(S)
    
    for s=S
        % flag the streaklets which have astrometry
-       N=numel(s.Streaklet);
+       N=numel(s.Streaklets);
        q=false(1,N);
        for i=1:N
-           if ~isempty(s.Streaklet(i).RAExtremes)
+           if ~isempty(s.Streaklets(i).RAExtremes)
                q(i)=true;
            end
        end
        % fit a great circle arc to all extremes of streaks which have them
-       RA=[s.Streaklet.RAExtremes];
-       Dec=[s.Streaklet.DecExtremes];
+       RA=[s.Streaklets.RAExtremes];
+       Dec=[s.Streaklets.DecExtremes];
        N1=numel(RA)/2; % assuming always couples of extremes
        s.Directions=zeros(1,N);
        if ~isempty(RA)

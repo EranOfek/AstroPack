@@ -18,8 +18,8 @@ function [compatible,dir1,dir2,w] = timeCompatibility(A1,A2,Args)
 % be symmetric. The returned directions are +1 if endpoint 1 precedes endpoint
 % 2 in time, -1 for the reverse, and 0 if direction is ambiguous or incompatible.
     arguments
-        A1 AstroStreaklet
-        A2 AstroStreaklet
+        A1 AstroTracklet
+        A2 AstroTracklet
         Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
         Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
         Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
@@ -52,7 +52,7 @@ function [compatible,dir1,dir2,w] = timeCompatibility(A1,A2,Args)
     if ~isempty(A1.IsEdge), f1 = logical(A1.IsEdge(:).'); end
     if ~isempty(A2.IsEdge), f2 = logical(A2.IsEdge(:).'); end
     if numel(f1) ~= 2 || numel(f2) ~= 2
-        error('AstroStreak:IsEdgeSize','IsEdge must contain two endpoint flags.');
+        error('AstroTrack:IsEdgeSize','IsEdge must contain two endpoint flags.');
     end
 
     % Four possible temporal endpoint assignments, as in the draft

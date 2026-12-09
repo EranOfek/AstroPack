@@ -9,7 +9,7 @@ function A=importImUtilAstroStreak(~,imUtilA)
     end
 
     k=0;
-    A=AstroStreaklet.empty(0,N);
+    A=AstroTracklet.empty(0,N);
     for i=1:numel(imUtilA)
         imUtilA.setExtent; % if not already populated
         % once the flags were only based on the detexted segment; fix that

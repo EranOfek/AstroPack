@@ -1,5 +1,5 @@
-classdef AstroStreaklet < Base
-% New AstroStreaklet class. Rationalization of the imUtil.streaks.AstroStreak
+classdef AstroTracklet < Base
+% New AstroTracklet class. Rationalization of the imUtil.streaks.AstroStreak
 %  class which was originally introduced. Here, one element, one streaklet;
 %  there, one element, results in one image, which could include several
 %  streaklets
@@ -37,10 +37,10 @@ classdef AstroStreaklet < Base
 
     methods
         % creator, with optional input arguments
-        function A=AstroStreaklet(varargin)
-            % Without arguments, it creates an empty AstroStreak object.
+        function A=AstroTracklet(varargin)
+            % Without arguments, it creates an empty AstroTrack object.
             % With an optional argument of class
-            %  imUtil.streaks.AstroStreak, it creates an AstroStreak array
+            %  imUtil.streaks.AstroStreak, it creates an AstroTrack array
             %  translating the input argument;
             % With an optional AllStreaks argument (structure used as
             %  streak product file by the early versions of pipelineI), it

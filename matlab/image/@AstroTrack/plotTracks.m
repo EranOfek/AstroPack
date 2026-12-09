@@ -1,8 +1,8 @@
-function plotStreaks(StreakCluster,Args)
-% plot and label all streaklets of an array of AstroStreaks, for
+function plotTracks(StreakCluster,Args)
+% plot and label all streaklets of an array of AstroTracks, for
 % visualization and debugging
     arguments
-        StreakCluster AstroStreak
+        StreakCluster AstroTrack
         Args.LabelStreaklets=false;
         Args.DecTimePlot=false;
         Args.TimeColor=false;
@@ -31,16 +31,16 @@ function plotStreaks(StreakCluster,Args)
     clf
     hold on
     for j=1:numel(StreakCluster)
-        if numel(StreakCluster(j).Streaklet)<2
+        if numel(StreakCluster(j).Streaklets)<2
             orphans=orphans+1;
-            if isempty(StreakCluster(j).Streaklet.RAExtremes)
+            if isempty(StreakCluster(j).Streaklets.RAExtremes)
                 noastro=noastro+1;
     %             fprintf('orphan cluster %d, streaklet %d has no astrometry\n',...
     %                 j,StreakCluster(j).indices);
             else
-                At=(StreakCluster(j).Streaklet.JD-tt1)*86400;
-                AR=StreakCluster(j).Streaklet.RAExtremes;
-                AD=StreakCluster(j).Streaklet.DecExtremes;
+                At=(StreakCluster(j).Streaklets.JD-tt1)*86400;
+                AR=StreakCluster(j).Streaklets.RAExtremes;
+                AD=StreakCluster(j).Streaklets.DecExtremes;
                 % even if the directions of orphans are not set by
                 %  clustering, honor them in case they are set at hand
                 if StreakCluster(j).Directions(1)<0
@@ -67,8 +67,8 @@ function plotStreaks(StreakCluster,Args)
                 end
             end
         else
-            for k=1:numel(StreakCluster(j).Streaklet)
-                A=StreakCluster(j).Streaklet(k);
+            for k=1:numel(StreakCluster(j).Streaklets)
+                A=StreakCluster(j).Streaklets(k);
                 At=(A.JD-tt1)*86400;
                 AR=A.RAExtremes;
                 AD=A.DecExtremes;

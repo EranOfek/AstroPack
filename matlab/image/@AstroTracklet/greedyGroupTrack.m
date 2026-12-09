@@ -2,7 +2,7 @@ function [StreakCluster] = greedyGroupStreak(A,Args)
 % cluster together a set of streaklets, reconstructing a set of streaks
 %
 % Input:
-%     array of AstroStreaklet
+%     array of AstroTracklet
 %
 % Optional key-values:
 %     CrossTolerance - max cross-track angular distance, degrees, [0.01]
@@ -13,10 +13,10 @@ function [StreakCluster] = greedyGroupStreak(A,Args)
 %
 % Output:
 %
-%   StreakCluster - array of AstroStreak (clusters of AstroStreaklets)
+%   StreakCluster - array of AstroTrack (clusters of AstroTracklets)
 
 arguments
-    A AstroStreaklet
+    A AstroTracklet
     Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
@@ -25,7 +25,7 @@ arguments
     Args.DirectedGraph (1,1) logical = false; % nonsymmetric adjacency
 end
 
-StreakCluster=AstroStreak;
+StreakCluster=AstroTrack;
 
 Nclusters=0;
 for k=1:numel(A)
@@ -65,7 +65,7 @@ for k=1:numel(A)
             % check if compatible with any of the members of cluster j
             if collinear
                 compatible=false;
-                for A2=StreakCluster(j).Streaklet
+                for A2=StreakCluster(j).Streaklets
                     compatible = compatible || ...
                         A2.timeCompatibility(A(k),...
                         'SpeedTolerance',Args.SpeedTolerance);
@@ -74,7 +74,7 @@ for k=1:numel(A)
             found=collinear && compatible;
             if found
                 % add the streaklet A(k) to the existing cluster
-                StreakCluster(j).Streaklet = [StreakCluster(j).Streaklet, A(k)];
+                StreakCluster(j).Streaklets = [StreakCluster(j).Streaklets, A(k)];
                 % new fit to great circle to find Ra, Dec extremes
                 StreakCluster(j).fitGreatCircleArc
                 break
@@ -85,7 +85,7 @@ for k=1:numel(A)
         % assign it to a new cluster
         if ~isempty(A(k).RAExtremes)
             Nclusters=Nclusters+1;
-            StreakCluster(Nclusters)=AstroStreak(A(k));
+            StreakCluster(Nclusters)=AstroTrack(A(k));
         end
     end
 end

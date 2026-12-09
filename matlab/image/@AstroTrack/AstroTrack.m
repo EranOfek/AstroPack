@@ -1,9 +1,9 @@
-classdef AstroStreak < Base
-    %AstroStreak - a collection of clustered AstroStreaklets, representing
+classdef AstroTrack < Base
+    %AstroTrack - a collection of clustered AstroTracklets, representing
     % a set of observations of a track of a streaking object
     
     properties
-        Streaklet AstroStreaklet % elemental streaklet components
+        Streaklets AstroTracklet % elemental streaklet components
         JDbounds % 1x2 min and max JD of the two endpoints
         RA % 2x1 RA endpoints of the cluster (time ordered: from->to)
         Dec % 2x1 Dec endpoints of the cluster (time ordered: from->to)
@@ -13,17 +13,17 @@ classdef AstroStreak < Base
     end
     
     methods
-        function S = AstroStreak(Streaklets)
+        function S = AstroTrack(Streaklets)
             % Construct an instance of this class. Optionally, from a set
             % of streaklets (whether related or not, responsibility of the
             % caller
             arguments
-                Streaklets {mustBeA(Streaklets,'AstroStreaklet')} =AstroStreaklet.empty;
+                Streaklets {mustBeA(Streaklets,'AstroTracklet')} =AstroTracklet.empty;
             end
             if ~isempty(Streaklets)
-                S.Streaklet=Streaklets;
+                S.Streaklets=Streaklets;
                 S.setJDbounds
-                S.timeSortStreaklets
+                S.timeSortTracklets
                 S.fitGreatCircleArc
             end
         end

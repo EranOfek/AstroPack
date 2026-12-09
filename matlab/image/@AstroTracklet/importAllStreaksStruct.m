@@ -9,7 +9,7 @@ function A=importAllStreaksStruct(~,AllStreaks)
     
     N=sum(E);
     k=0;
-    A=AstroStreaklet.empty(0,N);
+    A=AstroTracklet.empty(0,N);
     for i=find(E>0)
         % for the Streaks part, we have an importer
         A(k+1:k+E(i))=A.importImUtilAstroStreak(AllStreaks(i).Streaks);

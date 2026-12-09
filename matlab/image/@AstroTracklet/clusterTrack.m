@@ -1,8 +1,8 @@
-function [StreakCluster,C] = clusterStreak(A,Args)
+function [StreakCluster,C] = clusterTrack(A,Args)
 % cluster together a set of streaklets, reconstructing a set of streaks
 %
 % Input:
-%     array of AstroStreaklet
+%     array of AstroTracklet
 %
 % Optional key-values:
 %     CrossTolerance - max cross-track angular distance, degrees, [0.01]
@@ -14,11 +14,11 @@ function [StreakCluster,C] = clusterStreak(A,Args)
 %
 % Output:
 %
-%   StreakCluster - array of AstroStreak (clusters of AstroStreaklets)
+%   StreakCluster - array of AstroTrack (clusters of AstroTracklets)
 %       C         - compatibility (graph adjacency) matrix
 
 arguments
-    A AstroStreaklet
+    A AstroTracklet
     Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
@@ -54,8 +54,8 @@ end
 componentId = conncomp(G);
 ids = unique(componentId);
 Nclusters=numel(ids);
-StreakCluster=AstroStreak.empty(0,Nclusters);
+StreakCluster=AstroTrack.empty(0,Nclusters);
 for k=1:Nclusters
-    % (AstroStreak's creator called this way also populates various properties)
-    StreakCluster(k) = AstroStreak(A(componentId == ids(k)));
+    % (AstroTrack's creator called this way also populates various properties)
+    StreakCluster(k) = AstroTrack(A(componentId == ids(k)));
 end

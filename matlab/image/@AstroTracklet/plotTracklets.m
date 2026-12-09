@@ -1,7 +1,7 @@
-function plotStreaklets(A,Args)
+function plotTracklets(A,Args)
 
 arguments
-    A AstroStreaklet
+    A AstroTracklet
     Args.LabelStreaks logical = true;
 end
 
