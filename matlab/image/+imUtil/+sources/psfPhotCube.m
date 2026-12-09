@@ -622,12 +622,14 @@ function [StepX, StepY, AppFlux] = gradDescentPSF2D( ...
                 if det(Hmat) > 0 && Hxx(Iim) > 0 && Hyy(Iim) > 0
                     Step = -Hmat \ Gvec;
                 else
+                    % per-axis steps, always downhill (negative curvature
+                    % would otherwise step toward a chi2 maximum)
                     Step = zeros(2,1);
                     if isfinite(Hxx(Iim)) && Hxx(Iim) ~= 0
-                        Step(1) = -Gx(Iim) ./ Hxx(Iim);
+                        Step(1) = -Gx(Iim) ./ abs(Hxx(Iim));
                     end
                     if isfinite(Hyy(Iim)) && Hyy(Iim) ~= 0
-                        Step(2) = -Gy(Iim) ./ Hyy(Iim);
+                        Step(2) = -Gy(Iim) ./ abs(Hyy(Iim));
                     end
                 end
             else

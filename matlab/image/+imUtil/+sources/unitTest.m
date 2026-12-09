@@ -162,9 +162,30 @@ function Result = unitTest
     %loglog(Flux, ResidPos, '.')
     % error in flux
     %semilogx(Flux, (Result.Flux - Flux)./Flux,'.')
-    
-    
-    
+
+    % '2D' step must go downhill where the chi2 curvature is negative (#1536)
+    % chi2 sampled on the 3x3 stencil around (0,0): a maximum, then a saddle
+    S    = 0.1;
+    FunM = @(X,Y) -(X-0.3).^2 - (Y+0.2).^2;     % downhill: -x, +y
+    FunS = @(X,Y)  (X-0.3).^2 - (Y+0.2).^2;     % downhill: +x, +y
+    [StepXM, StepYM] = imUtil.sources.mex.psfPhotCube_step2d_mex(FunM(0,0), FunM(S,0), FunM(-S,0), FunM(0,S), FunM(0,-S), ...
+                                    FunM(S,S), FunM(S,-S), FunM(-S,S), FunM(-S,-S), S, S, 1);
+    [StepXS, StepYS] = imUtil.sources.mex.psfPhotCube_step2d_mex(FunS(0,0), FunS(S,0), FunS(-S,0), FunS(0,S), FunS(0,-S), ...
+                                    FunS(S,S), FunS(S,-S), FunS(-S,S), FunS(-S,-S), S, S, 1);
+    if ~(StepXM<0 && StepYM>0 && StepXS>0 && StepYS>0)
+        error('Problem with imUtil.sources.mex.psfPhotCube_step2d_mex: step goes uphill');
+    end
+    % '2D' m-code and mex must agree (blended pair of stars)
+    P  = imUtil.kernel2.gauss;
+    Hc = (size(P,1)+1)./2;
+    Ps = 1000.*(imUtil.trans.shift_fft(P,-2.5,0) + imUtil.trans.shift_fft(P,2.5,0));
+    R0 = imUtil.sources.psfPhotCube(Ps, 'PSF',P, 'PsfPhotMethod','2D', 'UseMex',false, 'Xinit',Hc+0.2, 'Yinit',Hc+0.1, 'SN',100);
+    R1 = imUtil.sources.psfPhotCube(Ps, 'PSF',P, 'PsfPhotMethod','2D', 'UseMex',true,  'Xinit',Hc+0.2, 'Yinit',Hc+0.1, 'SN',100);
+    if max(abs([R0.DX-R1.DX, R0.DY-R1.DY]))>1e-6
+        error('Problem with imUtil.sources.psfPhotCube: 2D m-code and mex differ');
+    end
+
+
     Image = randn(1600,1600,5);
     [Pos1, BW, MaxIsn] = imUtil.sources.findLocalMax(Image,'Variance',1,'Threshold',3, 'Algo','findlocal');
     [Pos2, BW, MaxIsn] = imUtil.sources.findLocalMax(Image,'Variance',1,'Threshold',3, 'Algo','findlocalmex');

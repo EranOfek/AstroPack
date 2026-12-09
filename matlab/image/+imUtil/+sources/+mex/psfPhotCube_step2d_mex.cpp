@@ -101,19 +101,20 @@ void ComputeSteps(
                 // MATLAB fallback:
                 // Step = zeros(2,1);
                 // if isfinite(Hxx) && Hxx ~= 0
-                //     Step(1) = -Gx ./ Hxx;
+                //     Step(1) = -Gx ./ abs(Hxx);
                 // end
                 // if isfinite(Hyy) && Hyy ~= 0
-                //     Step(2) = -Gy ./ Hyy;
+                //     Step(2) = -Gy ./ abs(Hyy);
                 // end
+                // abs() keeps the step downhill where the curvature is negative
                 OutX = 0.0;
                 OutY = 0.0;
 
                 if (std::isfinite(Hxx) && (Hxx != 0.0)) {
-                    OutX = -Gx / Hxx;
+                    OutX = -Gx / std::abs(Hxx);
                 }
                 if (std::isfinite(Hyy) && (Hyy != 0.0)) {
-                    OutY = -Gy / Hyy;
+                    OutY = -Gy / std::abs(Hyy);
                 }
             }
         } else {
