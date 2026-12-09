@@ -23,9 +23,15 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     %     pipeline, or corrected before) is left as it is, so the function can be
     %     run twice. The reference aperture, the errors and the fluxes are not
     %     changed; NaN magnitudes stay NaN.
+    %     First, the pipeline version of every catalog is read from its header
+    %     (PIPEVER, e.g. ':lv1.2.4'); only catalogs made by an affected version
+    %     (VerRange) are corrected. A missing or unreadable version is not corrected.
     % Input  : - AstroCatalog array of epoch catalogs.
     %          - AstroHeader array of their image headers (same number of elements, same order).
     %          * ...,key,val,...
+    %            'KeyVer'    - Header keyword of the pipeline version. Default is 'PIPEVER'.
+    %            'VerRange'  - First and last affected version [major minor patch; ...].
+    %                          Default is [1 0 0; 1 2 7] (lv1.0.0..lv1.2.7).
     %            'Tags'      - Aperture tags of the header keywords. Default is ["A1","A2","A4","PS"].
     %            'MagCols'   - Magnitude column of each tag. Default is
     %                          ["MAG_APER_1","MAG_APER_2","MAG_APER_4","MAG_PSF"].
@@ -46,7 +52,8 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     % Output : - The AstroCatalog array with the corrected magnitude columns (classes
     %            kept; AstroCatalog is a handle class, so the input objects change too).
     %          - Structure with numel(Cat) x numel(Tags) arrays: .Status
-    %            ("corrected", "already", "no surface", "few sources", "empty",
+    %            ("corrected", "already", "version" (not an affected version),
+    %            "no version", "no surface", "few sources", "empty",
     %            "no columns"), .Applied (the recovered constant [mag], NaN if not
     %            found), .Nused (sources used).
     % Author : D. Kovaleva (Dec 2026)
@@ -56,6 +63,8 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     arguments
         Cat AstroCatalog
         Head AstroHeader
+        Args.KeyVer        = 'PIPEVER';
+        Args.VerRange      = [1 0 0; 1 2 7];
         Args.Tags          = ["A1", "A2", "A4", "PS"];
         Args.MagCols       = ["MAG_APER_1", "MAG_APER_2", "MAG_APER_4", "MAG_PSF"];
         Args.FluxCols      = ["FLUX_APER_1", "FLUX_APER_2", "FLUX_APER_4", "FLUX_PSF"];
@@ -76,12 +85,30 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     end
     Info = struct('Status', repmat("no columns", Ncat, Ntag), 'Applied', nan(Ncat, Ntag), 'Nused', zeros(Ncat, Ntag));
 
+    % pipeline version of every catalog: only the affected versions are corrected
+    VerNum = @(V) V * [1e6; 1e3; 1];
+    Ver = nan(Ncat, 1);
+    for Ic = 1:Ncat
+        Names = Head(Ic).Data(:,1);
+        Names(~cellfun(@ischar, Names)) = {''};
+        Iv = find(strcmp(Names, Args.KeyVer), 1);
+        if ~isempty(Iv) && (ischar(Head(Ic).Data{Iv,2}) || isstring(Head(Ic).Data{Iv,2}))
+            Tok = regexp(char(Head(Ic).Data{Iv,2}), 'v(\d+)\.(\d+)\.(\d+)', 'tokens', 'once');
+            if ~isempty(Tok)
+                Ver(Ic) = VerNum(str2double(Tok));
+            end
+        end
+    end
+    Affected = Ver >= VerNum(Args.VerRange(1,:)) & Ver <= VerNum(Args.VerRange(2,:));
+    Info.Status(~isnan(Ver) & ~Affected, :) = "version";
+    Info.Status(isnan(Ver), :) = "no version";
+
     % stack the needed columns of all the catalogs that have them: one row per source
     Needed = [string({Args.ColX, Args.ColY, Args.ColSN, Args.RefMag, Args.RefFlux}), Args.MagCols(:).', Args.FluxCols(:).'];
     Ind  = zeros(Ncat, numel(Needed));
     Nrow = zeros(Ncat, 1);
     Part = cell(Ncat, 1);
-    for Ic = 1:Ncat
+    for Ic = find(Affected)'
         [Found, Loc] = ismember(Needed, string(Cat(Ic).ColNames));
         if all(Found)
             Ind(Ic,:) = Loc;
@@ -91,6 +118,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     end
     HasCols = all(Ind > 0, 2);
     Info.Status(HasCols, :) = "empty";
+    Info.Status(Affected & ~HasCols, :) = "no columns";
     if any(Nrow > 0)
         A  = vertcat(Part{:});
         G  = repelem((1:Ncat)', Nrow);                     % catalog of every row
@@ -141,6 +169,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
             St = repmat("few sources", Ncat, 1);
             St(Nrow == 0) = "empty";
             St(~HasCols) = "no columns";
+            St(~Affected) = Info.Status(~Affected, It);
             St(Nrow > 0 & ~HasSurf) = "no surface";
             St(HasSurf & Already) = "already";
             St(Do) = "corrected";
