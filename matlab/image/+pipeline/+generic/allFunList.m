@@ -8,13 +8,4 @@
 % pipeline.generic.readAndQualify - Read a set of images into AstroImage, update their headers, and check quality
 % pipeline.generic.singleRaw2proc - Basic processing of a single raw image into a processed image
 %      pipeline.generic.unitTest - Package Unit-Test
-%    pipeline.generic.prepSubImage - Prepare a New or Ref image for image subtraction: Back/Var, PSF, PSF photometry and calibration.
-%    pipeline.generic.makeDiffPairs - Make the (New, Ref) image pairs for image subtraction, one AstroZOGY per pair.
-%    pipeline.generic.registerPairs - Register the Ref to the New in each (New, Ref) pair, after the global back/var and flux matching estimates.
-%    pipeline.generic.subtractPairs - Image subtraction of registered (New, Ref) pairs: D, Gabor, S, Scorr and Z2.
-%    pipeline.generic.findCandidates - Find the transient candidates in the subtraction images of each (New, Ref) pair.
-%    pipeline.generic.flagCandidates - Measure, flag and calibrate the transient candidates of each (New, Ref) pair.
-%    pipeline.generic.evalInjection - Find the injected sources among the transient candidates, and the recovery statistics.
-%    pipeline.generic.injectSources - Inject artificial point sources into the New image of each (New, Ref) pair.
-%    pipeline.generic.makeInjectionList - Make the list of artificial point sources to inject into the New image of each (New, Ref) pair.
  help pipeline.generic.allFunList

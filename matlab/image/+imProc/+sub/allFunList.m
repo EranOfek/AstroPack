@@ -5,4 +5,12 @@
 %   imProc.sub.flagNonTransients - {
 %   imProc.sub.measureTransients - {
 %   imProc.sub.properSubtraction - 
+%    imProc.sub.prepSubImage - Prepare a New or Ref image for image subtraction: Back/Var, PSF, PSF photometry and calibration.
+%    imProc.sub.makeDiffPairs - Make the (New, Ref) image pairs for image subtraction, one AstroZOGY per pair.
+%    imProc.sub.registerPairs - Register the Ref to the New in each (New, Ref) pair, after the global back/var and flux matching estimates.
+%    imProc.sub.subtractPairs - Image subtraction of registered (New, Ref) pairs: D, Gabor, S, Scorr and Z2.
+%    imProc.sub.findCandidates - Find the transient candidates in the subtraction images of each (New, Ref) pair.
+%    imProc.sub.evalInjection - Find the injected sources among the transient candidates, and the recovery statistics.
+%    imProc.sub.injectSources - Inject artificial point sources into the New image of each (New, Ref) pair.
+%    imProc.sub.makeInjectionList - Make the list of artificial point sources to inject into the New image of each (New, Ref) pair.
  help imProc.sub.allFunList

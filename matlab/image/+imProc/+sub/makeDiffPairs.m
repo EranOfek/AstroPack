@@ -27,7 +27,7 @@ function [AD, PairInfo, Info] = makeDiffPairs(New, Ref, RefMap, Args)
     %   without it, until all the pieces are large enough. A pair that owns
     %   nothing is not kept ('DropUnowned').
     %   The owned part of each pair is reported as a block mask (to keep
-    %   only the candidates inside it, see pipeline.generic.findCandidates),
+    %   only the candidates inside it, see imProc.sub.findCandidates),
     %   a fraction and a bounding box, with a working box of 'Margin'
     %   pixels around it. A New with one pair owns the whole image.
     %   Nothing is cut.
@@ -82,11 +82,11 @@ function [AD, PairInfo, Info] = makeDiffPairs(New, Ref, RefMap, Args)
     % Author : Dana Kovaleva (Nov 2026)
     % Example: RefMap = pipeline.last.reference.findRefsForNew(New, RefPath);
     %          [Ref, RefMap] = pipeline.last.reference.readRefs(RefMap);
-    %          [AD, PairInfo] = pipeline.generic.makeDiffPairs(New, Ref, RefMap);
+    %          [AD, PairInfo] = imProc.sub.makeDiffPairs(New, Ref, RefMap);
     %          % several references per New
     %          RefMap = pipeline.last.reference.findRefsForNew(New, '/Data/refs_pII/out', 'Layout','grid', 'Mode','all');
     %          [Ref, RefMap] = pipeline.last.reference.readRefs(RefMap);
-    %          [AD, PairInfo] = pipeline.generic.makeDiffPairs(New, Ref, RefMap, 'OwnerRule','centerorder', 'MinOwnedPix',1e5);
+    %          [AD, PairInfo] = imProc.sub.makeDiffPairs(New, Ref, RefMap, 'OwnerRule','centerorder', 'MinOwnedPix',1e5);
 
     arguments
         New AstroImage

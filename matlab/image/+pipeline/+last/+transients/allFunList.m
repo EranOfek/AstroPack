@@ -6,4 +6,5 @@
 % pipeline.last.transients.removeDuplicates - Remove duplicate transient candidates found in more than one sub image or reference.
 % pipeline.last.transients.matchKnown - Match the transient candidates of a visit to known galaxies, stars, asteroids and comets.
 % pipeline.last.transients.buildTCL - Build the transients catalogs of a visit (TCL1, TCL2) and the cutouts of the transient candidates.
+%    pipeline.last.transients.flagCandidates - Measure, flag and calibrate the transient candidates of each (New, Ref) pair.
  help pipeline.last.transients.allFunList

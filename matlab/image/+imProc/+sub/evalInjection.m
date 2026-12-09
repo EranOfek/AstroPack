@@ -1,6 +1,6 @@
 function [Result, AD, Info] = evalInjection(AD, InjCat, Args)
     % Find the injected sources among the transient candidates, and the recovery statistics.
-    %   Each injected source (from pipeline.generic.makeInjectionList) is
+    %   Each injected source (from imProc.sub.makeInjectionList) is
     %   matched to the nearest candidate of its pair within 'MatchRadius'
     %   pixels (the candidate peak, 'ColX', 'ColY', against the injected
     %   position). For each source the result gives whether it was found,
@@ -12,11 +12,11 @@ function [Result, AD, Info] = evalInjection(AD, InjCat, Args)
     %   candidate catalogs of the pairs, so that the output transient lists
     %   hold only real candidates (when the sources were injected into the
     %   pairs searched for real transients).
-    %   To be called after pipeline.generic.flagCandidates.
+    %   To be called after pipeline.last.transients.flagCandidates.
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array, with the
     %            flagged candidates in CatData.
     %          - InjCat: the table of the injected sources (columns iAD, X,
-    %            Y, and the others of pipeline.generic.makeInjectionList).
+    %            Y, and the others of imProc.sub.makeInjectionList).
     %          * ...,key,val,...
     %            'MatchRadius' - [pix]. Default is 3.
     %            'ColX', 'ColY' - The candidate position columns.
@@ -52,7 +52,7 @@ function [Result, AD, Info] = evalInjection(AD, InjCat, Args)
     %            .Bins - A table of the recovery per bin of BinCol: Low,
     %                   High, N, FracFound, FracPassing, FracPassingTCL2.
     % Author : Dana Kovaleva (Dec 2026)
-    % Example: [Result, AD, Info] = pipeline.generic.evalInjection(AD, InjCat, 'RemoveInjected',true);
+    % Example: [Result, AD, Info] = imProc.sub.evalInjection(AD, InjCat, 'RemoveInjected',true);
 
     arguments
         AD

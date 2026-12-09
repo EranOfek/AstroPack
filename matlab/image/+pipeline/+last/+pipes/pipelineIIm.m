@@ -5,18 +5,18 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %   the Status, and each block reports in its own Info:
     %    1. pipeline.last.reference.findRefsForNew - the reference(s) of each New.
     %    2. pipeline.last.reference.readRefs - read the references.
-    %    3. pipeline.generic.prepSubImage - Back/Var, PSF, PSF photometry
+    %    3. imProc.sub.prepSubImage - Back/Var, PSF, PSF photometry
     %       and calibration, for the references and the New images.
-    %    4. pipeline.generic.makeDiffPairs - one AstroZOGY per (New, Ref) pair.
-    %    5. pipeline.generic.registerPairs - Back/Var, Fn/Fr, registration.
-    %    7. pipeline.generic.subtractPairs - D, Gabor, S, Scorr, Z2.
-    %    8. pipeline.generic.findCandidates - the candidates.
+    %    4. imProc.sub.makeDiffPairs - one AstroZOGY per (New, Ref) pair.
+    %    5. imProc.sub.registerPairs - Back/Var, Fn/Fr, registration.
+    %    7. imProc.sub.subtractPairs - D, Gabor, S, Scorr, Z2.
+    %    8. imProc.sub.findCandidates - the candidates.
     %    9. pipeline.last.transients.matchKnown - galaxies, stars, asteroids, comets.
-    %   10. pipeline.generic.flagCandidates - measure, flag, meta data, calibrate.
+    %   10. pipeline.last.transients.flagCandidates - measure, flag, meta data, calibrate.
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
-    %    6. pipeline.generic.makeInjectionList, injectSources - artificial
+    %    6. imProc.sub.makeInjectionList, injectSources - artificial
     %       sources (optional, 'Injection').
-    %   13. pipeline.generic.evalInjection - the recovery of the
+    %   13. imProc.sub.evalInjection - the recovery of the
     %       artificial sources (optional).
     %   With several references per New ('RefMode','all'),
     %   each pair owns a part of its New (block 4) and keeps only the
@@ -38,9 +38,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                   Default is 'nearest'.
     %            'OwnerRule' - With several references per New, the rule
     %                   dividing the New among them, see
-    %                   pipeline.generic.makeDiffPairs. Default is 'centerorder'.
+    %                   imProc.sub.makeDiffPairs. Default is 'centerorder'.
     %            'MinOwnedPix' - The minimum owned area [pix] of a pair, see
-    %                   pipeline.generic.makeDiffPairs. Default is 1e5.
+    %                   imProc.sub.makeDiffPairs. Default is 1e5.
     %            'SameTelOnly' - Default is false.
     %            'MaximumCenterOffset' - The maximum distance between the
     %                   New and Ref centers [deg]. Default is 0.86.
@@ -69,10 +69,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                   (block 10). Default is true.
     %            'NewZP', 'RefZP' - The zero point keywords of Fn/Fr.
     %                   Default is 'PT_ZP'.
-    %            'FallbackZP' - See pipeline.generic.registerPairs.
+    %            'FallbackZP' - See imProc.sub.registerPairs.
     %                   Default is 'PH_ZP'.
     %            'DumpComplexPath' - See AstroZOGY.subtractionD. Default is ''.
-    %            'PrecompKxKySize' - See pipeline.generic.subtractPairs.
+    %            'PrecompKxKySize' - See imProc.sub.subtractPairs.
     %                   Default is 'image'.
     %            'GeoPos' - Default is [35.05 30.04 415].
     %            'INPOP' - A populated celestial.INPOP. If empty, made in
@@ -99,7 +99,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                       come from the pairs without injection.
     %                   Default is 'none'.
     %            'InjectionList' - The table of the sources to inject (see
-    %                   pipeline.generic.makeInjectionList). If empty, made
+    %                   imProc.sub.makeInjectionList). If empty, made
     %                   by makeInjectionList. Default is table().
     %            'AddMeta' - Default is true.
     %            'KillDuplicates' - Default is true.
@@ -139,7 +139,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
     %            .InjMatch, .InjFlag with 'copy').
     %          - InjResult: the injected sources with their recovery (see
-    %            pipeline.generic.evalInjection); empty without injection.
+    %            imProc.sub.evalInjection); empty without injection.
     % Author : Dana Kovaleva (Dec 2026)
     % Example: [AD, ADc, TCL1, TCL2, Status, Info] = pipeline.last.pipes.pipelineIIm(VisitPath);
     %          % as pipelineII:
@@ -339,7 +339,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     PrepRef = cell(Nref,1);
     for Iref=1:1:Nref
         if Info.ReadRefs.HasPSF(Iref) && Info.ReadRefs.HasMask(Iref)
-            [Ref(Iref), ~, PrepRef{Iref}] = pipeline.generic.prepSubImage(Ref(Iref), ...
+            [Ref(Iref), ~, PrepRef{Iref}] = imProc.sub.prepSubImage(Ref(Iref), ...
                     'IsBackgroundSubtracted',Info.ReadRefs.RefIsBackgroundSubtracted(Iref), ...
                     'RePopPSF',Args.RePopRefPSF, 'populatePSFArgs',Args.RefPopulatePSFArgs, ...
                     'PsfPhotMethod',Args.PsfPhotMethod, 'ShiftMethod',Args.ShiftMethod, ...
@@ -349,14 +349,14 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     end
     Info.PrepRef = PrepRef;
     INewRef = unique(RefMap.iNew);
-    [New(INewRef), ~, Info.PrepNew] = pipeline.generic.prepSubImage(New(INewRef), ...
+    [New(INewRef), ~, Info.PrepNew] = imProc.sub.prepSubImage(New(INewRef), ...
             'RePopPSF',Args.RePopNewPSF, 'populatePSFArgs',Args.NewPopulatePSFArgs, ...
             'PsfPhotMethod',Args.PsfPhotMethod, 'ShiftMethod',Args.ShiftMethod, ...
             'CatName',GaiaCatName, 'GaiaCone',Args.GaiaCone, 'GaiaProperMotion',Args.GaiaProperMotion, ...
             'Calibrate',Args.ApplyCalibration, Args.prepNewArgs{:});
 
     % ----- 4-5. pairs and registration -----
-    [AD, PairInfo, Info.MakePairs] = pipeline.generic.makeDiffPairs(New, Ref, RefMap, ...
+    [AD, PairInfo, Info.MakePairs] = imProc.sub.makeDiffPairs(New, Ref, RefMap, ...
                                          'OwnerRule',Args.OwnerRule, 'MinOwnedPix',Args.MinOwnedPix, ...
                                          Args.makeDiffPairsArgs{:});
     clear Ref;
@@ -367,7 +367,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Info.PairInfo = PairInfo;
         return
     end
-    [AD, PairInfo] = pipeline.generic.registerPairs(AD, PairInfo, ...
+    [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo, ...
                          'NewZP',Args.NewZP, 'RefZP',Args.RefZP, 'FallbackZP',Args.FallbackZP, ...
                          'MinimumOverlapFraction',Args.MinimumOverlapFraction, Args.registerPairsArgs{:});
     Info.PairInfo = PairInfo;
@@ -382,11 +382,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     % ----- 6. injection -----
     if DoInject
         if isempty(Args.InjectionList)
-            [InjCat, Info.InjList] = pipeline.generic.makeInjectionList(AD, PairInfo, Args.makeInjectionListArgs{:});
+            [InjCat, Info.InjList] = imProc.sub.makeInjectionList(AD, PairInfo, Args.makeInjectionListArgs{:});
         else
             InjCat = Args.InjectionList;
         end
-        [ADinj, Info.Inject] = pipeline.generic.injectSources(AD, InjCat, ...
+        [ADinj, Info.Inject] = imProc.sub.injectSources(AD, InjCat, ...
                                    'CreateNewObj',strcmpi(Args.Injection,'copy'), Args.injectSourcesArgs{:});
         InjRADec = [InjCat.RA InjCat.Dec];
         if strcmpi(Args.Injection, 'inrun')
@@ -422,13 +422,13 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     if DoInject
         if strcmpi(Args.Injection, 'inrun')
             InjCat = renumberInj(InjCat, Failed);
-            [InjResult, AD, Info.InjEval] = pipeline.generic.evalInjection(AD, InjCat, 'RemoveInjected',true, ...
+            [InjResult, AD, Info.InjEval] = imProc.sub.evalInjection(AD, InjCat, 'RemoveInjected',true, ...
                                                 'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
         else
             [ADinj, ~, FailedInj, Info.InjSub, Info.InjFind, Info.InjMatch, Info.InjFlag] = searchPairs(ADinj, PairInfoReg, Args, GaiaCatName, ...
                                                                                        [Args.InjectedSrcs; InjRADec]);
             InjCat = renumberInj(InjCat, FailedInj);
-            [InjResult, ~, Info.InjEval] = pipeline.generic.evalInjection(ADinj, InjCat, ...
+            [InjResult, ~, Info.InjEval] = imProc.sub.evalInjection(ADinj, InjCat, ...
                                                'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
             clear ADinj;
         end
@@ -457,7 +457,7 @@ end
 function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = searchPairs(AD, PairInfo, Args, GaiaCatName, InjectedSrcs)
     % Blocks 7-10: subtraction, candidates, matching to known objects, flags;
     % the pairs whose subtraction failed are dropped and PairInfo.iAD renumbered
-    [AD, InfoSub] = pipeline.generic.subtractPairs(AD, ...
+    [AD, InfoSub] = imProc.sub.subtractPairs(AD, ...
                         'subtractionDArgs',{'DumpComplexPath',Args.DumpComplexPath}, ...
                         'subtractionSArgs',{'smearTemplateArgs',{'StarCatName',GaiaCatName, 'StarCone',Args.GaiaCone, ...
                                                                  'StarProperMotion',Args.GaiaProperMotion}}, ...
@@ -473,13 +473,13 @@ function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = search
     InfoMatch = struct();
     InfoFlag  = struct();
     if ~isempty(AD)
-        [AD, InfoFind]  = pipeline.generic.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
+        [AD, InfoFind]  = imProc.sub.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
         [AD, InfoMatch] = pipeline.last.transients.matchKnown(AD, ...
                               'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
                               'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...
                               'AsteroidLimMag',Args.AsteroidLimMag, 'AsteroidSearchRad',Args.AsteroidSearchRad, ...
                               'CometSearchRad',Args.CometSearchRad, Args.matchKnownArgs{:});
-        [AD, InfoFlag]  = pipeline.generic.flagCandidates(AD, ...
+        [AD, InfoFlag]  = pipeline.last.transients.flagCandidates(AD, ...
                               'FilterConfigFile',Args.FilterConfigFile, 'InjectedSrcs',InjectedSrcs, ...
                               'AddMeta',Args.AddMeta, 'ApplyCalibration',Args.ApplyCalibration, Args.flagCandidatesArgs{:});
     end

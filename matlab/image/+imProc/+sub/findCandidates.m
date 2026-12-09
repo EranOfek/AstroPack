@@ -3,21 +3,21 @@ function [AD, Info] = findCandidates(AD, Args)
     %   Calls AstroDiff.findTransients, which writes the candidates into the
     %   CatData of each pair, and reports their numbers.
     %   With several references per New, each pair owns a part of its New
-    %   (see pipeline.generic.makeDiffPairs); the candidates whose peak is
+    %   (see imProc.sub.makeDiffPairs); the candidates whose peak is
     %   outside the owned part are removed, so that a candidate is not
     %   found twice by two references. A pair that owns the whole New
     %   keeps all its candidates.
     %   The candidates are measured and flagged later, after the matching
-    %   to known objects (pipeline.generic.flagCandidates): the measurement
+    %   to known objects (pipeline.last.transients.flagCandidates): the measurement
     %   uses the Gaia colors written by the star matching.
     %   Moved from pipeline.last.pipes.pipelineII (section 8).
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array, after the
-    %            subtraction (pipeline.generic.subtractPairs).
+    %            subtraction (imProc.sub.subtractPairs).
     %          * ...,key,val,...
     %            'findTransientsArgs' - A cell array of arguments to pass to
     %                   AstroDiff.findTransients. Default is {}.
     %            'PairInfo' - The PairInfo table of
-    %                   pipeline.generic.makeDiffPairs and registerPairs,
+    %                   imProc.sub.makeDiffPairs and registerPairs,
     %                   with the columns iAD (the index of the pair in the
     %                   AstroDiff array), OwnedBlocks and OwnerStep. If
     %                   empty, all the candidates are kept. Default is table().
@@ -32,7 +32,7 @@ function [AD, Info] = findCandidates(AD, Args)
     %            .NPositive - Number of candidates with SCORE > 0 (in the New).
     %            .NNegative - Number of candidates with SCORE < 0 (in the Ref).
     % Author : Dana Kovaleva (Dec 2026)
-    % Example: [AD, Info] = pipeline.generic.findCandidates(AD);
+    % Example: [AD, Info] = imProc.sub.findCandidates(AD);
 
     arguments
         AD

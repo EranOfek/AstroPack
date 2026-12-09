@@ -1,10 +1,10 @@
 function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
     % Make the list of artificial point sources to inject into the New image of each (New, Ref) pair.
     %   The positions and the brightness of the sources, for
-    %   pipeline.generic.injectSources; nothing is injected here.
+    %   imProc.sub.injectSources; nothing is injected here.
     %   Positions: uniform random sub-pixel positions in the part of the
     %   New owned by the pair (the whole New with one reference, see
-    %   pipeline.generic.makeDiffPairs), at least 'EdgeDist' pixels from the
+    %   imProc.sub.makeDiffPairs), at least 'EdgeDist' pixels from the
     %   image edge, on pixels covered by the registered Ref. With
     %   'Placement','clean' a source is also not placed on a pixel with one
     %   of the 'BadBits' (in the New or the registered Ref mask, within
@@ -23,8 +23,8 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
     %   PSF normalized to unit sum and Var the New variance at the position
     %   (the Var image, else AD.VarN).
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array, after the
-    %            registration (pipeline.generic.registerPairs).
-    %          - The PairInfo table of pipeline.generic.makeDiffPairs and
+    %            registration (imProc.sub.registerPairs).
+    %          - The PairInfo table of imProc.sub.makeDiffPairs and
     %            registerPairs (columns iAD, and OwnedBlocks, OwnerStep,
     %            OwnedFrac if several references per New). If empty, each
     %            pair owns its whole New. Default is table().
@@ -73,8 +73,8 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
     %            .NPlaced - Number of sources placed (fewer if the free
     %                   area is too small).
     % Author : Dana Kovaleva (Dec 2026)
-    % Example: [AD, PairInfo] = pipeline.generic.registerPairs(AD, PairInfo);
-    %          InjCat = pipeline.generic.makeInjectionList(AD, PairInfo, 'Nsrc',100, 'Brightness','snr', 'SNRRange',[3 20]);
+    % Example: [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo);
+    %          InjCat = imProc.sub.makeInjectionList(AD, PairInfo, 'Nsrc',100, 'Brightness','snr', 'SNRRange',[3 20]);
 
     arguments
         AD

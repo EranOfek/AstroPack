@@ -15,7 +15,7 @@ function [AD, Info] = subtractPairs(AD, Args)
     %   5. AstroZOGY.subtractionScorr - the Scorr image (optional).
     %   6. AstroZOGY.translient - the Z2 image (optional).
     %   7. AstroZOGY.dSdFn - dS/dF (optional).
-    %   The pairs must be registered (pipeline.generic.registerPairs).
+    %   The pairs must be registered (imProc.sub.registerPairs).
     %   Each pair is processed separately; a failure in one pair is recorded
     %   in Info and the other pairs continue.
     %   Moved from pipeline.last.pipes.pipelineII (section 7), with ideas
@@ -63,8 +63,8 @@ function [AD, Info] = subtractPairs(AD, Args)
     %            .Failed - true if the subtraction failed.
     %            .Msg - A string message (the error message, if failed).
     % Author : Dana Kovaleva (Nov 2026)
-    % Example: [AD, PairInfo] = pipeline.generic.registerPairs(AD, PairInfo);
-    %          [AD, Info] = pipeline.generic.subtractPairs(AD);
+    % Example: [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo);
+    %          [AD, Info] = imProc.sub.subtractPairs(AD);
 
     arguments
         AD

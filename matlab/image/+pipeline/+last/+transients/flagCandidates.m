@@ -12,7 +12,7 @@ function [AD, Info] = flagCandidates(AD, Args)
     %   4. Optionally, AstroDiff.calibrateTransients.
     %   Moved from pipeline.last.pipes.pipelineII (section 8).
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array, with the
-    %            candidates found (pipeline.generic.findCandidates) and
+    %            candidates found (imProc.sub.findCandidates) and
     %            matched (pipeline.last.transients.matchKnown).
     %          * ...,key,val,...
     %            'measureTransientsArgs' - A cell array of arguments to pass
@@ -31,7 +31,7 @@ function [AD, Info] = flagCandidates(AD, Args)
     %            .NCand - Number of candidates.
     %            .NPassing - Number of candidates with FLAGS_TRANSIENT 0.
     % Author : Dana Kovaleva (Dec 2026)
-    % Example: [AD, Info] = pipeline.generic.flagCandidates(AD);
+    % Example: [AD, Info] = pipeline.last.transients.flagCandidates(AD);
 
     arguments
         AD

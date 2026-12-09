@@ -16,7 +16,7 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     %      the header already has PT_SPEC. An image with PT_SPEC but without
     %      the 'KeyZP' keyword is calibrated again ('RecalibrateNoZP'), or
     %      left as is (the caller may then use PH_ZP, see the 'FallbackZP'
-    %      argument of pipeline.generic.registerPairs).
+    %      argument of imProc.sub.registerPairs).
     %   The function only reports: nothing is removed, and nothing is
     %   decided for the caller (see Info).
     %   Moved from pipeline.last.pipes.pipelineII (sections 6, New and Ref).
@@ -78,8 +78,8 @@ function [Result, PC, Info] = prepSubImage(Obj, Args)
     %            .HasZP - true if the header has the 'KeyZP' keyword at the end.
     %            .Msg - A string message.
     % Author : Dana Kovaleva (Nov 2026)
-    % Example: [New, PC_New, InfoN] = pipeline.generic.prepSubImage(New, 'populatePSFArgs', NewPopArgs);
-    %          [Ref, PC_Ref, InfoR] = pipeline.generic.prepSubImage(Ref, 'IsBackgroundSubtracted', true);
+    % Example: [New, PC_New, InfoN] = imProc.sub.prepSubImage(New, 'populatePSFArgs', NewPopArgs);
+    %          [Ref, PC_Ref, InfoR] = imProc.sub.prepSubImage(Ref, 'IsBackgroundSubtracted', true);
 
     arguments
         Obj AstroImage

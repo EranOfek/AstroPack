@@ -15,7 +15,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %   4. The overlap fraction: the fraction of the New pixels without the
     %      NaN bit in the registered Ref mask, over the whole New, and over
     %      the owned part of the pair (the OwnedBlocks of PairInfo, else
-    %      its OwnedBox, see pipeline.generic.makeDiffPairs).
+    %      its OwnedBox, see imProc.sub.makeDiffPairs).
     %   A pair is rejected, as in pipelineII, if its overlap fraction is
     %   below 'MinimumOverlapFraction' (over the owned part if known, which
     %   is the whole New for a New with one pair, as in pipelineII; else
@@ -26,7 +26,7 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %   registration and the overlap check).
     % Input  : - An AstroDiff object array of the pairs.
     %          - A PairInfo table, as returned by
-    %            pipeline.generic.makeDiffPairs, with the columns Keep and
+    %            imProc.sub.makeDiffPairs, with the columns Keep and
     %            iAD (the index of the kept pairs in the AstroDiff array).
     %            If empty, one row per pair is made. Default is table().
     %          * ...,key,val,...
@@ -65,8 +65,8 @@ function [AD, PairInfo] = registerPairs(AD, PairInfo, Args)
     %                   if NaN) is below 'MinimumOverlapFraction'.
     %            .HasPSF - true if both the New and Ref PSF are not empty.
     % Author : Dana Kovaleva (Nov 2026)
-    % Example: [AD, PairInfo] = pipeline.generic.makeDiffPairs(New, Ref, RefMap);
-    %          [AD, PairInfo] = pipeline.generic.registerPairs(AD, PairInfo);
+    % Example: [AD, PairInfo] = imProc.sub.makeDiffPairs(New, Ref, RefMap);
+    %          [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo);
 
     arguments
         AD

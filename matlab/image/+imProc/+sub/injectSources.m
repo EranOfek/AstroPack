@@ -1,21 +1,21 @@
 function [AD, Info] = injectSources(AD, InjCat, Args)
     % Inject artificial point sources into the New image of each (New, Ref) pair.
-    %   The sources of InjCat (from pipeline.generic.makeInjectionList) are
+    %   The sources of InjCat (from imProc.sub.makeInjectionList) are
     %   added to the New image of their pair: the New PSF, normalized to
     %   unit sum, shifted to the sub-pixel position and scaled by the flux
     %   (imUtil.art.createSourceCube, imUtil.art.addSources). With
     %   'AddNoise', the photon noise of each source is added to the image
     %   and its variance to the New Var image; by default the sources are
     %   noiseless.
-    %   To be called after the registration (pipeline.generic.registerPairs)
-    %   and before the subtraction (pipeline.generic.subtractPairs). The New
+    %   To be called after the registration (imProc.sub.registerPairs)
+    %   and before the subtraction (imProc.sub.subtractPairs). The New
     %   of each pair is changed in place; with 'CreateNewObj', the pairs
     %   and their New and Ref images are copied first, so the input pairs
     %   are not changed (to search the same pairs with and without the
     %   injected sources).
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array.
     %          - InjCat: a table with the columns iAD, X, Y and Flux (see
-    %            pipeline.generic.makeInjectionList).
+    %            imProc.sub.makeInjectionList).
     %          * ...,key,val,...
     %            'CreateNewObj' - Copy the pairs and their images before
     %                   injecting. Default is false.
@@ -33,10 +33,10 @@ function [AD, Info] = injectSources(AD, InjCat, Args)
     %            .NInjected - Number of sources injected.
     %            .FluxInjected - Total flux injected [New image units].
     % Author : Dana Kovaleva (Dec 2026)
-    % Example: InjCat = pipeline.generic.makeInjectionList(AD, PairInfo);
-    %          AD = pipeline.generic.injectSources(AD, InjCat);
+    % Example: InjCat = imProc.sub.makeInjectionList(AD, PairInfo);
+    %          AD = imProc.sub.injectSources(AD, InjCat);
     %          % keep the input pairs, inject into copies
-    %          ADinj = pipeline.generic.injectSources(AD, InjCat, 'CreateNewObj',true);
+    %          ADinj = imProc.sub.injectSources(AD, InjCat, 'CreateNewObj',true);
 
     arguments
         AD
