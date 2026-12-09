@@ -27,6 +27,10 @@ function fitGreatCircleArc(S)
            s.CrossSpread=std(crosstrack,'omitnan')*3600;
            % assign directions according to increasing or decreasing alongtrack
            s.Directions(q)=sign(alongtrack(2:2:end)-alongtrack(1:2:end-1));
+           for i=1:N
+               % set JDExtremes and AngSpeed
+               s.Streaklets(i).setAngSpeed(s.Directions(i))
+           end
        end
    end
 
