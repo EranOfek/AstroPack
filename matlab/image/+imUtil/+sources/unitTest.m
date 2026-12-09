@@ -184,6 +184,30 @@ function Result = unitTest
     if max(abs([R0.DX-R1.DX, R0.DY-R1.DY]))>1e-6
         error('Problem with imUtil.sources.psfPhotCube: 2D m-code and mex differ');
     end
+    % '1D'/'2D' with single input must match double input (#1537)
+    % blended pairs of stars ~2 FWHM apart, fit started between the stars
+    RngState = rng;
+    rng(1537);
+    Nsrc = 200;
+    P    = imUtil.kernel2.gauss(2.*ones(Nsrc,1), [21 21]);
+    Hc   = 11;
+    Th   = 2.*pi.*rand(Nsrc,1);
+    X1   = rand(Nsrc,1) - 0.5;
+    Y1   = rand(Nsrc,1) - 0.5;
+    X2   = X1 + 9.4.*cos(Th);
+    Y2   = Y1 + 9.4.*sin(Th);
+    Ps   = 500.*imUtil.trans.shift_fft(P,X1,Y1) + 250.*imUtil.trans.shift_fft(P,X2,Y2);
+    Ps   = Ps + randn(size(Ps)).*sqrt(1 + max(Ps,0));
+    rng(RngState);
+    Method = {'1D','2D'};
+    for Im=1:numel(Method)
+        Kv = {'Back',0, 'SN',30.*ones(Nsrc,1), 'Xinit',Hc+0.5.*(X1+X2), 'Yinit',Hc+0.5.*(Y1+Y2), 'PsfPhotMethod',Method{Im}};
+        Rd = imUtil.sources.psfPhotCube(Ps,         'PSF',P(:,:,1),         'Std',ones(Nsrc,1),         Kv{:});
+        Rs = imUtil.sources.psfPhotCube(single(Ps), 'PSF',single(P(:,:,1)), 'Std',single(ones(Nsrc,1)), Kv{:});
+        if max(hypot(double(Rs.DX)-Rd.DX, double(Rs.DY)-Rd.DY))>1e-3
+            error('Problem with imUtil.sources.psfPhotCube: %s single and double input differ', Method{Im});
+        end
+    end
 
 
     Image = randn(1600,1600,5);

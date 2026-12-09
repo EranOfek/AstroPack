@@ -482,6 +482,9 @@ function [StepX, StepY, AppFlux] = gradDescentPSF1D( ...
     Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, SmallStep, MaxStep, ShiftMethod, UseMex)
 
     Nim = numel(DX);
+    OutClass = class(DX);
+    [Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep] = localCastToDouble( ...
+        Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep);
     StepRef = SmallStep(1);
     VecD = [0; StepRef; 2 .* StepRef];
     H = VecD .^ [0 1 2];
@@ -573,8 +576,9 @@ function [StepX, StepY, AppFlux] = gradDescentPSF1D( ...
         ParY = ParY ./ Scale;
     end
 
-    StepX = localParabolaStep(ParX, MaxStep);
-    StepY = localParabolaStep(ParY, MaxStep);
+    StepX   = cast(localParabolaStep(ParX, MaxStep), OutClass);
+    StepY   = cast(localParabolaStep(ParY, MaxStep), OutClass);
+    AppFlux = cast(AppFlux, OutClass);
 end
 
 
@@ -582,6 +586,9 @@ function [StepX, StepY, AppFlux] = gradDescentPSF2D( ...
     Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, SmallStep, MaxStep, ShiftMethod, UseMex)
 
     Nim = numel(DX);
+    OutClass = class(DX);
+    [Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep] = localCastToDouble( ...
+        Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep);
 
     [F0, AppFlux] = internalCalcChi2( ...
         Cube, Std, PSF, DX, DY, VecXrel, VecYrel, FitRadius2, ShiftMethod, UseMex);
@@ -646,6 +653,27 @@ function [StepX, StepY, AppFlux] = gradDescentPSF2D( ...
             StepY(Iim) = Step(2);
         end
     end
+
+    StepX   = cast(StepX, OutClass);
+    StepY   = cast(StepY, OutClass);
+    AppFlux = cast(AppFlux, OutClass);
+end
+
+
+function [Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep] = localCastToDouble( ...
+    Cube, Std, PSF, DX, DY, VecXrel, VecYrel, SmallStep, MaxStep)
+    % Cast to double for the chi2 finite differences of '1D'/'2D': in single
+    % precision the rounding of chi2 is comparable to its change over
+    % SmallStep (#1537).
+    Cube      = double(Cube);
+    Std       = double(Std);
+    PSF       = double(PSF);
+    DX        = double(DX);
+    DY        = double(DY);
+    VecXrel   = double(VecXrel);
+    VecYrel   = double(VecYrel);
+    SmallStep = double(SmallStep);
+    MaxStep   = double(MaxStep);
 end
 
 
