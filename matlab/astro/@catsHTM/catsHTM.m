@@ -707,6 +707,42 @@ classdef catsHTM
             Data(I).RefLink = 'https://ui.adsabs.harvard.edu/abs/2023A%26A...674A...1G/abstract';
 
             I = I + 1;
+            Data(I).Status  = true;
+            Data(I).iscatsHTM  = true;
+            Data(I).Dir  = '/GAIA/DR4/';
+            Data(I).Name = 'GAIADR4';
+            Data(I).Desc = 'GAIA-DR4 catalog / gaia_source, 2.0B sources, all numeric columns (131), epoch J2017.5; source_id split into hi/lo 32-bit halves';
+            Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
+            Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
+
+            I = I + 1;
+            Data(I).Status  = true;
+            Data(I).iscatsHTM  = true;
+            Data(I).Dir  = '/GAIA/DR4_19/';
+            Data(I).Name = 'GAIADR419';   % no '_' in catalog names (the index name is the part before the first '_'), as GAIADR219
+            Data(I).Desc = 'GAIA-DR4 catalog / G<19 subset of GAIADR4 (574M sources, 131 columns)';
+            Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
+            Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
+
+            I = I + 1;
+            Data(I).Status  = true;
+            Data(I).iscatsHTM  = true;
+            Data(I).Dir  = '/GAIA/DR4slim/';
+            Data(I).Name = 'GAIADR4slim';
+            Data(I).Desc = 'GAIA-DR4 catalog / 16 columns of GAIADR4 (astrometry, G/BP/RP, ruwe, RV, source_id), all 2.0B sources';
+            Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
+            Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
+
+            I = I + 1;
+            Data(I).Status  = true;
+            Data(I).iscatsHTM  = true;
+            Data(I).Dir  = '/GAIA/DR4spec/';
+            Data(I).Name = 'GAIADR4spec';
+            Data(I).Desc = 'GAIA-DR4 catalog / low resolution XP spectra sampled at 336-1020 nm every 2 nm (GaiaXPy), G<16, 77M; same layout as GAIADR3spec except cols 3-6 (exact source_id in three 21-bit parts, G); FCONT (col 701) from GAIADR4 neighbors';
+            Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
+            Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
+
+            I = I + 1;
             Data(I).Status  = false;  % superseded by GALEXAIS (DR6Plus7); dir dropped from startup (Eran, 2026-05)
             Data(I).iscatsHTM  = true;
             Data(I).Dir  = '/GALEX/DR6Plus7Old/';
