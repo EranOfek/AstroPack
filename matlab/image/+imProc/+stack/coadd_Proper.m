@@ -14,6 +14,18 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
     %                   This function will be used if the Back property is
     %                   not populated, and also for background estimation of
     %                   the coadded image when 'AddBack' is true.
+    %            'HaloBack' - Lower the block background of the input
+    %                   images around the halos of bright stars, using
+    %                   imProc.background.haloBack, before the subtraction.
+    %                   Applied only to the images whose background is
+    %                   estimated here (Back not populated). Without it the
+    %                   block background follows the halos and the coadd is
+    %                   negative around bright stars (issue #1513).
+    %                   Default is false.
+    %            'haloBackArgs' - A cell array of additional arguments to
+    %                   pass to imProc.background.haloBack. The 'BackBlock'
+    %                   is taken from the 'Block' in 'BackArgs'.
+    %                   Default is {}.
     %            'ScalarVar' - Logical indicating if to replace the
     %                   variance image of each input image by a scalar
     %                   variance estimated from the mean variance over the
@@ -159,6 +171,8 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
         Args.BackArgs        = {};
         %Args.FinalBackArgs   = {'Method',@imUtil.background.modeVar_Hist};
         Args.backVarArgs     = {'Method',@imUtil.background.modeVar_Hist};
+        Args.HaloBack logical = false;   % halo-suppressed block background (issue #1513)
+        Args.haloBackArgs    = {};
         Args.ScalarVar       = true;
         Args.CCDSEC          = [];
         Args.ZP              = 'PH_ZP';  % if empty use equal flux matching
@@ -211,6 +225,16 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
         % Get background
         Flag = Obj.isemptyProperty('Back');
         Obj(Flag) = imProc.background.backVar(Obj(Flag), Args.BackArgs{:});
+        if Args.HaloBack && any(Flag)
+            % the block background without the halos of bright stars (issue #1513)
+            Iblock    = find(strcmpi(Args.BackArgs(1:2:end), 'Block'), 1, 'last');
+            if isempty(Iblock)
+                BackBlock = [];   % backVar default: a scalar background
+            else
+                BackBlock = Args.BackArgs{2*Iblock};
+            end
+            Obj(Flag) = imProc.background.haloBack(Obj(Flag), 'BackBlock',BackBlock, Args.haloBackArgs{:});
+        end
     
         [ImageCube, BackCube, VarCube, MaskCube] = imProc.image.images2cube(Obj, 'CCDSEC',Args.CCDSEC, 'DimIndex',DimIndex,...
                                                                                  'DataProp',{'ImageData','BackData', 'VarData', 'MaskData'},...
