@@ -18,7 +18,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     %         r = MAG_<x> - MAG_<ref> + 2.5*log10(FLUX_<x>/FLUX_<ref>)
     %     equals the correction applied to MAG_<x> (zero point, transmission and
     %     exposure time cancel), so every row of a catalog gives the same constant;
-    %     it is taken as the median of r over the rows where r is finite.
+    %     it is taken from the first row of the catalog where r is finite.
     %     MAG_<x> becomes MAG_<x> - constant + d(X,Y). The reference aperture, the
     %     errors and the fluxes are not changed; NaN magnitudes stay NaN.
     %     Whether a catalog is corrected is decided by its pipeline version only,
@@ -46,7 +46,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     %            ("corrected", "version" (not an affected version), "no version",
     %            "no surface", "no sources" (no row with a finite r), "empty",
     %            "no columns"), .Applied (the recovered constant [mag], NaN if not
-    %            found), .Nused (rows it was taken from).
+    %            found).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [CatP, HeadP] = pipeline.last.load.loadEpochCatMat(VisitDir);
     %          [CatP, Info] = pipeline.last.insertDB.util.correctAperCorr(CatP, HeadP);
@@ -70,7 +70,7 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
     if numel(Head) ~= Ncat
         error('correctAperCorr:size', 'Cat and Head must have the same number of elements (%d vs %d)', Ncat, numel(Head));
     end
-    Info = struct('Status', repmat("no columns", Ncat, Ntag), 'Applied', nan(Ncat, Ntag), 'Nused', zeros(Ncat, Ntag));
+    Info = struct('Status', repmat("no columns", Ncat, Ntag), 'Applied', nan(Ncat, Ntag));
 
     % pipeline version of every catalog: only the affected versions are corrected
     VerNum = @(V) V * [1e6; 1e3; 1];
@@ -143,10 +143,11 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
             Fx = A(:, Nc + Ntag + It);
             R  = Mx - M3 + 2.5 .* log10(Fx ./ F3);         % the same constant in every row of a catalog
             Use = Fx > 0 & F3 > 0 & isfinite(R);
-            Gu  = G(Use);
-            Nused   = accumarray(Gu, 1, [Ncat 1]);
-            Applied = accumarray(Gu, R(Use), [Ncat 1], @median, NaN);
-            Do      = Affected & HasCols & HasSurf & Nused > 0;
+            Iu  = find(Use);
+            [Gf, If] = unique(G(Iu), 'first');            % first finite row of every catalog (rows are grouped by catalog)
+            Applied = nan(Ncat, 1);
+            Applied(Gf) = R(Iu(If));
+            Do      = Affected & HasCols & HasSurf & isfinite(Applied);
 
             St = repmat("no sources", Ncat, 1);
             St(Nrow == 0) = "empty";
@@ -156,7 +157,6 @@ function [Cat, Info] = correctAperCorr(Cat, Head, Args)
             St(Do) = "corrected";
             Info.Status(:, It)  = St;
             Info.Applied(:, It) = Applied;
-            Info.Nused(:, It)   = Nused;
 
             Rows = Do(G);
             A(Rows, Nc + It) = Mx(Rows) - Applied(G(Rows)) + D(Rows);
