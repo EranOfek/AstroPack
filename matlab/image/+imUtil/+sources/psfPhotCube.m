@@ -72,9 +72,15 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     %            .Yinit - Yinit
     %            .Xcenter - Stamp X center.
     %            .Ycenter - Stamp Y center.
-    %            .ConvergeFlag - A vector of logicals (one per stamp)
+    %            .ConvergeFlag - A column vector of logicals (one per stamp)
     %                   indicating if the PSF fitting for the stamp
-    %                   converged.
+    %                   converged (at any iteration).
+    %            .ConvergeFlagIter - A matrix of logicals (MaxIter x stamps)
+    %                   with the convergence state after each iteration.
+    %                   If the iterations stopped early (all stamps
+    %                   converged), the remaining rows repeat the last state.
+    %            .NiterSrc - A column vector with the number of iterations
+    %                   used for each stamp.
     %            .Niter - Number of iterations used.
     %            .Mag   - Magnitude (luptitude).
     %            .ShiftedPSF - Shifted PSF stamps
@@ -143,6 +149,8 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
         Result.Xcenter      = [];
         Result.Ycenter      = [];
         Result.ConvergeFlag = [];
+        Result.ConvergeFlagIter = [];
+        Result.NiterSrc     = [];
         Result.Niter        = [];
         Result.ShiftedPSF   = [];
         Result.Back         = [];
@@ -165,6 +173,18 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
                                                         'MagType',Args.MagType,...
                                                         'Verbose',Args.Verbose,...
                                                         'UseMex',Args.UseMex);
+        % same convergence outputs as the new code
+        FlagIter = Result.ConvergeFlag > 0;
+        Nit      = Result.Niter;
+        if Nit >= 1 && Nit < size(FlagIter,1)
+            FlagIter(Nit+1:end,:) = repmat(FlagIter(Nit,:), size(FlagIter,1)-Nit, 1);
+        end
+        [IsConv, FirstConv]     = max(FlagIter, [], 1);
+        NiterSrc                = repmat(Nit, 1, size(FlagIter,2));
+        NiterSrc(IsConv)        = FirstConv(IsConv);
+        Result.ConvergeFlag     = any(FlagIter, 1).';
+        Result.ConvergeFlagIter = FlagIter;
+        Result.NiterSrc         = NiterSrc(:);
         return;
     end
 
@@ -244,6 +264,7 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
 
     Ind = 0;
     Active = true(1, Nim);
+    NiterSrc = zeros(1, Nim);
 
     while Ind < Args.MaxIter && any(Active)
         Ind = Ind + 1;
@@ -279,6 +300,7 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
         DX = DX + StepX;
         DY = DY + StepY;
 
+        NiterSrc(Active) = Ind;
         ConvergeFlag(Ind,:) = abs(StepX) < ConvThresh(:).' & abs(StepY) < ConvThresh(:).';
         Active = ~ConvergeFlag(Ind,:);
 
@@ -345,7 +367,13 @@ function [Result, CubePsfSub] = psfPhotCube(Cube, Args)
     Result.Yinit        = Args.Yinit(:);
     Result.Xcenter      = Xcenter;
     Result.Ycenter      = Ycenter;
-    Result.ConvergeFlag = ConvergeFlag;
+    % rows after an early stop repeat the last state
+    if Ind >= 1 && Ind < Args.MaxIter
+        ConvergeFlag(Ind+1:end,:) = repmat(ConvergeFlag(Ind,:), Args.MaxIter-Ind, 1);
+    end
+    Result.ConvergeFlag     = any(ConvergeFlag, 1).';
+    Result.ConvergeFlagIter = ConvergeFlag;
+    Result.NiterSrc         = NiterSrc(:);
     Result.Niter        = Ind;
     Result.ShiftedPSF   = ShiftedPSF;
     Result.Back         = Back;
