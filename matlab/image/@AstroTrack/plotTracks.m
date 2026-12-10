@@ -42,10 +42,13 @@ function plotTracks(StreakCluster,Args)
         % underlay shade of the track fit
         if Args.FitShade && N>1
             RAS=StreakCluster(j).RA;
-            DecS=StreakCluster(j).Dec;
             % vertical in Dec, should be perpendicular to the streak
+            DecS=StreakCluster(j).Dec;
+            CS=StreakCluster(j).CrossSpread/3600;
+            RAS=[RAS(1)-CS,RAS(2)+CS,RAS(2)+CS,RAS(1)-CS,];
+            DecS=[DecS(1)-CS,DecS(2)-CS,DecS(2)+CS,DecS(1)+CS,];
             if ~Args.HADecPlot && ~Args.DecTimePlot
-                % patch(,'FaceAlpha',0.5,'EdgeAlpha',0.5)
+                patch(RAS,DecS,0.6*[1 1 1],'FaceAlpha',0.5,'EdgeAlpha',0)
             end
         end
         % plot all tracklets of the track
