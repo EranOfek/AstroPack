@@ -8,6 +8,7 @@ function plotTracks(StreakCluster,Args)
         Args.HADecPlot=false;
         Args.TimeColor=false;
         Args.RedOrphans = true;
+        Args.FitShade = false;
     end
 
     Lon=35.0407331; % for Neot Smadar; consider changing
@@ -38,6 +39,16 @@ function plotTracks(StreakCluster,Args)
         if N==1
             orphans=orphans+1;
         end
+        % underlay shade of the track fit
+        if Args.FitShade && N>1
+            RAS=StreakCluster(j).RA;
+            DecS=StreakCluster(j).Dec;
+            % vertical in Dec, should be perpendicular to the streak
+            if ~Args.HADecPlot && ~Args.DecTimePlot
+                % patch(,'FaceAlpha',0.5,'EdgeAlpha',0.5)
+            end
+        end
+        % plot all tracklets of the track
         for k=1:N
             A=StreakCluster(j).Streaklets(k);
             if ~isempty(A.JDExtremes)
