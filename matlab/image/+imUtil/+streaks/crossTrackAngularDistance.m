@@ -1,4 +1,4 @@
-function [ct,at1,at2,ca] = crossTrackAngularDistance(RA,Dec,RAp,Decp)
+function [ct,ca,at1,at2] = crossTrackAngularDistance(RA,Dec,RAp,Decp)
 % compute the angular distances of the point(s) [Rap,Decp] from the unit great
 %  circle defined by the arc with extremes RA(1:2),Dec(1:2)
 % returns: ct - cross track distance (angle on the great circle
@@ -25,21 +25,30 @@ end
 
 % maybe this could be vectorized
 ct=NaN(size(RAp));
-at1=ct;
-at2=at1;
+dp=ct;
 for i=1:numel(RAp)
-    dp=vp(:,i)'*pole;
-    ct(i)=asin(dp);
-    pplane=vp(:,i)-dp*pole;
-    xp=pplane/sqrt(pplane'*pplane);
-    at1(i)=asin(cross(v(:,1),xp)'*pole);
-    at2(i)=asin(cross(v(:,2),xp)'*pole);
+    dp(i)=vp(:,i)'*pole;
+    ct(i)=asin(dp(i));
 end
 
-if numel(RAp)>=2
-    pp=cross(pole,polep);
-    ca=asin(sqrt(pp'*pp));
-else
-    ca=NaN;
+% compute only if required
+if nargout>1
+    if numel(RAp)>=2
+        pp=cross(pole,polep);
+        ca=asin(sqrt(pp'*pp));
+    else
+        ca=NaN;
+    end
+    
+    if nargout>3
+        at1=NaN(size(RAp));
+        at2=NaN(size(RAp));
+        for i=1:numel(RAp)
+            pplane=vp(:,i)-dp(i)*pole;
+            xp=pplane/sqrt(pplane'*pplane);
+            at1(i)=asin(cross(v(:,1),xp)'*pole);
+            at2(i)=asin(cross(v(:,2),xp)'*pole);
+        end
+    end
 end
 

@@ -12,7 +12,8 @@ arguments
     Dec  double
 end
 
-v=[cos(RA).*cos(Dec); sin(RA).*cos(Dec); sin(Dec)];
+cD=cos(Dec);
+v=[cos(RA).*cD; sin(RA).*cD; sin(Dec)];
 
 % pole vector
 c=cross(v(:,1),v(:,2));
