@@ -274,16 +274,23 @@ classdef FITS < handle
                    end
 
                    % look for history and comment keywords
+                   % The standard card "COMMENT text" holds the text from
+                   % column 9 (blanks are trimmed below). Cards in the
+                   % value form "COMMENT = 'text'", written by the mex
+                   % writers before issue #1386, were already read above as
+                   % a value (CONTINUE lines are joined below); if that
+                   % value is not a string, the comment part is the text.
                    if numel(Card) > 6
-                       if strcmpi(Card(1:7),'HISTORY')
-                           HeadCell{Ikey,1} = 'HISTORY';
-                           HeadCell{Ikey,2} = Card(KeyPos:end);
-                           HeadCell{Ikey,3} = '';
-                       end
-                       if strcmpi(Card(1:7),'COMMENT')
-                           HeadCell{Ikey,1} = 'COMMENT';
-                           HeadCell{Ikey,2} = Card(KeyPos+2:end);
-                           HeadCell{Ikey,3} = '';
+                       IsValueForm = LenCard >= 9 && Card(9)=='=' && (LenCard==9 || Card(10)==' ');
+                       if strcmpi(Card(1:7),'HISTORY') || strcmpi(Card(1:7),'COMMENT')
+                           HeadCell{Ikey,1} = upper(Card(1:7));
+                           if ~IsValueForm
+                               HeadCell{Ikey,2} = Card(KeyPos:end);
+                               HeadCell{Ikey,3} = '';
+                           elseif ~ischar(HeadCell{Ikey,2})
+                               HeadCell{Ikey,2} = HeadCell{Ikey,3};
+                               HeadCell{Ikey,3} = '';
+                           end
                        end
                    end
                    if numel(Card) > 7
@@ -1455,10 +1462,19 @@ classdef FITS < handle
             for Inl=1:1:Nline
                 if (~isempty(Header.(HeaderField){Inl,1}))
                     switch lower(Header.(HeaderField){Inl,1})
-                        case 'comment'
-                            matlab.io.fits.writeComment(Fptr,Header.(HeaderField){Inl,2});
-                        case 'history'
-                            matlab.io.fits.writeHistory(Fptr,Header.(HeaderField){Inl,2});
+                        case {'comment','history'}
+                            % empty text (blank or NaN) is skipped:
+                            % writeComment/writeHistory refuse it (#1386)
+                            Text = Header.(HeaderField){Inl,2};
+                            IsEmptyText = isempty(Text) || (ischar(Text) && all(isspace(Text))) || ...
+                                          (isnumeric(Text) && isscalar(Text) && isnan(Text));
+                            if ~IsEmptyText
+                                if strcmpi(Header.(HeaderField){Inl,1},'comment')
+                                    matlab.io.fits.writeComment(Fptr,Text);
+                                else
+                                    matlab.io.fits.writeHistory(Fptr,Text);
+                                end
+                            end
                         case {'extname', 'xtension'} % Na'ama, 20180905
                             % do nothing
                         case {'simple','bitpix','naxis','naxis1','naxis2','naxis3','naxis4'}
