@@ -155,6 +155,64 @@ void printValue(char* key, mxArray* valueElement, char* value, size_t valueSize)
 
 //===========================================================================    
 
+// Return "COMMENT " or "HISTORY " if key is one of these commentary keys
+// (case-insensitive, trailing blanks ignored), otherwise nullptr
+const char* commentaryKeyName(const char* key)
+{
+    static const char* names[] = {"COMMENT", "HISTORY"};
+    static const char* cardKeys[] = {"COMMENT ", "HISTORY "};
+    for (int n = 0; n < 2; ++n) {
+        size_t i = 0;
+        while (names[n][i] && key[i] && (key[i] == names[n][i] || key[i] == names[n][i] + ('a' - 'A')))
+            ++i;
+        if (names[n][i] == '\0') {
+            while (key[i] == ' ')
+                ++i;
+            if (key[i] == '\0')
+                return cardKeys[n];
+        }
+    }
+    return nullptr;
+}
+
+//===========================================================================
+
+// Add a COMMENT or HISTORY entry as commentary cards: "COMMENT text", with
+// no '=' and no quotes. The text is the value if it is a string, otherwise
+// the comment column. Long text is split over several cards, empty or blank
+// text writes no card. Before issue #1386 these entries were written as
+// quoted string values ("COMMENT = 'text'" plus CONTINUE cards).
+void addCommentaryCards(char* headerBuffer, size_t& bufferPos, const char* cardKey,
+                        const mxArray* valueElement, const char* comment)
+{
+    char* valueStr = nullptr;
+    const char* text = comment;
+    if (valueElement != nullptr && mxIsChar(valueElement) && !mxIsEmpty(valueElement)) {
+        valueStr = mxArrayToString(valueElement);
+        if (valueStr != nullptr)
+            text = valueStr;
+    }
+
+    // Ignore trailing blanks, so blank text writes nothing
+    size_t totalLength = strlen(text);
+    while (totalLength > 0 && text[totalLength - 1] == ' ')
+        --totalLength;
+
+    for (size_t offset = 0; offset < totalLength; offset += maxCommentLineSize) {
+        char card[cardSize + 1] = {'\0'};
+        size_t segSize = std::min(maxCommentLineSize, totalLength - offset);
+        memcpy(card, cardKey, 8);
+        memcpy(card + 8, text + offset, segSize);
+        card[8 + segSize] = '\0';
+        addCard(headerBuffer, bufferPos, card);
+    }
+
+    if (valueStr != nullptr)
+        mxFree(valueStr);
+}
+
+//===========================================================================
+
 // Fill FITS header buffer with all key/value/comment entries in cellArray
 void fillHeaderBufferFromCellArray(char* headerBuffer, size_t& bufferPos, const mxArray* cellArray) 
 {
@@ -185,8 +243,14 @@ void fillHeaderBufferFromCellArray(char* headerBuffer, size_t& bufferPos, const 
 
         //mexPrintf("key: %-8s  - comment: %s\n", key, comment);
         
+        // COMMENT and HISTORY: commentary cards, see addCommentaryCards
+        const char* cardKey = commentaryKeyName(key);
+        if (cardKey != nullptr) {
+            addCommentaryCards(headerBuffer, bufferPos, cardKey, valueElement, comment);
+        }
+
         // Key = Value
-        if (key[0] && (valueElement != nullptr)) {
+        else if (key[0] && (valueElement != nullptr)) {
 
             // Skip the omitted keys, they already appear in the fixed header we write
             if (isInList(key, omitted_keys_list))
