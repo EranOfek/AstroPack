@@ -4,7 +4,7 @@
 # Filename    : +on_demand/python_client/on_demand_client.py
 # Author      : Chen Tishler
 # Created     : 19/11/2026
-# Modified    : 19/11/2026
+# Modified    : 11/12/2026
 # Description : Single-file Python client for ON_DEMAND_PATH file-IPC (portal / LAST).
 #               Creates workdir + inbox trigger, polls .out.json and optional workdir status.
 # ***************************************************************************
@@ -91,11 +91,10 @@ def default_on_demand_root() -> Path:
 
 
 def allocate_request_id(seq: int | None = None) -> str:
-    """UTC HH-MM-SS-NNNN request id (SPEC §3)."""
+    """UTC YYYYMMDD-HH-MM-SS-<suffix> request id (SPEC §3). Suffix is random unless seq is given."""
     now = datetime.now(timezone.utc)
-    if seq is None:
-        seq = int(now.microsecond // 100) % 10000
-    return f"{now:%H-%M-%S}-{seq:04d}"
+    suffix = uuid.uuid4().hex[:8] if seq is None else f"{seq:04d}"
+    return f"{now:%Y%m%d-%H-%M-%S}-{suffix}"
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +307,7 @@ class OnDemandClient:
         inbox: Path | None = None,
     ) -> str:
         """
-        Atomically publish trigger JSON into inbox. Returns trigger_basename (e.g. HH-MM-SS-0001.json).
+        Atomically publish trigger JSON into inbox. Returns trigger_basename (<request_id>.json).
         Clears stale .out.json for that basename.
         """
         action = str(trigger.get("action") or "")
@@ -360,9 +359,8 @@ class OnDemandClient:
         work_folder, request_file = self.create_workdir(
             processing_type, work_request, request_id=request_id
         )
-        rid = str(work_request.get("request_id") or request_id)
-        if not rid:
-            rid = json.loads(request_file.read_text(encoding="utf-8"))["request_id"]
+        # create_workdir decides the id; request.json is the record of it
+        rid = str(json.loads(request_file.read_text(encoding="utf-8"))["request_id"])
         trigger = self.build_trigger(
             processing_type, rid, request_file, work_folder, timeout_sec=timeout_sec
         )

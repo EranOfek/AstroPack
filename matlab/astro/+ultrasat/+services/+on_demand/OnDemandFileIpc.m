@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.OnDemandFileIpc
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Modified    : 11/12/2026
 % Description : JsonFileIpc subclass with inbox claim/reclaim and work TTL.
 %==========================================================================
 
@@ -23,6 +23,7 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
     %          WorkRoot - .../<type>/work for TTL cleanup
     %          WorkRetentionDays - days; [] or <=0 = keep forever
     %          CleanupIntervalSec - maintenance tick interval
+    %          StateFileName - <type>/workers/<host>.json ([] = not written)
 
     properties (SetAccess = public)
         WorkerId (1,1) string = "worker"        % Claim suffix; unique per MATLAB process
@@ -30,10 +31,12 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
         WorkRoot (1,1) string = ""              % Root of dated work/ tree for TTL cleanup
         WorkRetentionDays = []                  % Delete ok/error workdirs after N days; [] = forever
         CleanupIntervalSec (1,1) double = 3600  % How often to run reclaim + work cleanup
+        StateFileName (1,1) string = ""         % Worker state file for monitoring
     end
 
     properties (Access = private)
         LastMaintenanceTime = tic();            % Timer for maintenance tick
+        LastStateTime = [];                     % Timer for the idle state file
     end
 
     methods
@@ -51,6 +54,7 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
                 Args.WorkRoot (1,1) string = ""
                 Args.WorkRetentionDays = []
                 Args.CleanupIntervalSec (1,1) double = 3600
+                Args.StateFileName (1,1) string = ""
             end
 
             Obj@ultrasat.services.common.JsonFileIpc( ...
@@ -70,6 +74,7 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
             Obj.WorkRoot = string(Args.WorkRoot);
             Obj.WorkRetentionDays = Args.WorkRetentionDays;
             Obj.CleanupIntervalSec = Args.CleanupIntervalSec;
+            Obj.StateFileName = Args.StateFileName;
 
             Obj.msgLog(LogLevel.Info, 'WorkerId: %s, ClaimTimeoutSec: %g', ...
                 Obj.WorkerId, Obj.ClaimTimeoutSec);
@@ -78,6 +83,9 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
         function tick(Obj)
             % Do one loop tick: maintenance, then parent poll/process/archive/watchdog.
             Obj.runMaintenanceIfDue();
+            if isempty(Obj.LastStateTime) || toc(Obj.LastStateTime) >= Obj.WatchdogInterval
+                Obj.writeState('idle');
+            end
             tick@ultrasat.services.common.JsonFileIpc(Obj);
         end
 
@@ -109,7 +117,10 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
                     sprintf('claimed trigger %s', Obj.originalTriggerBasename(ClaimedPath)), ...
                     'CorrId', char(Obj.WorkerId));
 
+                [RequestId, TimeoutSec] = Obj.triggerInfo(ClaimedPath);
+                Obj.writeState('busy', RequestId, TimeoutSec);
                 Obj.processJsonFile(ClaimedPath);
+                Obj.writeState('idle');
 
                 if ~Obj.moveOrDeleteProcessedFile(ClaimedPath)
                     Obj.AlreadyProcessedFiles(end + 1) = ClaimedPath;
@@ -169,6 +180,34 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
     end
 
     methods (Access = private)
+        function writeState(Obj, State, RequestId, TimeoutSec)
+            % Write the worker state file; a failure never stops the worker.
+            if strlength(Obj.StateFileName) == 0
+                return;
+            end
+            if nargin < 3, RequestId = ""; end
+            if nargin < 4, TimeoutSec = []; end
+            try
+                ultrasat.services.on_demand.writeWorkerState(Obj.StateFileName, State, ...
+                    'WorkerId', Obj.WorkerId, 'RequestId', RequestId, 'TimeoutSec', TimeoutSec);
+            catch Ex
+                Obj.msgLog(LogLevel.Warning, 'writeState: %s', Ex.message);
+            end
+            Obj.LastStateTime = tic();
+        end
+
+        function [RequestId, TimeoutSec] = triggerInfo(~, FileName)
+            % request_id and timeout_sec of a trigger file, empty when unreadable.
+            RequestId = "";
+            TimeoutSec = [];
+            try
+                S = jsondecode(fileread(FileName));
+                if isfield(S, 'request_id'), RequestId = string(S.request_id); end
+                if isfield(S, 'timeout_sec'), TimeoutSec = double(S.timeout_sec); end
+            catch
+            end
+        end
+
         function CorrId = corrIdFromInput(Obj, InputStruct)
             % corrIdFromInput Build correlation id action:request_id for chlog.
             CorrId = char(Obj.WorkerId);
@@ -206,6 +245,8 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
 
             try
                 movefile(ClaimingName, ClaimedName);
+                % A rename keeps the file time: the claim age must start now
+                java.io.File(ClaimedName).setLastModified(java.lang.System.currentTimeMillis());
                 ClaimedPath = ClaimedName;
             catch
                 try
@@ -244,22 +285,23 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
                 List = dir(fullfile(Obj.InputPath, '*.json'));
                 List = List(arrayfun(@(D) contains(D.name, '.claimed.'), List));
             end
-            Cutoff = now - (Obj.ClaimTimeoutSec / 86400);
-
             for K = 1:numel(List)
                 if List(K).isdir
                     continue;
                 end
-                if List(K).datenum > Cutoff
+                FileName = fullfile(List(K).folder, List(K).name);
+                % Never reclaim a job before its own timeout has passed
+                [~, TimeoutSec] = Obj.triggerInfo(FileName);
+                Limit = max([Obj.ClaimTimeoutSec, TimeoutSec(:)']);
+                if List(K).datenum > now - Limit / 86400
                     continue;
                 end
-                FileName = fullfile(List(K).folder, List(K).name);
                 Orig = Obj.originalTriggerBasename(FileName);
                 Target = fullfile(List(K).folder, Orig);
                 try
                     if isfile(Target)
                         Target = fullfile(List(K).folder, ...
-                            [erase(List(K).name, '.json'), '.retry.json']);
+                            [erase(Orig, '.json'), '.retry.json']);
                     end
                     movefile(FileName, Target, 'f');
                     Obj.msgLog(LogLevel.Warning, 'reclaimStaleClaims: %s -> %s', ...
@@ -299,8 +341,9 @@ classdef OnDemandFileIpc < ultrasat.services.common.JsonFileIpc
                 AgeDt = List(K).datenum;
                 if isfield(Status, 'completed_at') && ~isempty(Status.completed_at)
                     try
-                        AgeDt = datenum(datetime(Status.completed_at, ...
-                            'InputFormat', "yyyy-MM-dd'T'HH:mm:ss'Z'", 'TimeZone', 'UTC'));
+                        % Seconds resolution is enough; milliseconds are cut off
+                        AgeDt = datenum(datetime(extractBefore(string(Status.completed_at), 20), ...
+                            'InputFormat', "yyyy-MM-dd'T'HH:mm:ss"));
                     catch
                     end
                 end

@@ -54,7 +54,7 @@ ON_DEMAND_PATH/
     work/yyyy/mm/dd/
       <request_id>/           one folder per job
     processed/                archived triggers (platform)
-    forced_photometry.watchdog
+    workers/<host>.watchdog, <host>.json
   custom_coadd/
     inbox/
     work/yyyy/mm/dd/<request_id>/

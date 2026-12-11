@@ -30,12 +30,12 @@ $ON_DEMAND_PATH/
 │   ├── inbox/
 │   ├── processed/yyyy/mm/dd/
 │   ├── work/yyyy/mm/dd/<request_id>/
-│   └── forced_photometry.watchdog
+│   └── workers/<host>.watchdog, <host>.json
 └── custom_coadd/
     ├── inbox/
     ├── processed/yyyy/mm/dd/
     ├── work/yyyy/mm/dd/<request_id>/
-    └── custom_coadd.watchdog
+    └── workers/<host>.watchdog, <host>.json
 ```
 
 Example workdir (compare to GW experiment stages):

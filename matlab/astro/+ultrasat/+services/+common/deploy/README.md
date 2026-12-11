@@ -31,14 +31,18 @@ They have not run on a Linux server yet.
 - A request that hangs or crashes MATLAB stays in `input/` and is processed
   again after the restart. Remove the file by hand if a worker keeps restarting.
 
+The `on_demand` heartbeat is per host: `$ON_DEMAND_PATH/<type>/workers/<host>.watchdog`.
+
 ## First installation
 
 1. Check that MATLAB runs **without a login prompt** for the service user:
    `sudo -u soc -H /usr/local/MATLAB/R2025b/bin/matlab -batch "disp(1)"`.
    With interactive-only licensing the source mode does not work; `snr_calc` can
    use `RUN_MODE=compiled` (see `+snr_calc/scripts/compile_linux.sh`).
-2. Check out AstroPack and copy the data files (for `snr_calc` see
-   `+snr_calc/README.md`).
+2. Make one production clone of AstroPack per worker, at a tested tag (never the
+   development tree), and set its path in `/etc/ultrasat/matlab-<name>.env`:
+   `ASTROPACK_PATH=/data2/soc/matlab_services/<name>/AstroPack.git`.
+   Copy the data files (for `snr_calc` see `+snr_calc/README.md`).
 3. Settings:
    ```bash
    sudo mkdir -p /etc/ultrasat
@@ -79,7 +83,7 @@ file, and `SOC_USER` must be the user of the container.
 | follow a worker | `journalctl -u soc-slew-calc-matlab -f` |
 | watchdog decisions | `journalctl -u soc-matlab-watchdog` |
 | restart / stop | `sudo systemctl restart soc-slew-calc-matlab` / `stop` |
-| after `git pull` | `sudo systemctl restart <unit>` |
+| update a worker | `git -C <clone> fetch --tags && git -C <clone> checkout <tag>`, then `sudo systemctl restart <unit>` |
 | after a change of settings or of these files | `sudo ./install_services.sh <services>` |
 | remove | `sudo ./install_services.sh --remove slew_calc` |
 

@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.on_demand_service
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Modified    : 11/12/2026
 % Description : Long-running on-demand worker (ON_DEMAND_PATH, claim + IPC).
 %==========================================================================
 
@@ -44,7 +44,14 @@ function on_demand_service(Args)
     InputPath = fullfile(TypeRoot, 'inbox');
     ProcessedPath = fullfile(TypeRoot, 'processed');
     WorkRoot = fullfile(TypeRoot, 'work');
-    WatchdogFileName = fullfile(TypeRoot, [Cfg.Type, '.watchdog']);
+    % One heartbeat and one state file per host, so that a stuck worker is not
+    % hidden by a live one on another host
+    WorkersPath = fullfile(TypeRoot, 'workers');
+    if ~isfolder(WorkersPath)
+        mkdir(WorkersPath);
+    end
+    HostName = ultrasat.services.on_demand.onDemandHostName();
+    WatchdogFileName = fullfile(WorkersPath, [HostName, '.watchdog']);
 
     Callback = @(Input) wrapProcessRequest(Input, Cfg.WorkerId);
 
@@ -60,7 +67,8 @@ function on_demand_service(Args)
         'ClaimTimeoutSec', Cfg.ClaimTimeoutSec, ...
         'WorkRoot', WorkRoot, ...
         'WorkRetentionDays', Cfg.WorkRetentionDays, ...
-        'CleanupIntervalSec', Cfg.CleanupIntervalSec);
+        'CleanupIntervalSec', Cfg.CleanupIntervalSec, ...
+        'StateFileName', fullfile(WorkersPath, [HostName, '.json']));
 
     io.msgLog(LogLevel.Info, 'calling processLoop (DelaySec=%g)', Cfg.PollDelaySec);
     Ipc.processLoop('DelaySec', Cfg.PollDelaySec);

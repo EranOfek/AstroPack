@@ -118,7 +118,7 @@ generate() (
 
     if [ "$SERVICE" = "on_demand" ]; then
         require ON_DEMAND_PATH
-        WATCHDOG_FILE="$ON_DEMAND_PATH/$TYPE/$TYPE.watchdog"
+        WATCHDOG_FILE="$ON_DEMAND_PATH/$TYPE/workers/$(hostname -s).watchdog"
     else
         WATCHDOG_FILE="$SOC_PATH/runtime/exchange/$SERVICE/$SERVICE.watchdog"
     fi

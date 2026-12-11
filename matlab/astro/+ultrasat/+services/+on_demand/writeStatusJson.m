@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.writeStatusJson
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 01/12/2026
+% Modified    : 11/12/2026
 % Description : Create or merge workdir status.json (paths serialized for JSON).
 %==========================================================================
 
@@ -27,6 +27,12 @@ function StatusFile = writeStatusJson(WorkFolder, Patch)
             Status = jsondecode(fileread(StatusFile));
         catch
         end
+    end
+
+    % Record which host and which code ran the job
+    if isfield(Patch, 'state') && strcmp(Patch.state, 'running')
+        Patch.host = ultrasat.services.on_demand.onDemandHostName();
+        Patch.code_version = ultrasat.services.on_demand.onDemandCodeVersion();
     end
 
     Fn = fieldnames(Patch);

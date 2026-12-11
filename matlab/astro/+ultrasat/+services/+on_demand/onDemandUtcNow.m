@@ -8,5 +8,5 @@
 %==========================================================================
 
 function S = onDemandUtcNow()
-    S = char(datetime('now', 'TimeZone', 'UTC', 'Format', "yyyy-MM-dd'T'HH:mm:ss'Z'"));
+    S = char(datetime('now', 'TimeZone', 'UTC', 'Format', "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"));
 end

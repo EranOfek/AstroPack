@@ -3,7 +3,7 @@
 % Filename    : ultrasat.services.on_demand.loadWorkerConfig
 % Author      : Chen Tishler
 % Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Modified    : 11/12/2026
 % Description : Load on-demand worker configuration (defaults + optional JSON file).
 %==========================================================================
 
@@ -95,13 +95,7 @@ function Id = defaultWorkerId(Fallback)
         Id = sanitizeWorkerId(Id);
         return;
     end
-    Host = getenv('COMPUTERNAME');
-    if isempty(Host)
-        Host = getenv('HOSTNAME');
-    end
-    if isempty(Host)
-        Host = 'worker';
-    end
+    Host = ultrasat.services.on_demand.onDemandHostName();
     Pid = 0;
     try
         Pid = feature('getpid');

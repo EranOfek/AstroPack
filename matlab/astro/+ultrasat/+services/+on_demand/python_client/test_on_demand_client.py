@@ -4,7 +4,7 @@
 # Filename    : +on_demand/python_client/test_on_demand_client.py
 # Author      : Chen Tishler
 # Created     : 19/11/2026
-# Modified    : 19/11/2026
+# Modified    : 11/12/2026
 # Description : pytest for on_demand_client (no MATLAB required).
 # ***************************************************************************
 
@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from on_demand_client import OnDemandClient, JobHandle, local_path, matlab_path
+from on_demand_client import OnDemandClient, JobHandle, allocate_request_id, local_path, matlab_path
 
 
 def test_matlab_path_forward_slash(tmp_path: Path) -> None:
@@ -88,3 +88,30 @@ def test_submit_and_wait_with_mock_worker(tmp_path: Path) -> None:
     stop.set()
     assert result.status == "ok"
     assert isinstance(handle, JobHandle)
+
+
+def test_submit_without_request_id(tmp_path: Path) -> None:
+    client = OnDemandClient(on_demand_root=tmp_path, enable_chlog=False)
+    work = {"dry_run": True}
+    first = client.submit_job("forced_photometry", work)
+    second = client.submit_job("forced_photometry", work)
+
+    assert first.request_id != second.request_id
+    for handle in (first, second):
+        assert handle.work_folder.name == handle.request_id
+        assert handle.trigger_basename == f"{handle.request_id}.json"
+        trigger = client.inbox_dir("forced_photometry") / handle.trigger_basename
+        assert json.loads(trigger.read_text(encoding="utf-8"))["request_id"] == handle.request_id
+
+
+def test_request_id_argument_wins(tmp_path: Path) -> None:
+    client = OnDemandClient(on_demand_root=tmp_path, enable_chlog=False)
+    handle = client.submit_job("forced_photometry", {"request_id": "from-dict"}, request_id="from-arg")
+    assert handle.request_id == handle.work_folder.name == "from-arg"
+    assert handle.trigger_basename == "from-arg.json"
+
+
+def test_allocate_request_id_has_date_and_is_unique() -> None:
+    ids = {allocate_request_id() for _ in range(1000)}
+    assert len(ids) == 1000
+    assert all(len(i.split("-")[0]) == 8 for i in ids)

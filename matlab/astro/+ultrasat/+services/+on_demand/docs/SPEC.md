@@ -52,7 +52,7 @@ After the worker accepts the job it sets `"state": "running"`; on completion `"o
 
 ### 2.2 Trigger file (inbox)
 
-Filename: unique, stable; recommended `HH-MM-SS-<NNNN>.json` or `<request_id>.json` where `request_id` matches the workdir folder name.
+Filename: unique, stable; recommended `<request_id>.json` where `request_id` matches the workdir folder name.
 
 The trigger MUST include at least:
 
@@ -80,7 +80,7 @@ Write order: update `status.json` → write `result.json` (if any) → write `.o
 
 ## 3. Request identifiers
 
-Preferred: **`HH-MM-SS-<NNNN>`** (UTC) with 4-digit daily counter, unique under `work/yyyy/mm/dd/`.
+Preferred: **`YYYYMMDD-HH-MM-SS-<suffix>`** (UTC) with a random hex suffix, so that ids are unique across producers and days.
 
 Alternative: UUID v4 as `<request_id>` (allowed; producers must still use one folder per id).
 
@@ -291,7 +291,8 @@ Success minimum:
 
 - Treat `inbox/` as a **multi-writer** drop zone; validate JSON size and schema before heavy I/O.
 - Workers run with service account read/write on `ON_DEMAND_PATH` only (principle of least privilege).
-- Watchdog: touch `ROOT/<type>/<type>.watchdog` every N seconds while loop alive (same ops pattern as other SOC workers).
+- Watchdog: each worker writes `ROOT/<type>/workers/<host>.watchdog` (heartbeat) and `<host>.json` (state: idle or busy, current request, code commit) every N seconds while idle; not refreshed during a calculation.
+- A trigger may only point inside `<type>/work` of its own inbox.
 - Logging: worker logs local to host; not stored under workdir by default.
 - Optional ClickHouse: `ON_DEMAND_CHLOG=1` enables `io.chlog` in MATLAB (`openOnDemandChLogger`) and `chlog` in Python client (`../python_client/`). `CHLOG_CONFIG` for Python.
 
@@ -333,3 +334,5 @@ Success minimum:
 |------|--------|
 | 2026-11-19 | Initial spec: two types, inbox/work split, claim, TTL |
 | 2026-11-19 | MATLAB IPC + dry_run handlers |
+| 2026-12-11 | Request id includes the date and a random suffix |
+| 2026-12-11 | Per-host heartbeat and state files; claim age from claim time; path check; millisecond times, host and code commit in `status.json` |

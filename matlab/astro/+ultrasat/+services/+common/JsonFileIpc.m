@@ -77,6 +77,9 @@ classdef JsonFileIpc < Component
             else
                 Obj.ProcessedPath = fullfile(Obj.InputPath, 'processed');
             end
+            if ~isempty(Args.KeepProcessedFilesDays)
+                Obj.KeepProcessedFilesDays = Args.KeepProcessedFilesDays;
+            end
             if ~isempty(Args.Callback)
                 Obj.Callback = Args.Callback;
             end
