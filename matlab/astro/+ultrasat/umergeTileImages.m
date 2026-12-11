@@ -84,7 +84,7 @@ function MergedImage = umergeTileImages (Args)
     
     % output: a FITS image
     
-    OutFITSName = sprintf('%s%s%s','!',Args.OutDir,'/SimImage_merged.fits'); 
-    imUtil.util.fits.fitswrite(MergedImage',OutFITSName);   
+    OutFITSName = fullfile(Args.OutDir,'SimImage_merged.fits');
+    FITS.write(MergedImage', OutFITSName, 'DataType', 'single', 'OverWrite', true);
     
 end
