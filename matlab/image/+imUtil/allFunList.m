@@ -324,6 +324,5 @@
 %      imUtil.util.fit.linfit_sc - Linear fitting with weights and sigma clipping
 %       imUtil.util.fit.unitTest - Package Unit-Test
 %    imUtil.util.fits.allFunList - Functions and Classes list for the imUtil.util.fits package
-%     imUtil.util.fits.fitswrite - Write a FITS file with a single image in HDU=1
 %      imUtil.util.fits.unitTest - Package Unit-Test
  help imUtil.allFunList
