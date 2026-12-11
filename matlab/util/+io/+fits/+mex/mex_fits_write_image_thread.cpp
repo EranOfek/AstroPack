@@ -207,8 +207,9 @@ const char* commentaryKeyName(const char* key)
 // Add a COMMENT or HISTORY entry as commentary cards: "COMMENT text", with
 // no '=' and no quotes. The text is the value if it is a string, otherwise
 // the comment column. Long text is split over several cards, empty or blank
-// text writes no card. Before issue #1386 these entries were written as
-// quoted string values ("COMMENT = 'text'" plus CONTINUE cards).
+// text writes no card, nor do copies of the 2 standard "FITS format" lines.
+// Before issue #1386 these entries were written as quoted string values
+// ("COMMENT = 'text'" plus CONTINUE cards).
 void addCommentaryCards(char* headerBuffer, size_t& bufferPos, const char* cardKey,
                         const mxArray* valueElement, const char* comment)
 {
@@ -224,6 +225,22 @@ void addCommentaryCards(char* headerBuffer, size_t& bufferPos, const char* cardK
     size_t totalLength = strlen(text);
     while (totalLength > 0 && text[totalLength - 1] == ' ')
         --totalLength;
+
+    // Skip the 2 standard "FITS format" lines: this writer adds them itself,
+    // so copies from the input header would be written twice
+    static const char* standardText[] = {
+        "FITS (Flexible Image Transport System) format is defined in 'Astronomy",
+        "and Astrophysics', volume 376, page 359; bibcode: 2001A&A...376..359H"};
+    if (cardKey[0] == 'C') {
+        size_t lead = 0;
+        while (lead < totalLength && text[lead] == ' ')
+            ++lead;
+        for (int n = 0; n < 2; ++n) {
+            if (totalLength - lead == strlen(standardText[n]) &&
+                strncmp(text + lead, standardText[n], totalLength - lead) == 0)
+                totalLength = 0;
+        }
+    }
 
     for (size_t offset = 0; offset < totalLength; offset += maxCommentLineSize) {
         char card[cardSize + 1] = {'\0'};
