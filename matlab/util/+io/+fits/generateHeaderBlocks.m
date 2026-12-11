@@ -1,6 +1,8 @@
 function HeaderStr = generateHeaderBlocks(HeaderCell, DataClass, DataSize)
     % Given a 3 column cell array of an header, create a string containing
-    %       the entire FITS header blocks.
+    %       the entire FITS header blocks. COMMENT/HISTORY text is written
+    %       without quotes; long text and long string values continue on
+    %       further lines.
     % Input  : - A 3 columns cell array (3rd column ignored).
     % Output : - A string containing N*2880 bytes of the entire FITS header.
     % AUthor : Eran Ofek (Jan 2022)
@@ -15,87 +17,134 @@ function HeaderStr = generateHeaderBlocks(HeaderCell, DataClass, DataSize)
     BYTE_PER_BLOCK = 2880;
     CHAR_PER_LINE  = 80;
     KEY_LENGTH     = 8;
+    MAX_COMMENT_LENGTH = 72;   % text after "COMMENT " / "HISTORY "
+    MAX_STRING_LENGTH  = 67;   % piece of a continued string value
     
     % clean header
     
     Flag = all(cellfun(@isempty, HeaderCell(:,1:2)),2);
     HeaderCell = HeaderCell(~Flag,:);
     
-    [Nlines, Ncol] = size(HeaderCell);
- 
-    % number of blocks: +1 because need to add the END keyword
-    Nblocks = ceil((Nlines+1).*CHAR_PER_LINE./BYTE_PER_BLOCK);
-    % allocate blocks
-    %HeaderStr = blanks(Nblocks.*BYTE_PER_BLOCK);
-    HeaderStr = repmat(' ',[1 Nblocks.*BYTE_PER_BLOCK]);
-    
-    
-    I = 0;
-    for Iline=1:1:Nlines
+    Nlines = size(HeaderCell,1);
 
-        % position of the begining of the current line        
-        I = I + 1;
-        Location = (I - 1).*CHAR_PER_LINE + 1;
-        % write the keyword name
-        if isempty(HeaderCell{Iline,1})
-            HeaderCell{Iline,1} = ' ';
-        else
-            %HeaderStr(Location:1:(Location+KEY_LENGTH-1)) = pad(HeaderCell{Iline,1}, KEY_LENGTH, 'right');
-            HeaderStr(Location:1:(Location+numel(HeaderCell{Iline,1})-1)) = HeaderCell{Iline,1};
+    % Each row gives one or more 80-character lines: COMMENT/HISTORY text
+    % longer than 72 characters and string values longer than 68
+    % characters continue on further lines (issue #1386)
+    Lines = cell(Nlines,1);
+    for Iline=1:1:Nlines
+        Key   = HeaderCell{Iline,1};
+        Value = HeaderCell{Iline,2};
+        if isempty(Key)
+            Key = ' ';
         end
-        switch HeaderCell{Iline,1}
+        Line = repmat(' ',[1 CHAR_PER_LINE]);
+        Line(1:numel(Key)) = Key;
+        switch upper(Key)
             case {'COMMENT','HISTORY'}
-                HeaderStr(Location:(Location+6)) = HeaderCell{Iline,1};
-                StrLength = numel(HeaderCell{Iline,2});
-                HeaderStr((Location+8):(Location+9+StrLength)) = sprintf('''%s''',HeaderCell{Iline,2});
+                % "COMMENT text": no '=' and no quotes; empty text gives no line
+                if ischar(Value)
+                    Text = deblank(Value);
+                else
+                    Text = '';
+                end
+                Nseg = ceil(numel(Text)./MAX_COMMENT_LENGTH);
+                Lines{Iline} = repmat(' ',[Nseg CHAR_PER_LINE]);
+                for Iseg=1:1:Nseg
+                    Seg = Text(((Iseg-1).*MAX_COMMENT_LENGTH+1):min(Iseg.*MAX_COMMENT_LENGTH, numel(Text)));
+                    Lines{Iline}(Iseg,1:7) = upper(Key);
+                    Lines{Iline}(Iseg,9:(8+numel(Seg))) = Seg;
+                end
+
+            case 'END'
+                Lines{Iline} = Line;
 
             otherwise
-
-                HeaderStr((Location+KEY_LENGTH):1:(Location+KEY_LENGTH+1)) = '= ';
-                if ~isempty(HeaderCell{Iline,2})
-                    switch class(HeaderCell{Iline,2})
+                Line((KEY_LENGTH+1):1:(KEY_LENGTH+2)) = '= ';
+                Lines{Iline} = Line;
+                if ~isempty(Value)
+                    switch class(Value)
                         case 'logical'
                             % fixed value logical in char 30
-                            if HeaderCell{Iline,2}
+                            if Value
                                 Char = 'T';
                             else
                                 Char = 'F';
                             end
-                            HeaderStr(Location+29) = Char;
+                            Lines{Iline}(30) = Char;
                         case {'char'}
-                            LenStr = numel(HeaderCell{Iline,2});
-                            HeaderStr((Location+10) : (Location+11+LenStr)) = sprintf('''%s''',HeaderCell{Iline,2});
+                            Lines{Iline} = stringValueLines(Line, Value, MAX_STRING_LENGTH);
                         case {'int8','int16','int32','int64','uint8','uint16','uint32','uint64'}
                             % fixed value integer in chars 11 to 30
-                            HeaderStr((Location+10) : (Location+29)) = sprintf('%20d', HeaderCell{Iline,2});
+                            Lines{Iline}(11:30) = sprintf('%20d', Value);
                         case {'single','double'}
                             % search for integer values saves as real
-                            if abs(HeaderCell{Iline,2} - round(HeaderCell{Iline,2}))<(10.*eps)
+                            if abs(Value - round(Value))<(10.*eps)
                                 % assume value is an intefer
                                 % fixed value integer in chars 11 to 30
-                                HeaderStr((Location+10) : (Location+29)) = sprintf('%20d', HeaderCell{Iline,2});
+                                Lines{Iline}(11:30) = sprintf('%20d', Value);
                             else
                                 % fixed value read in chars 11 to 30
-                                if abs(HeaderCell{Iline,2})>1e7 || abs(HeaderCell{Iline,2})<1e-4
+                                if abs(Value)>1e7 || abs(Value)<1e-4
                                     % use exponebts
-                                    StrVal = sprintf('%16.13E',HeaderCell{Iline,2});
+                                    StrVal = sprintf('%16.13E',Value);
                                 else
                                     %  
-                                    StrVal = sprintf('%20.10f',HeaderCell{Iline,2});
+                                    StrVal = sprintf('%20.10f',Value);
                                 end
-                                HeaderStr((Location+10) : (Location+29)) = sprintf('%20s',StrVal);
-                                %pad(StrVal, 20, 'left');                                    
+                                Lines{Iline}(11:30) = sprintf('%20s',StrVal);
                             end
                     end
                 end
         end
     end
+    Lines = vertcat(Lines{:});
+
     % add the END keyword
-    if numel(HeaderCell{Nlines,1})==3 && strcmp(HeaderCell{Nlines,1}, 'END')
+    if Nlines>0 && strcmp(HeaderCell{Nlines,1}, 'END')
         % no need to add END keyword
     else
-        I        = I + 1;
-        Location = (I - 1).*CHAR_PER_LINE + 1;
-        HeaderStr(Location:(Location+2)) = 'END';
+        Lines = [Lines; ['END', repmat(' ',[1 CHAR_PER_LINE-3])]];
+    end
+
+    % pad with blanks to whole blocks
+    Nblocks   = ceil(size(Lines,1).*CHAR_PER_LINE./BYTE_PER_BLOCK);
+    HeaderStr = repmat(' ',[1 Nblocks.*BYTE_PER_BLOCK]);
+    Flat      = reshape(Lines.',1,[]);
+    HeaderStr(1:numel(Flat)) = Flat;
+end
+
+%--------------------------------------------------------------------------
+function Lines = stringValueLines(Line, Value, MaxLength)
+    % Lines of a string value: 'text' from char 11, quotes doubled. A value
+    % longer than MaxLength+1 characters is split into pieces of at most
+    % MaxLength characters ending with '&', continued on CONTINUE lines
+    % (HEASARC long-string convention); a doubled quote is never split.
+    Esc = strrep(Value, '''', '''''');
+    if numel(Esc) <= MaxLength+1
+        Line(11:(12+numel(Esc))) = ['''' Esc ''''];
+        Lines = Line;
+    else
+        % escaped length up to each original character
+        CumLen = cumsum(1 + (Value==''''));
+        Lines  = Line;
+        First  = 1;
+        Iseg   = 0;
+        while First <= numel(Value)
+            Iseg = Iseg + 1;
+            Base = 0;
+            if First > 1
+                Base = CumLen(First-1);
+            end
+            Last = find(CumLen - Base <= MaxLength, 1, 'last');
+            Seg  = strrep(Value(First:Last), '''', '''''');
+            if Last < numel(Value)
+                Seg = [Seg '&']; %#ok<AGROW>
+            end
+            if Iseg > 1
+                Lines(Iseg,:) = ['CONTINUE', repmat(' ',[1 size(Lines,2)-8])];
+            end
+            Lines(Iseg,11:(12+numel(Seg))) = ['''' Seg ''''];
+            First = Last + 1;
+        end
     end
 end
