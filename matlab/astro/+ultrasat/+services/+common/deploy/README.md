@@ -39,9 +39,12 @@ The `on_demand` heartbeat is per host: `$ON_DEMAND_PATH/<type>/workers/<host>.wa
    `sudo -u soc -H /usr/local/MATLAB/R2025b/bin/matlab -batch "disp(1)"`.
    With interactive-only licensing the source mode does not work; `snr_calc` can
    use `RUN_MODE=compiled` (see `+snr_calc/scripts/compile_linux.sh`).
-2. Make one production clone of AstroPack per worker, at a tested tag (never the
-   development tree), and set its path in `/etc/ultrasat/matlab-<name>.env`:
-   `ASTROPACK_PATH=/data2/soc/matlab_services/<name>/AstroPack.git`.
+2. Make **one production clone of AstroPack per host**, used by all its workers.
+   Never run them from a development tree.
+   ```bash
+   sudo -u soc git clone https://github.com/EranOfek/AstroPack.git /data2/soc/matlab_services/AstroPack.git
+   ```
+   Its path is `ASTROPACK_PATH` in `/etc/ultrasat/matlab.env` (step 3).
    Copy the data files (for `snr_calc` see `+snr_calc/README.md`).
 3. Settings:
    ```bash
@@ -75,6 +78,28 @@ MATLAB_RUNTIME=/usr/local/MATLAB/MATLAB_Runtime/R2025b
 With the web application in Docker, `SOC_PATH` must be the same as in its env
 file, and `SOC_USER` must be the user of the container.
 
+## Update the code
+
+All workers share one clone, so stop all of them, update, and start them again.
+Do not pull while a worker runs: it loads functions as it needs them and would
+mix old and new code.
+
+```bash
+UNITS="soc-slew-calc-matlab soc-too-planner-matlab soc-alerts-filter-matlab"   # those of this host
+CLONE=/data2/soc/matlab_services/AstroPack.git
+
+sudo -u soc git -C $CLONE log -1 --oneline      # note it, for a rollback
+sudo systemctl stop $UNITS
+sudo -u soc git -C $CLONE pull --ff-only
+sudo systemctl start $UNITS
+```
+
+The watchdog does not restart a stopped worker. Check with `./status_services.sh`
+and send a real request.
+
+Rollback: stop, `sudo -u soc git -C $CLONE checkout <commit>`, start. Before the
+next update run `sudo -u soc git -C $CLONE switch main`.
+
 ## Operation
 
 | Task | Command |
@@ -83,7 +108,7 @@ file, and `SOC_USER` must be the user of the container.
 | follow a worker | `journalctl -u soc-slew-calc-matlab -f` |
 | watchdog decisions | `journalctl -u soc-matlab-watchdog` |
 | restart / stop | `sudo systemctl restart soc-slew-calc-matlab` / `stop` |
-| update a worker | `git -C <clone> fetch --tags && git -C <clone> checkout <tag>`, then `sudo systemctl restart <unit>` |
+| update the code | see [Update the code](#update-the-code) |
 | after a change of settings or of these files | `sudo ./install_services.sh <services>` |
 | remove | `sudo ./install_services.sh --remove slew_calc` |
 
