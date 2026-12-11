@@ -1458,6 +1458,29 @@ classdef FITS < handle
             % @Todo: Check performance with big header (keys > 300)
             
             %t = tic;
+            % Standard lines that cfitsio writes by itself: the 2 "FITS
+            % format" lines (createImg, primary HDU only), and LONGSTRN with
+            % 4 lines (with the first long string value). Their copies in
+            % Header are not written, so a rewritten file does not collect
+            % more copies (#1386): the long-string note always (cfitsio adds
+            % it only if LONGSTRN is absent), the first 2 lines only if the
+            % HDU already holds them.
+            FitsDefText = {'FITS (Flexible Image Transport System) format is defined in ''Astronomy', ...
+                           'and Astrophysics'', volume 376, page 359; bibcode: 2001A&A...376..359H'};
+            LongStrText = {'This FITS file may contain long string keyword values that are', ...
+                           'continued over multiple keywords.  The HEASARC convention uses the &', ...
+                           'character at the end of each substring which is then continued', ...
+                           'on the next keyword which has the name CONTINUE.'};
+            Ncard   = matlab.io.fits.getHdrSpace(Fptr);
+            InHdu   = cell(1,Ncard);
+            for Icard=1:1:Ncard
+                Card = matlab.io.fits.readRecord(Fptr,Icard);
+                if numel(Card) > 8 && strcmp(Card(1:8),'COMMENT ')
+                    InHdu{Icard} = strtrim(Card(9:end));
+                end
+            end
+            SkipText = [LongStrText, FitsDefText(ismember(FitsDefText, InHdu(~cellfun(@isempty,InHdu))))];
+
             Nline = size(Header.(HeaderField),1);            
             for Inl=1:1:Nline
                 if (~isempty(Header.(HeaderField){Inl,1}))
@@ -1468,7 +1491,9 @@ classdef FITS < handle
                             Text = Header.(HeaderField){Inl,2};
                             IsEmptyText = isempty(Text) || (ischar(Text) && all(isspace(Text))) || ...
                                           (isnumeric(Text) && isscalar(Text) && isnan(Text));
-                            if ~IsEmptyText
+                            IsStandard  = ischar(Text) && strcmpi(Header.(HeaderField){Inl,1},'comment') && ...
+                                          any(strcmp(strtrim(Text), SkipText));
+                            if ~IsEmptyText && ~IsStandard
                                 if strcmpi(Header.(HeaderField){Inl,1},'comment')
                                     matlab.io.fits.writeComment(Fptr,Text);
                                 else
@@ -1477,6 +1502,9 @@ classdef FITS < handle
                             end
                         case {'extname', 'xtension'} % Na'ama, 20180905
                             % do nothing
+                        case 'longstrn'
+                            % do nothing - written by cfitsio with the
+                            % first long string value (see above)
                         case {'simple','bitpix','naxis','naxis1','naxis2','naxis3','naxis4'}
                             % do nothing - these keywords are written by
                             % the FITS creator
