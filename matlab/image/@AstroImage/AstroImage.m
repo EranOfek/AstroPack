@@ -2342,7 +2342,9 @@ classdef AstroImage < Component
             %          - Rounded X coordinates, or indices/flags of image positions
             %            to return.
             %          - Rounded Y coordinates. If empty, then assume 'X' is
-            %            indices or flags. Default is [].
+            %            indices (one value per index; NaN for an index that
+            %            is not an integer in the image) or logical flags
+            %            (one value per true flag). Default is [].
             %          * ...,key,val,...
             %            'DataProp' - Cell of image data properties for which to
             %                   return values. Default is 
@@ -2353,8 +2355,9 @@ classdef AstroImage < Component
             %                   Default is false.
             % Output : * Vector of values at requested image positions.
             %            Output argument per each 'DataProp' element.
-            %            If pixel position is out of image bounds than
-            %            return [] (or NaN).
+            %            NaN for positions out of image bounds.
+            %            A property with a single value returns that value;
+            %            an empty property returns [] (NaN if ReturnNaN).
             % Author : Eran Ofek (May 2021)
             % Example: AI = AstroImage({rand(100,80)});
             %          [V1] = getImageVal(AI,2,2)
@@ -2380,7 +2383,14 @@ classdef AstroImage < Component
             [SizeY, SizeX] = Obj.sizeImage;
             
             if isempty(Y)
-                Ind = X;
+                % indices or flags of image positions
+                if islogical(X)
+                    X = find(X);
+                end
+                X       = X(:);
+                FlagOut = X>=1 & X<=SizeY.*SizeX & X==round(X);  % false for NaN
+                Ind     = X(FlagOut);
+                Nfull   = numel(X);
             else
                 FlagOut = ~(X<1 | Y<1 | X>SizeX | Y>SizeY | isnan(X) | isnan(Y));
                 XNN = X(FlagOut);
@@ -2403,12 +2413,10 @@ classdef AstroImage < Component
                 elseif numel(Obj.(Args.DataProp{Iarg}))==1
                     varargout{Iarg} = Obj.(Args.DataProp{Iarg})(1);
                 else
-                    if isnan(Ind)
-                        varargout{Iarg} = [];
-                    else
-                        varargout{Iarg} = nan(Nfull,1);
-                        varargout{Iarg}(FlagOut) = Obj.(Args.DataProp{Iarg})(Ind);
-                    end
+                    % NaN for positions outside the image (Ind holds only
+                    % the positions inside it)
+                    varargout{Iarg} = nan(Nfull,1);
+                    varargout{Iarg}(FlagOut) = Obj.(Args.DataProp{Iarg})(Ind);
                 end
                 if Args.ReturnNaN && isempty(varargout{Iarg})
                     varargout{Iarg} = NaN;
