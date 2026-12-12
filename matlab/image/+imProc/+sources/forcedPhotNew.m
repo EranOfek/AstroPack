@@ -374,11 +374,12 @@ function [Result] = forcedPhotNew(Obj, Args)
             FlagIn  = Xpos>Args.MinEdgeDist & Xpos<(Nx-Args.MinEdgeDist) & Ypos>Args.MinEdgeDist & Ypos<(Ny-Args.MinEdgeDist);        
     
     
-            if any(FlagIn) && ~isempty(Obj(Iobj).Mask)
-                FlagsXY  = nan(Nsrc,1);
-                FlagsXY(FlagIn)  = bitwise_cutouts(Obj(Iobj).MaskData, [Xpos(FlagIn),Ypos(FlagIn)], 'or', 'HalfSize',Args.FlagsHalfSize);
-            else
-                FlagsXY  = nan(Nsrc, 1);
+            % mask bits for every position inside the image (the cutouts are
+            % padded with 0 beyond the edge); NaN outside the image
+            InImage  = Xpos>=0.5 & Xpos<(Nx+0.5) & Ypos>=0.5 & Ypos<(Ny+0.5);
+            FlagsXY  = nan(numel(Xpos), 1);
+            if any(InImage) && ~isempty(Obj(Iobj).Mask)
+                FlagsXY(InImage) = bitwise_cutouts(Obj(Iobj).MaskData, [Xpos(InImage),Ypos(InImage)], 'or', 'HalfSize',Args.FlagsHalfSize);
             end
     
             NsrcAll = Nsrc + Nadd;
