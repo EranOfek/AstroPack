@@ -30,6 +30,9 @@ function [Result] = forcedPhotNew(Obj, Args)
         Args.ImageProp               = 'ImageData';
         Args.UseBack logical         = false;
 
+        % ColCell: FLUX_APER, FLUXERR_APER, MAG_APER, MAGERR_APER, APER_AREA
+        % give one column per radius in AperRadius (NAME_1, NAME_2, ...);
+        % NAME_n gives radius n only.
         Args.ColCell                 = {'JD', 'XPEAK','YPEAK','BACK_IM','VAR_IM',...           
                                               'X1', 'Y1',...
                                               'X2','Y2','XY',...
@@ -288,8 +291,20 @@ function [Result] = forcedPhotNew(Obj, Args)
             % background
             if Args.UseBack
                 % use existing background/var from AstroImage
+                if isempty(Obj(Iobj).Back) || isempty(Obj(Iobj).Var)
+                    error('forcedPhotNew: UseBack=true needs the Back and Var images (run imProc.background.background first)');
+                end
+                % a scalar is used as is; an image is cut into stamps at the
+                % same positions as the image stamps (psfPhotCube needs a
+                % scalar, one value per stamp, or a cube of the stamp size)
                 Back = Obj(Iobj).Back;
                 Std  = sqrt(Obj(Iobj).Var);
+                if ~isscalar(Back)
+                    Back = imUtil.cut.image2cutouts(Back, XI, YI, HalfSizePSF);
+                end
+                if ~isscalar(Std)
+                    Std  = imUtil.cut.image2cutouts(Std, XI, YI, HalfSizePSF);
+                end
             else
                 % calculate background from annulus in stamps
                 [Back, Std] = imUtil.sources.backgroundCube(Cube, 'AnnulusRad',Args.AnnulusRad, Args.backgroundCubeArgs{:});
@@ -367,7 +382,52 @@ function [Result] = forcedPhotNew(Obj, Args)
             K = 0;
             for Icol=1:1:Ncol
                 K = K + 1;
-                ColCellOut{K} = Args.ColCell{Icol};
+                ColCellOut{K}  = Args.ColCell{Icol};
+                ColUnitsOut{K} = Args.ColUnits{Icol};
+                % aperture columns: NAME_n is radius n of Args.AperRadius, a
+                % plain NAME expands to all radii (NAME_1..NAME_Naper)
+                AperBase = regexprep(Args.ColCell{Icol}, '_\d+$', '');
+                AperNum  = regexp(Args.ColCell{Icol}, '_(\d+)$', 'tokens', 'once');   % {} if no radius number
+                if any(strcmp(AperBase, {'FLUX_APER','FLUXERR_APER','MAG_APER','MAGERR_APER','APER_AREA'}))
+                    switch AperBase
+                        case 'FLUX_APER'
+                            AperVal = Aper.AperPhot;
+                        case 'APER_AREA'
+                            AperVal = Aper.AperArea;
+                        case 'FLUXERR_APER'
+                            if isempty(FluxErrRelAper)
+                                FluxErrRelAper = i_fluxErrRelAper(Aper);
+                            end
+                            AperVal = FluxErrRelAper;
+                        case 'MAG_APER'
+                            if strcmp(Args.MagType, 'mag')
+                                AperVal = convert.magnitude(Aper.AperPhot, 10.^(0.4.*Args.ZP));
+                            else
+                                AperVal = convert.luptitude(Aper.AperPhot, 10.^(0.4.*Args.ZP));
+                            end
+                        case 'MAGERR_APER'
+                            if isempty(FluxErrRelAper)
+                                FluxErrRelAper = i_fluxErrRelAper(Aper);
+                            end
+                            AperVal = 1.086.*FluxErrRelAper;
+                            if strcmp(Args.MagType, 'mag')
+                                % MAG_APER is NaN for non-positive flux - the
+                                % error is divided by it, so it must follow.
+                                AperVal(~(Aper.AperPhot>0)) = NaN;
+                            end
+                    end
+                    if isempty(AperNum)   % no radius number: all radii
+                        Data(:,K:K+Naper-1) = AperVal;
+                        ColCellOut(K:K+Naper-1)  = sprintf_cell(AperBase, 1:Naper);
+                        ColUnitsOut(K:K+Naper-1) = Args.ColUnits(Icol);
+                        K = K + Naper - 1;
+                    else
+                        Iaper = str2double(AperNum{1});
+                        if Iaper>=1 && Iaper<=Naper
+                            Data(:,K) = AperVal(:,Iaper);
+                        end   % a radius number beyond AperRadius stays NaN
+                    end
+                else
                 switch Args.ColCell{Icol}
                     case 'X'
                         Data(:,K) = Xpos;
@@ -416,105 +476,17 @@ function [Result] = forcedPhotNew(Obj, Args)
                     case 'CHI2DOF'
                         Data(:,K) = ResultPSF.Chi2./ResultPSF.Dof;
     
-                    case 'FLUX_APER_1'
-                        Data(:,K) = Aper.AperPhot(:,1);
-                        %Data(:,K:K+Naper-1) = Aper.AperPhot;
-                        %[ColCellOut(K:K+Naper-1)] = deal(sprintf_cell('FLUX_APER',(1:1:Naper)));
-                        %K = K + Naper - 1;
-                    case 'FLUX_APER_2'
-                        Data(:,K) = Aper.AperPhot(:,2);
-                    case 'FLUX_APER_3'
-                        Data(:,K) = Aper.AperPhot(:,3);
-    
-                    case 'FLUXERR_APER_1'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        Data(:,K) = FluxErrRelAper(:,1);
-                        %Data(:,K:K+Naper-1) = sqrt(Aper.AperPhotErr.^2 + (Aper.AnnulusStd./sqrt(Aper.AnnulusBackArea)).^2);
-                        %[ColCellOut(K:K+Naper-1)] = deal(sprintf_cell('FLUXERR_APER',(1:1:Naper)));
-                        %K = K + Naper - 1;
-                    case 'FLUXERR_APER_2'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        Data(:,K) = FluxErrRelAper(:,2);
-                    case 'FLUXERR_APER_3'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        Data(:,K) = FluxErrRelAper(:,3);
-                    case 'MAG_APER_1'
-                        if strcmp(Args.MagType, 'mag')
-                            Data(:,K) = convert.magnitude(Aper.AperPhot(:,1), 10.^(0.4.*Args.ZP));
-                        else
-                            Data(:,K) = convert.luptitude(Aper.AperPhot(:,1), 10.^(0.4.*Args.ZP));
-                        end
-                        %Data(:,K:K+Naper-1) = convert.luptitude(Aper.AperPhot, 10.^(0.4.*Args.ZP));
-                        %[ColCellOut(K:K+Naper-1)] = deal(sprintf_cell('MAG_APER',(1:1:Naper)));
-                        %K = K + Naper - 1;
-                    case 'MAG_APER_2'
-                        if strcmp(Args.MagType, 'mag')
-                            Data(:,K) = convert.magnitude(Aper.AperPhot(:,2), 10.^(0.4.*Args.ZP));
-                        else
-                            Data(:,K) = convert.luptitude(Aper.AperPhot(:,2), 10.^(0.4.*Args.ZP));
-                        end
-                    case 'MAG_APER_3'
-                        if strcmp(Args.MagType, 'mag')
-                            Data(:,K) = convert.magnitude(Aper.AperPhot(:,3), 10.^(0.4.*Args.ZP));
-                        else
-                            Data(:,K) = convert.luptitude(Aper.AperPhot(:,3), 10.^(0.4.*Args.ZP));
-                        end
-                    case 'MAGERR_APER_1'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        MagErrAper = 1.086.*FluxErrRelAper(:,1);
-                        if strcmp(Args.MagType, 'mag')
-                            % MAG_APER_1 is NaN for non-positive flux - the
-                            % error is divided by it, so it must follow.
-                            MagErrAper(~(Aper.AperPhot(:,1)>0)) = NaN;
-                        end
-                        Data(:,K) = MagErrAper;
-                        %Data(:,K:K+Naper-1) = 1.086.*sqrt(Aper.AperPhotErr.^2 + (Aper.AnnulusStd./sqrt(Aper.AnnulusBackArea)).^2)./Aper.AperPhot;
-                        %[ColCellOut(K:K+Naper-1)] = deal(sprintf_cell('MAGERR_APER',(1:1:Naper)));
-                        %K = K + Naper - 1;
-                    case 'MAGERR_APER_2'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        MagErrAper = 1.086.*FluxErrRelAper(:,2);
-                        if strcmp(Args.MagType, 'mag')
-                            % MAG_APER_2 is NaN for non-positive flux - the
-                            % error is divided by it, so it must follow.
-                            MagErrAper(~(Aper.AperPhot(:,2)>0)) = NaN;
-                        end
-                        Data(:,K) = MagErrAper;
-                    case 'MAGERR_APER_3'
-                        if isempty(FluxErrRelAper)
-                            FluxErrRelAper = i_fluxErrRelAper(Aper);
-                        end
-                        MagErrAper = 1.086.*FluxErrRelAper(:,3);
-                        if strcmp(Args.MagType, 'mag')
-                            % MAG_APER_3 is NaN for non-positive flux - the
-                            % error is divided by it, so it must follow.
-                            MagErrAper(~(Aper.AperPhot(:,3)>0)) = NaN;
-                        end
-                        Data(:,K) = MagErrAper;    
-                    case 'APER_AREA_1'
-                        Data(:,K) = Aper.AperArea(:,1);
-                        %Data(:,K:K+Naper-1) = Aper.AperArea;
-                        %[ColCellOut(K:K+Naper-1)] = deal(sprintf_cell('APER_AREA',(1:1:Naper)));
-                        %K = K + Naper - 1;
-                    case 'APER_AREA_2'
-                        Data(:,K) = Aper.AperArea(:,2);
-                    case 'APER_AREA_3'
-                        Data(:,K) = Aper.AperArea(:,3);
                         
                     case 'BACK_IM'
-                        Data(:,K) = Obj(Iobj).getImageVal(round(Xpos), round(Ypos), 'DataProp',{'Back'});
-                    case 'VAR_IM'  
-                        Data(:,K) = Obj(Iobj).getImageVal(round(Xpos), round(Ypos), 'DataProp',{'Var'});
+                        % NaN when the image has no background image
+                        if ~isempty(Obj(Iobj).Back)
+                            Data(:,K) = Obj(Iobj).getImageVal(round(Xpos), round(Ypos), 'DataProp',{'Back'});
+                        end
+                    case 'VAR_IM'
+                        % NaN when the image has no variance image
+                        if ~isempty(Obj(Iobj).Var)
+                            Data(:,K) = Obj(Iobj).getImageVal(round(Xpos), round(Ypos), 'DataProp',{'Var'});
+                        end
                     case 'BACK_ANNULUS'
                         Data(:,K) = Aper.AnnulusBack;
                     case 'BACKMAG_ANNULUS'
@@ -537,7 +509,10 @@ function [Result] = forcedPhotNew(Obj, Args)
     
                     case 'FLUX_XYPEAK'
                         % flux at XPEAK, YPEAK
-                        Data(:,K) = imUtil.image.getValPos(Obj(Iobj).(Args.ImageProp).Data - Obj(Iobj).BackData.Data, XI, YI);
+                        % NaN when the image has no background image
+                        if ~isempty(Obj(Iobj).Back)
+                            Data(:,K) = imUtil.image.getValPos(Obj(Iobj).(Args.ImageProp).Data - Obj(Iobj).BackData.Data, XI, YI);
+                        end
     
                     otherwise
                         % attempt to read value from header
@@ -554,6 +529,7 @@ function [Result] = forcedPhotNew(Obj, Args)
                         end
     
                 end % switch Args.ColCell{Icol}
+                end % if aperture column
             end %for Icol=1:1:Ncol
     
             switch lower(Args.OutputType)
@@ -575,24 +551,26 @@ function [Result] = forcedPhotNew(Obj, Args)
                         %Result(Iobj) = Out;
                         Result(Iobj).Catalog = Data;
                         Result(Iobj).ColNames = ColCellOut;
-                        Resuly(Iobj).ColUnits = ColUnitsOut;
+                        Result(Iobj).ColUnits = ColUnitsOut;
                     end
                 case 'table'
                     if Iobj==1
-                        Result = array2table(Data, 'VariableNames',Args.ColCell, 'VariableUnits',Args.ColUnits);
+                        % units set afterwards: array2table has no VariableUnits option in R2020b
+                        Result = array2table(Data, 'VariableNames',ColCellOut);
+                        Result.Properties.VariableUnits = ColUnitsOut;
                     else
-                        Result = [Result; array2table(Data)];
+                        Result = [Result; array2table(Data, 'VariableNames',ColCellOut)];
                     end
                 case 'matchedsources'
                     if Iobj==1
                         Result = MatchedSources;
-                        for Icol=1:1:Ncol
-                            Result.Data.(Args.ColCell{Icol}) = nan(Nobj, NsrcAll);
+                        for Icol=1:1:NcolOut
+                            Result.Data.(ColCellOut{Icol}) = nan(Nobj, NsrcAll);
                         end
                     end
                     % table2struct / scalar do not do the work
-                    for Icol=1:1:Ncol
-                        Result.Data.(Args.ColCell{Icol})(Iobj,:) = Data(:,Icol).';
+                    for Icol=1:1:NcolOut
+                        Result.Data.(ColCellOut{Icol})(Iobj,:) = Data(:,Icol).';
                     end
                     
                     Result.JD(Iobj) = Obj(Iobj).HeaderData.julday();
