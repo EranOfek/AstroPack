@@ -9,8 +9,8 @@
 // - Xin/Yin can be vectors OR meshgrid matrices (rectilinear: Xin first row, Yin first col).
 // - If Xout is 1xM and Yout is Nx1 -> output is N x M.
 // - Else Xout and Yout must be the same size -> output that size.
-// - No extrapolation required; BUT we guard: if query is out-of-bounds -> output 0 (or NaN for float).
-//   (You can change this behavior easily.)
+// - No extrapolation: a query outside the grid (or a NaN query) -> NaN for single/double Z,
+//   0 for integer Z (as interp2 returns NaN, which integers cannot hold).
 //
 // Types:
 // - Z can be any real numeric class: double, single, int8/16/32/64, uint8/16/32/64.
@@ -67,8 +67,9 @@ template<typename T>
 static inline mwIndex findIntervalBinary(const AxisView<T>& a, bool inc, T x) {
     const T a0 = a.at(0);
     const T aN = a.at((mwIndex)a.n - 1);
-    if (inc) { if (x < a0 || x > aN) return (mwIndex)-1; }
-    else     { if (x > a0 || x < aN) return (mwIndex)-1; }
+    // written as negations so that a NaN query is out of bounds as well
+    if (inc) { if (!(x >= a0 && x <= aN)) return (mwIndex)-1; }
+    else     { if (!(x <= a0 && x >= aN)) return (mwIndex)-1; }
 
     mwIndex lo = 0, hi = (mwIndex)a.n - 1;
     while (hi - lo > 1) {
@@ -90,10 +91,12 @@ static inline mwIndex nearestIndex(const AxisView<T>& a, bool inc, T x, bool& oo
     T v0 = a.at(i);
     T v1 = a.at(i + 1);
 
-    // choose nearer; ties go "up" (matches typical nearest behavior)
+    // choose nearer; a tie goes to the larger coordinate, as in interp2
+    // (on an increasing axis that is i+1, on a decreasing axis it is i)
     T d0 = (T)std::abs((double)(x - v0));
     T d1 = (T)std::abs((double)(v1 - x));
-    return (d1 <= d0) ? (i + 1) : i;
+    if (inc) return (d1 <= d0) ? (i + 1) : i;
+    return (d1 < d0) ? (i + 1) : i;
 }
 
 static inline mwIndex clampIndex(mwIndex v, mwIndex lo, mwIndex hi) {
@@ -190,12 +193,12 @@ static void runNearestAnyType(
         for (mwIndex jj=0;jj<(mwIndex)M;++jj){ \
             const mwIndex base = jj*(mwIndex)outM; \
             if (xOOB[jj]) { \
-                for (mwIndex ii=0;ii<(mwIndex)N;++ii) Out[base+ii] = (TZ)0; \
+                for (mwIndex ii=0;ii<(mwIndex)N;++ii) Out[base+ii] = oobFill<TZ>(); \
                 continue; \
             } \
             mwIndex ix = Ix[jj]; \
             for (mwIndex ii=0;ii<(mwIndex)N;++ii){ \
-                if (yOOB[ii]) Out[base+ii] = (TZ)0; \
+                if (yOOB[ii]) Out[base+ii] = oobFill<TZ>(); \
                 else { mwIndex iy = Iy[ii]; Out[base+ii] = Z[iy + ix*Ny]; } \
             } \
         } \
@@ -207,7 +210,7 @@ static void runNearestAnyType(
             bool xoob=false, yoob=false; \
             mwIndex ix = nearestIndex(Xaxis, xIncreasing, Xq[k], xoob); \
             mwIndex iy = nearestIndex(Yaxis, yIncreasing, Yq[k], yoob); \
-            if (xoob || yoob) Out[k] = (TZ)0; \
+            if (xoob || yoob) Out[k] = oobFill<TZ>(); \
             else Out[k] = Z[iy + ix*Ny]; \
         } \
     } \
