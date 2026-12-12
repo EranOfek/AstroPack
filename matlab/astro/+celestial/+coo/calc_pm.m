@@ -42,7 +42,7 @@ switch TimeUnit
 end
 
 if (N==1)
-   errorxy('Impossible to calculate PM from one observation');
+   error('Impossible to calculate PM from one observation');
 else
    RA      = PosList(:,2);
    Dec     = PosList(:,3);
@@ -65,7 +65,7 @@ else
       NewDec = Dec + Dec_Err.*randn(N,1);
 
       for J=1:1:N-1
-         [Dist,PAs] = sphere_dist(NewRA(J),NewDec(J),NewRA(J+1),NewDec(J+1));
+         [Dist,PAs] = celestial.coo.sphere_dist(NewRA(J),NewDec(J),NewRA(J+1),NewDec(J+1));
          Rate(I+J-1) = Dist;
          PA(I+J-1)   = PAs;
       end
@@ -85,10 +85,10 @@ else
    %hist(DiffX.*RAD.*3600,100)
 
    % errors
-   X_CI   = err_cl(DiffX,OneSigma);
-   Y_CI   = err_cl(DiffY,OneSigma);
-   R_CI   = err_cl(Rate,OneSigma);
-   PA_CI  = err_cl(PA,OneSigma);
+   X_CI   = tools.math.stat.err_cl(DiffX,OneSigma);
+   Y_CI   = tools.math.stat.err_cl(DiffY,OneSigma);
+   R_CI   = tools.math.stat.err_cl(Rate,OneSigma);
+   PA_CI  = tools.math.stat.err_cl(PA,OneSigma);
    PM_RA  = median(DiffX);
    PM_Dec = median(DiffY);
    PM_Tot = median(Rate);

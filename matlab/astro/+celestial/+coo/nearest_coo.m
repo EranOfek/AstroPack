@@ -34,7 +34,7 @@ switch Type
     DistAll = sqrt(sum(bsxfun(@minus,CooList,Coo).^2,2));
 
  case 'sphere'
-    DistAll = sphere_dist(Coo(1),Coo(2),CooList(:,1),CooList(:,2));
+    DistAll = celestial.coo.sphere_dist(Coo(1),Coo(2),CooList(:,1),CooList(:,2));
 
  otherwise
     error('Unknown Type Option');

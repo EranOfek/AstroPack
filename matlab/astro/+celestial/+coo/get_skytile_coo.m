@@ -78,7 +78,7 @@ if (SubTile(1)>1 || SubTile(2)>1)
 
       [X,Y] = meshgrid(ListSubTilesRA,ListSubTilesDec);
 
-      ListAllTiles = [ListAllTiles; [Util.array.mat2vec(X), Util.array.mat2vec(Y)]];
+      ListAllTiles = [ListAllTiles; [tools.array.mat2vec(X), tools.array.mat2vec(Y)]];
    end
 else
    ListAllTiles = ListTiles;
@@ -92,7 +92,7 @@ I = find(ListAllTiles(:,Col_RA)<0);
 ListAllTiles(I,Col_RA) = 2.*pi + ListAllTiles(I,Col_RA);
 
 
-Dist = sphere_dist(Coo(Col_RA),Coo(Col_Dec),ListAllTiles(:,Col_RA),ListAllTiles(:,Col_Dec));
+Dist = celestial.coo.sphere_dist(Coo(Col_RA),Coo(Col_Dec),ListAllTiles(:,Col_RA),ListAllTiles(:,Col_Dec));
 
 CorrectedHalfSize = (HalfSize + max([N_Dec.*2./360;N_RA./360]).*2./min(SubTile)./RAD./sqrt(2) );
 
