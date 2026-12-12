@@ -397,8 +397,20 @@ function [Result] = forcedPhot(Obj, Args)
             % background
             if Args.UseBack
                 % use existing background/var from AstroImage
+                if isempty(Obj(Iobj).Back) || isempty(Obj(Iobj).Var)
+                    error('forcedPhot: UseBack=true needs the Back and Var images (run imProc.background.background first)');
+                end
+                % a scalar is used as is; an image is cut into stamps at the
+                % same positions as the image stamps (psfPhotCube needs a
+                % scalar, one value per stamp, or a cube of the stamp size)
                 Back = Obj(Iobj).Back;
                 Std  = sqrt(Obj(Iobj).Var);
+                if ~isscalar(Back)
+                    Back = imUtil.cut.image2cutouts(Back, X, Y, HalfSizePSF);
+                end
+                if ~isscalar(Std)
+                    Std  = imUtil.cut.image2cutouts(Std, X, Y, HalfSizePSF);
+                end
             else
                 % calculate background from annulus in stamps
                 [Back, Std] = imUtil.sources.backgroundCube(Cube, 'AnnulusRad',Args.AnnulusRad, Args.backgroundCubeArgs{:});
