@@ -1,5 +1,7 @@
 #include "mex.h"
 #include <cstdint>
+#include <cmath>
+#include <limits>
 #include <cstring>
 #include <algorithm>
 #if defined(_OPENMP)
@@ -55,79 +57,84 @@ static void reduce_dim1(const T* __restrict A, mwSize M, mwSize N, T* __restrict
 }
 
 template<typename T>
-static void reduce_dim2(const T* __restrict A, mwSize M, mwSize N, T* __restrict B)
+static void reduce_mid(const T* __restrict A, mwSize P, mwSize K, mwSize Q, T* __restrict B)
 {
-    // Each row is strided by M: parallelize over rows
+    // A viewed as [P x K x Q], reduce over K -> B is [P x Q].
+    // Work unit = one block of up to BLK contiguous rows of one q; the inner
+    // loop over p is contiguous and vectorizes. No hand-made thread chunking.
+    // blocks of up to 4096 rows, smaller when there would be too few work
+    // units to keep the threads busy (e.g. one short row block, Q = 1)
+    mwSize Nth = 1;
+    #if defined(_OPENMP)
+    Nth = (mwSize)omp_get_max_threads();
+    #endif
+    mwSize BLK = 4096;
+    while (BLK > 64 && ((P + BLK - 1) / BLK) * Q < 4 * Nth) BLK /= 2;
+    const mwSize Nblk = (P + BLK - 1) / BLK;
+    const long long Nunit = (long long)Nblk * (long long)Q;
     #if defined(_OPENMP)
     #pragma omp parallel for schedule(static)
     #endif
-    for (mwIndex i = 0; i < (mwIndex)M; ++i)
+    for (long long u = 0; u < Nunit; ++u)
     {
-        T acc = 0;
-        const T* row = A + i;
-        for (mwIndex j=0; j<(mwIndex)N; ++j)
-            acc |= row[(size_t)j * M];
-        B[i] = acc;
+        const mwSize q  = (mwSize)(u / (long long)Nblk);
+        const mwSize p0 = (mwSize)(u % (long long)Nblk) * BLK;
+        const mwSize p1 = std::min(P, p0 + BLK);
+        T* __restrict b = B + (size_t)q * P;
+        for (mwSize p = p0; p < p1; ++p) b[p] = 0;
+        const T* a = A + (size_t)q * P * K;
+        for (mwSize k = 0; k < K; ++k)
+        {
+            const T* ak = a + (size_t)k * P;
+            for (mwSize p = p0; p < p1; ++p) b[p] |= ak[p];
+        }
     }
 }
 
+template<typename T>
+static void reduce_any(const T* A, mwSize P, mwSize K, mwSize Q, T* B)
+{
+    if (P == 1) reduce_dim1<T>(A, K, Q, B);     // each reduced run is contiguous
+    else        reduce_mid<T>(A, P, K, Q, B);
+}
+
 // ------------------- Dispatcher -------------------
-static void dispatch(const mxArray* A, int dim, mxArray** out)
+static void dispatch(const mxArray* A, mwSize dim, mxArray** out)
 {
     if (mxIsComplex(A)) mexErrMsgIdAndTxt("bitorArray:type","A must be real.");
-    if (mxGetNumberOfDimensions(A) != 2) mexErrMsgIdAndTxt("bitorArray:ndims","A must be a 2-D matrix.");
-    if (dim != 1 && dim != 2) mexErrMsgIdAndTxt("bitorArray:dim","Dim must be 1 or 2.");
-
     const mxClassID cls = mxGetClassID(A);
+    if (cls != mxUINT8_CLASS && cls != mxUINT16_CLASS && cls != mxUINT32_CLASS && cls != mxUINT64_CLASS)
+        mexErrMsgIdAndTxt("bitorArray:type","A must be uint8/uint16/uint32/uint64.");
+
+    const mwSize Nd = mxGetNumberOfDimensions(A);
     const mwSize* dims = mxGetDimensions(A);
-    const mwSize M = dims[0];
-    const mwSize N = dims[1];
 
-    mwSize odims[2];
-    if (dim == 1) { odims[0] = 1; odims[1] = N; }
-    else          { odims[0] = M; odims[1] = 1; }
+    // Dim beyond the number of dimensions: the operation along a singleton
+    // dimension returns the array itself (as MATLAB's bitor/any do)
+    if (dim > Nd) { *out = mxDuplicateArray(A); return; }
 
-    *out = mxCreateNumericArray(2, odims, cls, mxREAL);
+    // A viewed as [P x K x Q], K = size along Dim
+    mwSize P = 1, Q = 1;
+    for (mwSize d = 0; d < dim - 1; ++d) P *= dims[d];
+    const mwSize K = dims[dim - 1];
+    for (mwSize d = dim; d < Nd; ++d) Q *= dims[d];
 
-    // Empty behavior: OR-identity is zero → output already zeroed by mxCreateNumericArray
-    if (M==0 || N==0) return;
+    mwSize* odims = (mwSize*)mxMalloc(Nd * sizeof(mwSize));
+    for (mwSize d = 0; d < Nd; ++d) odims[d] = dims[d];
+    odims[dim - 1] = 1;
+    *out = mxCreateNumericArray(Nd, odims, cls, mxREAL);
+    mxFree(odims);
+
+    const size_t Nout = (size_t)P * Q;
+    if (Nout == 0) return;
 
     switch (cls)
     {
-        case mxUINT8_CLASS:
-        {
-            const uint8_T* a = reinterpret_cast<const uint8_T*>(mxGetData(A));
-            uint8_T* b = reinterpret_cast<uint8_T*>(mxGetData(*out));
-            if (dim==1) reduce_dim1<uint8_T>(a,M,N,b);
-            else        reduce_dim2<uint8_T>(a,M,N,b);
-            break;
-        }
-        case mxUINT16_CLASS:
-        {
-            const uint16_T* a = reinterpret_cast<const uint16_T*>(mxGetData(A));
-            uint16_T* b = reinterpret_cast<uint16_T*>(mxGetData(*out));
-            if (dim==1) reduce_dim1<uint16_T>(a,M,N,b);
-            else        reduce_dim2<uint16_T>(a,M,N,b);
-            break;
-        }
-        case mxUINT32_CLASS:
-        {
-            const uint32_T* a = reinterpret_cast<const uint32_T*>(mxGetData(A));
-            uint32_T* b = reinterpret_cast<uint32_T*>(mxGetData(*out));
-            if (dim==1) reduce_dim1<uint32_T>(a,M,N,b);
-            else        reduce_dim2<uint32_T>(a,M,N,b);
-            break;
-        }
-        case mxUINT64_CLASS:
-        {
-            const uint64_T* a = reinterpret_cast<const uint64_T*>(mxGetData(A));
-            uint64_T* b = reinterpret_cast<uint64_T*>(mxGetData(*out));
-            if (dim==1) reduce_dim1<uint64_T>(a,M,N,b);
-            else        reduce_dim2<uint64_T>(a,M,N,b);
-            break;
-        }
-        default:
-            mexErrMsgIdAndTxt("bitorArray:type","A must be uint8/uint16/uint32/uint64.");
+        case mxUINT8_CLASS:  { uint8_T*  b = (uint8_T*) mxGetData(*out); if (K==0) std::fill_n(b, Nout, (uint8_T)0); else reduce_any<uint8_T> ((const uint8_T*) mxGetData(A), P, K, Q, b); break; }
+        case mxUINT16_CLASS: { uint16_T* b = (uint16_T*)mxGetData(*out); if (K==0) std::fill_n(b, Nout, (uint16_T)0); else reduce_any<uint16_T>((const uint16_T*)mxGetData(A), P, K, Q, b); break; }
+        case mxUINT32_CLASS: { uint32_T* b = (uint32_T*)mxGetData(*out); if (K==0) std::fill_n(b, Nout, (uint32_T)0); else reduce_any<uint32_T>((const uint32_T*)mxGetData(A), P, K, Q, b); break; }
+        case mxUINT64_CLASS: { uint64_T* b = (uint64_T*)mxGetData(*out); if (K==0) std::fill_n(b, Nout, (uint64_T)0); else reduce_any<uint64_T>((const uint64_T*)mxGetData(A), P, K, Q, b); break; }
+        default: break;
     }
 }
 
@@ -140,9 +147,11 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
         mexErrMsgIdAndTxt("bitorArray:usage","One output only.");
 
     const mxArray* A = prhs[0];
-    if (!mxIsDouble(prhs[1]) || mxIsComplex(prhs[1]) || mxGetNumberOfElements(prhs[1])!=1)
-        mexErrMsgIdAndTxt("bitorArray:dim","Dim must be a real scalar 1 or 2.");
-    int dim = static_cast<int>(mxGetScalar(prhs[1]));
+    if (!mxIsNumeric(prhs[1]) || mxIsComplex(prhs[1]) || mxGetNumberOfElements(prhs[1])!=1)
+        mexErrMsgIdAndTxt("bitorArray:dim","Dim must be a real positive integer scalar.");
+    const double d = mxGetScalar(prhs[1]);
+    if (!(d >= 1) || d != std::floor(d) || d > 1e9)
+        mexErrMsgIdAndTxt("bitorArray:dim","Dim must be a real positive integer scalar.");
 
-    dispatch(A, dim, &plhs[0]);
+    dispatch(A, (mwSize)d, &plhs[0]);
 }
