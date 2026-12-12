@@ -125,6 +125,12 @@ function [Status, TableRaw, AllSI, MS, Coadd, OnlyMP, JD, GaiaCone] = pipelineI(
         %   'AddColorArgs', {'Radius',5, 'OutCols',{'BP_RP_NEAR'}, 'AddNeighborCols',true}
         % which applies to the coadd catalogs.
         Args.forcedPhotArgs                = {};
+        % Matched filters for the SN_1, SN_2 (and SN_ITER1) columns of the
+        % forced rows: must be the detection filters of multiIterExtractor
+        % (FindWithEmpiricalPSF=true: a Gaussian of sigma InitPsfArgs{1}(1)
+        % and the PSF). {} - these columns stay NaN in forced rows.
+        Args.ForcedSNTemplate cell         = {0.1, 'psf'};
+        Args.ForcedSNIter1Template         = 2;   % filter of SN_ITER1 (the detection PSF)
         %--- pipeline.generic.proc2MatchedSources args ---
         Args.proc2MatchedSourcesArgs       = {};
 
@@ -764,6 +770,7 @@ function [Status, TableRaw, AllSI, MS, Coadd, OnlyMP, JD, GaiaCone] = pipelineI(
                                     'Coo',Coo, 'Moving',false, 'AddRefStarsDist',0, 'CatIsUniform',true, 'ColCell',ColNamesFF, ...
                                     'ReadColFromHeader',false, 'PsfPhotMethod',Args.PsfPhotMethod, 'ShiftMethod',Args.ShiftMethod, ...
                                     'UseMex',Args.UseMex, ...
+                                    'SNTemplate',Args.ForcedSNTemplate, 'SNIter1Template',Args.ForcedSNIter1Template, ...
                                     Args.forcedPhotArgs{:}, 'MagType',Args.MagType);  % 8.3 s [for all in loop]
 
                                 % Optionally re-attach the colour on the sub

@@ -70,6 +70,15 @@ function [Result] = forcedPhotNew(Obj, Args)
 
         Args.ReconstructPSF logical  = false;
         Args.HalfSizePSF             = 12;
+        % Matched filters for the SN_n, FLUX_CONV_n, MAG_CONV_n and
+        % MAGERR_CONV_n columns (n is the filter index), as in source
+        % detection: a cell array, each element is a Gaussian sigma [pix]
+        % (stamp of the PSF size) or 'psf' (the image PSF, detection slice).
+        % Values are at the stamp centre: S/N = sum(T*(I-Back))/sqrt(Var*sum(T^2)),
+        % T normalized to unit sum (as imUtil.filter.filter2_snBank).
+        % Needs the image Back and Var; empty - these columns are NaN.
+        Args.SNTemplate cell         = {};
+        Args.SNIter1Template         = [];   % index in SNTemplate for the SN_ITER1 column; empty - NaN
         Args.FitRadius               = 3;
         Args.SmallStep               = 1e-3;
         Args.MaxStep                 = 0.1; %0.2;
@@ -198,11 +207,16 @@ function [Result] = forcedPhotNew(Obj, Args)
 
     % properties that may have multiple columns:
     NcolOut = Ncol;
+    Ntemplate = numel(Args.SNTemplate);
+    % a plain FLUX_CONV/MAG_CONV/MAGERR_CONV gives one column per filter
     if any(strcmp(Args.ColCell,'FLUX_CONV'))
-        NcolOut = NcolOut + Ntemplate - 1;
+        NcolOut = NcolOut + max(Ntemplate,1) - 1;
     end
     if any(strcmp(Args.ColCell,'MAG_CONV'))
-        NcolOut = NcolOut + Ntemplate - 1;
+        NcolOut = NcolOut + max(Ntemplate,1) - 1;
+    end
+    if any(strcmp(Args.ColCell,'MAGERR_CONV'))
+        NcolOut = NcolOut + max(Ntemplate,1) - 1;
     end
     if any(strcmp(Args.ColCell,'FLUX_APER'))
         NcolOut = NcolOut + numel(Args.AperRadius) - 1;
@@ -379,6 +393,8 @@ function [Result] = forcedPhotNew(Obj, Args)
             % overstated the recomputed MAGERR of every forced row by a factor
             % of the flux itself.
             FluxErrRelAper = [];
+            TplSN = [];      % matched-filter S/N and flux, computed on first use
+            TplFlux = [];
             K = 0;
             for Icol=1:1:Ncol
                 K = K + 1;
@@ -427,6 +443,47 @@ function [Result] = forcedPhotNew(Obj, Args)
                             Data(:,K) = AperVal(:,Iaper);
                         end   % a radius number beyond AperRadius stays NaN
                     end
+                elseif any(strcmp(AperBase, {'FLUX_CONV','MAG_CONV','MAGERR_CONV'})) || (strcmp(AperBase,'SN') && ~isempty(AperNum))
+                    % matched-filter columns: NAME_n is filter n of
+                    % Args.SNTemplate; a plain NAME (not SN) expands to all
+                    if Ntemplate>0
+                        if isempty(TplSN)
+                            [TplSN, TplFlux] = i_templateSN(Obj(Iobj), Cube, XI, YI, RoundX, RoundY, HalfSizePSF, Args.SNTemplate);
+                        end
+                        switch AperBase
+                            case 'SN'
+                                TplVal = TplSN;
+                            case 'FLUX_CONV'
+                                TplVal = TplFlux;
+                            case 'MAG_CONV'
+                                if strcmp(Args.MagType, 'mag')
+                                    TplVal = convert.magnitude(TplFlux, 10.^(0.4.*Args.ZP));
+                                else
+                                    TplVal = convert.luptitude(TplFlux, 10.^(0.4.*Args.ZP));
+                                end
+                            case 'MAGERR_CONV'
+                                TplVal = 1.086./TplSN;
+                                if strcmp(Args.MagType, 'mag')
+                                    TplVal(~(TplFlux>0)) = NaN;
+                                end
+                        end
+                    else
+                        TplVal = nan(NsrcAll, 1);
+                    end
+                    if isempty(AperNum)   % plain name: all filters
+                        NT = size(TplVal,2);
+                        Data(:,K:K+NT-1) = TplVal;
+                        if Ntemplate>0
+                            ColCellOut(K:K+NT-1)  = sprintf_cell(AperBase, 1:NT);
+                        end
+                        ColUnitsOut(K:K+NT-1) = Args.ColUnits(Icol);
+                        K = K + NT - 1;
+                    else
+                        Itpl = str2double(AperNum{1});
+                        if Itpl>=1 && Itpl<=Ntemplate
+                            Data(:,K) = TplVal(:,Itpl);
+                        end   % a filter number beyond SNTemplate stays NaN
+                    end
                 else
                 switch Args.ColCell{Icol}
                     case 'X'
@@ -473,7 +530,7 @@ function [Result] = forcedPhotNew(Obj, Args)
                             MagErrPsf(~(ResultPSF.Flux>0)) = NaN;
                         end
                         Data(:,K) = MagErrPsf;
-                    case 'CHI2DOF'
+                    case {'CHI2DOF','PSF_CHI2DOF'}
                         Data(:,K) = ResultPSF.Chi2./ResultPSF.Dof;
     
                         
@@ -501,6 +558,15 @@ function [Result] = forcedPhotNew(Obj, Args)
                         Data(:,K) = FlagsXY;
                     case 'FLAG_IN'
                         Data(:,K) = FlagsIn;
+                    case 'SN_ITER1'
+                        % first-iteration S/N: the forced image has no
+                        % sources subtracted, so it is the S/N of that filter
+                        if ~isempty(Args.SNIter1Template)
+                            if isempty(TplSN)
+                                [TplSN, TplFlux] = i_templateSN(Obj(Iobj), Cube, XI, YI, RoundX, RoundY, HalfSizePSF, Args.SNTemplate);
+                            end
+                            Data(:,K) = TplSN(:,Args.SNIter1Template);
+                        end
                     case 'MITER'
                         % do nothing
                         % for forced photometry MITER is NaN
@@ -607,3 +673,43 @@ end
         
 
 
+function [SN, Flux] = i_templateSN(Obj, Cube, XI, YI, RoundX, RoundY, HalfSizePSF, SNTemplate)
+    % Matched-filter S/N and flux at the stamp centres, as in source
+    % detection (imUtil.filter.filter2_snBank): T normalized to unit sum,
+    % F = sum(T.*(I-Back)), S/N = F/sqrt(Var*sum(T.^2)), Flux = F/sum(T.^2).
+    % Output: [Nsrc, Ntemplate] arrays; NaN without Back/Var images.
+    Nsrc = size(Cube,3);
+    Ntpl = numel(SNTemplate);
+    SN   = nan(Nsrc, Ntpl);
+    Flux = nan(Nsrc, Ntpl);
+    if isempty(Obj.Back) || isempty(Obj.Var) || Nsrc==0
+        return;
+    end
+    Back = Obj.Back;
+    if ~isscalar(Back)
+        Back = imUtil.cut.image2cutouts(Back, XI, YI, HalfSizePSF);
+    end
+    Var = Obj.Var;
+    if ~isscalar(Var)
+        Var = Obj.getImageVal(RoundX(:), RoundY(:), 'DataProp',{'Var'}, 'ReturnNaN',true);
+    end
+    SubCube = double(Cube) - double(Back);
+    % stamp pixels outside the image count as zero, as in the image filter
+    SubCube(isnan(SubCube)) = 0;
+    [Ny, Nx, ~] = size(Cube);
+    for Itpl=1:1:Ntpl
+        if ischar(SNTemplate{Itpl}) && strcmpi(SNTemplate{Itpl}, 'psf')
+            T = Obj.PSFData.getPSF('PsfArgs',{'Purpose',2});
+        else
+            T = imUtil.kernel2.gauss(SNTemplate{Itpl}, [Nx Ny]);
+        end
+        if ~isequal(size(T), [Ny Nx])
+            error('forcedPhotNew: SNTemplate %d is %dx%d, the stamps are %dx%d', Itpl, size(T,1), size(T,2), Ny, Nx);
+        end
+        T = double(T)./sum(T,'all');
+        F = reshape(sum(SubCube.*T, [1 2]), Nsrc, 1);
+        SumT2 = sum(T.^2, 'all');
+        SN(:,Itpl)   = F./sqrt(double(Var(:)).*SumT2);
+        Flux(:,Itpl) = F./SumT2;
+    end
+end
