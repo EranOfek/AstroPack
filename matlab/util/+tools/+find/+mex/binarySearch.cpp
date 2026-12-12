@@ -3,6 +3,8 @@
 #include <cmath>
 #include <omp.h>
 #include <cstdint>
+#include <cctype>
+#include <limits>
 
 #define DIR_IF_FOUND_DEFAULT     -1
 #define DIR_IF_NOT_FOUND_DEFAULT  2
@@ -21,6 +23,37 @@ bool isSorted(const T* data, mwSize N)
     return true;
 }
 
+// Read an option given either as a number or as one of its documented names.
+// Names: Pairs[k].name -> Pairs[k].value. Errors on anything else.
+struct OptName { const char* name; double value; };
+
+static double parseOption(const mxArray* A, const OptName* Pairs, int Npairs, const char* ArgName)
+{
+    if (mxIsChar(A))
+    {
+        char buf[16];
+        if (mxGetString(A, buf, sizeof(buf)) == 0)
+        {
+            for (int k = 0; k < Npairs; ++k)
+            {
+                const char* p = Pairs[k].name; const char* q = buf;
+                while (*p && *q && std::tolower((unsigned char)*q) == *p) { ++p; ++q; }
+                if (*p == 0 && *q == 0)
+                    return Pairs[k].value;
+            }
+        }
+        mexErrMsgIdAndTxt("binarySearch:option", "Unknown %s option.", ArgName);
+    }
+    if (!mxIsNumeric(A) || mxIsComplex(A) || mxGetNumberOfElements(A) != 1)
+        mexErrMsgIdAndTxt("binarySearch:option", "%s must be a scalar or a string.", ArgName);
+    double v = mxGetScalar(A);
+    for (int k = 0; k < Npairs; ++k)
+        if (v == Pairs[k].value)
+            return v;
+    mexErrMsgIdAndTxt("binarySearch:option", "Unknown %s value.", ArgName);
+    return 0.0;
+}
+
 // =====================================================
 // Core Search
 // =====================================================
@@ -35,6 +68,10 @@ double searchOne(
 {
     if (N == 0)
         return 0.0;
+
+    // a NaN target has no position (NaN in double output, 0 in uint32 output)
+    if (item != item)
+        return std::numeric_limits<double>::quiet_NaN();
 
     const T* begin = data;
     const T* end   = data + N;
@@ -132,11 +169,12 @@ void mexFunction(
     const mxArray* dataArg  = prhs[0];
     const mxArray* itemsArg = prhs[1];
 
-    if (!mxIsNumeric(dataArg) || mxIsComplex(dataArg) || mxIsEmpty(dataArg))
-        mexErrMsgTxt("Data must be real numeric vector.");
+    // only double and single are read correctly (other classes were read as float)
+    if (!(mxIsDouble(dataArg) || mxIsSingle(dataArg)) || mxIsComplex(dataArg) || mxIsEmpty(dataArg))
+        mexErrMsgTxt("Data must be a non-empty real double or single vector.");
 
-    if (!mxIsNumeric(itemsArg) || mxIsComplex(itemsArg))
-        mexErrMsgTxt("Items must be real numeric.");
+    if (!(mxIsDouble(itemsArg) || mxIsSingle(itemsArg)) || mxIsComplex(itemsArg))
+        mexErrMsgTxt("Items must be real double or single.");
 
     mwSize N      = mxGetNumberOfElements(dataArg);
     mwSize nItems = mxGetNumberOfElements(itemsArg);
@@ -149,14 +187,17 @@ void mexFunction(
     bool checkSorted     = CHECK_IF_INPUT_SORTED_DEFAULT;
     bool outputAsDouble  = true;   // NEW DEFAULT
 
+    static const OptName FoundNames[]    = { {"first",-1}, {"any",0}, {"last",1} };
+    static const OptName NotFoundNames[] = { {"exact",0}, {"down",-1}, {"up",1}, {"closest",2}, {"frac",0.5} };
+
     if (nrhs >= 3 && !mxIsEmpty(prhs[2]))
-        dirIfFound = mxGetScalar(prhs[2]);
+        dirIfFound = parseOption(prhs[2], FoundNames, 3, "DirIfFound");
 
     if (nrhs >= 4 && !mxIsEmpty(prhs[3]))
-        dirIfNotFound = mxGetScalar(prhs[3]);
+        dirIfNotFound = parseOption(prhs[3], NotFoundNames, 5, "DirNotFound");
 
     if (nrhs >= 5 && !mxIsEmpty(prhs[4]))
-        checkSorted = true;
+        checkSorted = (mxGetScalar(prhs[4]) != 0);
 
     if (nrhs == 6 && !mxIsEmpty(prhs[5]))
         outputAsDouble = (mxGetScalar(prhs[5]) != 0);
@@ -164,6 +205,10 @@ void mexFunction(
     // fractional mode must return double
     if (dirIfNotFound == 0.5)
         outputAsDouble = true;
+
+    // checked here: MEX API calls are not allowed inside the OpenMP loops
+    if (!outputAsDouble && (double)N > 4294967295.0)
+        mexErrMsgTxt("Index exceeds uint32 range.");
 
     // ========================================
     // Create output
@@ -219,9 +264,7 @@ void mexFunction(
                     searchOne(data, N, item,
                               dirIfFound, dirIfNotFound);
 
-                if (result < 0) result = 0;
-                if (result > 4294967295.0)
-                    mexErrMsgTxt("Index exceeds uint32 range.");
+                if (!(result > 0)) result = 0;   // also NaN -> 0
 
                 out[i] = static_cast<uint32_T>(result);
             }
@@ -268,9 +311,7 @@ void mexFunction(
                     searchOne(data, N, item,
                               dirIfFound, dirIfNotFound);
 
-                if (result < 0) result = 0;
-                if (result > 4294967295.0)
-                    mexErrMsgTxt("Index exceeds uint32 range.");
+                if (!(result > 0)) result = 0;   // also NaN -> 0
 
                 out[i] = static_cast<uint32_T>(result);
             }

@@ -1,8 +1,10 @@
 % A fast mex function for multi-value simultaneous binary search on a sorted vector
-% Input  : - A vector of sorted values in which to search.
-%          - A vector of target values to search in the 1st input argument.
+% Input  : - A vector of sorted values in which to search (double or single).
+%          - A vector of target values to search in the 1st input argument
+%            (double or single). A NaN target returns NaN (0 if uint32 output).
 %          - (DirIfFound) 
-%            Controls behavior when multiple equal values are found:
+%            Controls behavior when multiple equal values are found
+%            (a number or a name, as listed):
 %               -1  or 'first'   : return index of first occurrence (default)
 %                0  or 'any'     : return any matching index
 %                1  or 'last'    : return index of last occurrence
