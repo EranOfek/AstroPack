@@ -15,11 +15,15 @@ function [OutLong,OutLat,TotRot]=convert_coo(Long,Lat,InCooType,OutCooType,JD,Ob
 %            'S' - Super galactic.
 %            'c' - CMB dipole (see rotm_coo.m for details)
 %            'e','ec','ecl','ecliptic' - Ecliptic with J2000.0 equinox.
-%            'h','hor','azalt' - horizontal coordinates
+%            'h','hor','azalt' - horizontal coordinates: NOT SUPPORTED,
+%            stops with an error (the results were wrong). Use
+%            celestial.coo.radec2azalt (with 'OutEquinoxJD') or
+%            celestial.coo.azalt2hadec instead.
 %          - Type of outpt coordinates.
 %            Like input. Default is 'g'.
-%          - JD (for horizontal coordinates). Default is now.
-%          - Observatory [Long,Lat] [rad] (for horizontal coordinates).
+%          - JD (for 'tdate'). Default is now.
+%          - Not used (was the observatory position for horizontal
+%            coordinates).
 % Output : - Matrix of output longitude [rad].
 %          - Matrix of output latitude [rad].
 %          - Total rotation matrix.
@@ -31,6 +35,9 @@ function [OutLong,OutLat,TotRot]=convert_coo(Long,Lat,InCooType,OutCooType,JD,Ob
 %--------------------------------------------------------------------------
 
 RAD = 180./pi;
+HorizMsg = ['convert_coo: horizontal coordinates (''h'',''hor'',''azalt'') are not supported. ',...
+            'Use celestial.coo.radec2azalt(JD,RA,Dec,''GeoCoo'',[Lon Lat],''OutEquinoxJD'',JD) ',...
+            'for RA/Dec to Az/Alt, or celestial.coo.azalt2hadec for Az/Alt to HA/Dec.'];
 
 if (nargin<6)
     ObsCoo = [];
@@ -120,13 +127,8 @@ else
             % convert to Equatorial J2000.0
             RotM1 = celestial.coo.rotm_coo('E',2451545.5);
         case {'h','a'}
-            % convert to J2000
-            if isempty(ObsCoo)
-                error('when converting to/from AzAlt ObsCoo must be provided');
-            end
-            EqCoo = celestial.coo.horiz_coo([Long(:), Lat(:)],JD,ObsCoo,'e');
-            Long  = EqCoo(:,1);
-            Lat   = EqCoo(:,2);
+            % horizontal input was converted without precession to J2000.0
+            error(HorizMsg);
         otherwise
             error('Unknown input coordinaytes type');
     end
@@ -161,13 +163,9 @@ else
             % convert to ecliptic
             RotM2 = celestial.coo.rotm_coo('e',2451545.5);
          case {'h','a'}
-            % convert to horizontal
-            if isempty(ObsCoo)
-                error('when converting to/from AzAlt ObsCoo must be provided');
-            end
-            EqCoo = celestial.coo.horiz_coo([Long(:), Lat(:)],JD,ObsCoo(1:2),'h');
-            Long  = EqCoo(:,1);
-            Lat   = EqCoo(:,2);
+            % horizontal output was computed before the input rotation and
+            % without precession to the date
+            error(HorizMsg);
          otherwise
             error('Unknown output coordinaytes type');
     end

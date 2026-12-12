@@ -71,7 +71,7 @@ function Result = unitTest()
     
     % Check convert_coo- focus on two common transformation:
     %                     (1) ecliptic to Galactic 
-    %                     (2) J2000.0 to horizontal
+    %                     (2) J2000.0 to horizontal (must stop with an error)
     
     %ecliptic to galactic 
     Long =(0:0.2:2*pi)';
@@ -85,18 +85,25 @@ function Result = unitTest()
     assert(all(abs(Lat_ge_inv-Lat)<1e-9))
     
     
-    % j2000.0 to horizontal
+    % j2000.0 to horizontal: not supported by convert_coo (must stop
+    % with an error; use celestial.coo.radec2azalt instead)
     NeotCoo = [35.0281,30.0491]/RAD;
-    [Long_jh,Lat_jh]= celestial.coo.convert_coo(Long,Lat,'j2000.0','h',JD,NeotCoo );
-    [Long_jh_inv,Lat_jh_inv]= celestial.coo.convert_coo(Long_jh,Lat_jh,'h','j2000.0',JD,NeotCoo );
-    
-    DiffLong = Long_jh_inv-Long;
-    Flag = DiffLong>pi;
-    DiffLong(Flag) = DiffLong(Flag)-2.*pi; 
-    if max(abs(DiffLong))>1e-11
-        error('Error in convert_coo');
+    for HorType = {'h','azalt'}
+        Failed = false;
+        try
+            celestial.coo.convert_coo(Long,Lat,'j2000.0',HorType{1},JD,NeotCoo);
+        catch
+            Failed = true;
+        end
+        assert(Failed, 'convert_coo must stop for horizontal output');
+        Failed = false;
+        try
+            celestial.coo.convert_coo(Long,Lat,HorType{1},'j2000.0',JD,NeotCoo);
+        catch
+            Failed = true;
+        end
+        assert(Failed, 'convert_coo must stop for horizontal input');
     end
-    assert(all(abs(Lat_jh_inv-Lat)<1e-11))
 
     
     % Check coo2cosined
