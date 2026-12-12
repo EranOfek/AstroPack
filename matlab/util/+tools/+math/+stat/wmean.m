@@ -32,19 +32,26 @@ function [WMean,WErr,WStd]=wmean(Vec,Err,Dim,IgnoreNaN)
     
     Algo = 1;
     if Algo==1
+        if isempty(Err)
+            % Vec is a two column matrix [Val, Err]
+            Err = Vec(:,2);
+            Vec = Vec(:,1);
+            Dim = 1;
+        end
         W = 1 ./ (Err.^2);
         Mask = ~isnan(Vec) & ~isnan(Err) & Err > 0;
-        Val(~Mask) = NaN;
+        Vec(~Mask) = NaN;
         W(~Mask)   = NaN;
         
-        SumW  = sum(W, Dim, 'omitmissing');
-        WMean = sum(W .* Vec, Dim, 'omitmissing') ./ SumW;
+        % 'omitnan' (not 'omitmissing', which needs R2023a)
+        SumW  = sum(W, Dim, 'omitnan');
+        WMean = sum(W .* Vec, Dim, 'omitnan') ./ SumW;
         
         Diff = Vec - WMean;
         
-        WStd = sqrt( sum(W .* Diff.^2, Dim, 'omitmissing') ./ SumW );
+        WStd = sqrt( sum(W .* Diff.^2, Dim, 'omitnan') ./ SumW );
         
-        WErr = sqrt( sum(W.^2 .* Diff.^2, Dim, 'omitmissing') ) ./ SumW;
+        WErr = sqrt( sum(W.^2 .* Diff.^2, Dim, 'omitnan') ) ./ SumW;
     else
         
         %Old code
