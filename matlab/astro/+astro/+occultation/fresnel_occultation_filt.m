@@ -148,7 +148,7 @@ if thetaStar == 0 %Point source:
     
     for Iw=1:length(selectedWavelengths),
         vectorOfDistances = sqrt(vectorOfSamplePoints.^2 + impactParameter(Iw).^2);
-        I_rho(:,Iw) = fresnel_occultation_ps(rhoOcculter(Iw), vectorOfDistances);
+        I_rho(:,Iw) = astro.occultation.fresnel_occultation_ps(rhoOcculter(Iw), vectorOfDistances);
     end  
     
     %   Create a matrix of the different fractions of I, according to the
@@ -166,7 +166,7 @@ else
         
     for Iw=1:length(selectedWavelengths),
         
-        I_rho(:,Iw) = fresnel_occultation_fs(rhoStar(Iw), rhoOcculter(Iw), vectorOfSamplePoints, impactParameter(Iw), spatialRes);
+        I_rho(:,Iw) = astro.occultation.fresnel_occultation_fs(rhoStar(Iw), rhoOcculter(Iw), vectorOfSamplePoints, impactParameter(Iw), spatialRes);
     end  
     
     %   Create a matrix of the different fractions of I, according to the

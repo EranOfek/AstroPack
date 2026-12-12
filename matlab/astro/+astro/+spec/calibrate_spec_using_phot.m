@@ -101,7 +101,7 @@ end
 if (ischar(Spec))
     SpecName = Spec;
     clear Spec;
-    Spec = Util.IO.load2(SpecName);
+    Spec = io.files.load2(SpecName);
 end
 
 % move LC and filters into cell array
@@ -149,7 +149,7 @@ for Ilc=1:1:Nlc
     InterpLC(Ilc) = interp1(LCdata{Ilc}(:,1),LCdata{Ilc}(:,2),SpecJD,InPar.InterpMethod);
     
     % run syn phot. on spectrum
-    [SynPhot(Ilc), FlagSynPhot(Ilc),FilterWave(Ilc)] = AstroUtil.spec.synphot(Spec,FiltFam{Ilc},FiltName{Ilc},FiltSys{Ilc});
+    [SynPhot(Ilc), FlagSynPhot(Ilc),FilterWave(Ilc)] = astro.spec.synphot(Spec,FiltFam{Ilc},FiltName{Ilc},FiltSys{Ilc});
 end
 %[SynPhot, FlagSynPhot,FilterWave, InterpLC];
 
@@ -174,17 +174,17 @@ else
     % use default Ebv
 end
 
-GalExtinCorr = 10.^(+0.4.*(AstroUtil.extinction.extinction(InPar.Ebv,ObsRestSpec(:,1)./10000,[],InPar.Rv)));
+GalExtinCorr = 10.^(+0.4.*(astro.extinction.extinction(InPar.Ebv,ObsRestSpec(:,1)./10000,[],InPar.Rv)));
 CorrSpec = ObsRestSpec;
 CorrSpec(:,2) = CorrSpec(:,2).*GalExtinCorr;
 
 % cosmology
 if (InPar.z~=0)
-   CorrSpec = shift_spec(CorrSpec,InPar.z,'w','f');
+   CorrSpec = astro.spec.shift_spec(CorrSpec,InPar.z,'w','f');
 end
 
 % rest frame (e.g., host galaxy) extinction
-RestExtinCorr = 10.^(+0.4.*(AstroUtil.extinction.extinction(InPar.Ebv_z,CorrSpec(:,1)./10000,[],InPar.Rv_z)));
+RestExtinCorr = 10.^(+0.4.*(astro.extinction.extinction(InPar.Ebv_z,CorrSpec(:,1)./10000,[],InPar.Rv_z)));
 CorrSpec(:,2) = CorrSpec(:,2).*RestExtinCorr;
 
 Par.PolyDeg       = InPar.PolyDeg;

@@ -45,7 +45,7 @@ Prob  = zeros(N,N).*NaN;
 
 for I=1:1:N
     for J=1:1:I-1
-        [C,P,SimCorr,N]=corrsim(Mat(:,I),Mat(:,J),Nsim,PermType,varargin{:});
+        [C,P,SimCorr,N]=tools.math.stat.corrsim(Mat(:,I),Mat(:,J),Nsim,PermType,varargin{:});
         Corr(I,J) = C;
         Prob(I,J) = P;
         Num(I,J)  = N;

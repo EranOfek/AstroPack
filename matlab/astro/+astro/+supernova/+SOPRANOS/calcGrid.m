@@ -127,7 +127,7 @@ for iband=1:length(bands)
     W.VecFrho = LCs.VecFrho;
     W.redshift = LCs.redshift;
     W.model = LCs.model;
-    W.dist = AstroUtil.cosmo.lum_dist(LCs.redshift);
+    W.dist = astro.cosmo.lum_dist(LCs.redshift);
     W.WaveRange = (bands{iband}.filterObj.min_wl: (bands{iband}.filterObj.max_wl - bands{iband}.filterObj.min_wl)./100 :bands{iband}.filterObj.max_wl);
     W.filter = bands{iband}.filterObj;
     W.model = LCs.model;
@@ -173,11 +173,11 @@ for iband=1:length(bands)
                 if any(validObs(:))
                     switch c.Value.model
                         case {'rw','sw'}
-                            [L, Tc]= AstroUtil.supernova.sn_cooling_sw(c.Value.tobs(iObs,it0),'Type',c.Value.Prog,...
+                            [L, Tc]= astro.supernova.sn_cooling_sw(c.Value.tobs(iObs,it0),'Type',c.Value.Prog,...
                                 'Rs',c.Value.VecRs,'Vs',shiftdim(c.Value.VecVs,-1),'Ms',shiftdim(c.Value.VecMs,-2),...
                                 'f_rho',shiftdim(c.Value.VecFrho,-3), 'redshift', c.Value.redshift, 'Model', c.Value.model);
                         case {'msw'}
-                            [L, Tc]= AstroUtil.supernova.sn_cooling_msw(c.Value.tobs(iObs,it0),'Type',c.Value.Prog,...
+                            [L, Tc]= astro.supernova.sn_cooling_msw(c.Value.tobs(iObs,it0),'Type',c.Value.Prog,...
                                 'Rs',c.Value.VecRs,'Vs',shiftdim(c.Value.VecVs,-1),'Ms',shiftdim(c.Value.VecMs,-2),...
                                 'f_rho',shiftdim(c.Value.VecFrho,-3), 'redshift', c.Value.redshift, 'Model', c.Value.model);
                     end
@@ -229,7 +229,7 @@ for iband=1:length(bands)
                     
                     sigma2 = []; OminE = []; OminE2 = [];
                     
-                    BGi = cubicZeros(a,b,c,d);
+                    BGi = astro.supernova.SOPRANOS.cubicZeros(a,b,c,d);
                     a = []; b = []; c = []; d = [];
                 else
                     BGi = BG;

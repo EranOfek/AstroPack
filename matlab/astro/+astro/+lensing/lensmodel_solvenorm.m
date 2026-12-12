@@ -53,7 +53,7 @@ switch Solve_SP
 
         switch CalcAlphaOnce
          case 0
-            Norm  = fminsearch('splane_rms_norm1',Norm0,Options,ModelPars,ModelType,ImagesCell,Dls_Ds);
+            Norm  = fminsearch(@astro.lensing.splane_rms_norm1,Norm0,Options,ModelPars,ModelType,ImagesCell,Dls_Ds);
             %--- Final source plane best fit normalization ---
             ModelPars(:,ColNorm) = Norm .* NormalizedNorm;
 
@@ -61,11 +61,11 @@ switch Solve_SP
             Ns         = length(ImagesCell);
             CellAlpha  = cell(Ns,1);
             for Is=1:1:Ns,
-               [AlphaX,AlphaY] = calc_alpha(ImagesCell{Is}(:,1),ImagesCell{Is}(:,2),ModelPars,ModelType);
+               [AlphaX,AlphaY] = astro.lensing.calc_alpha(ImagesCell{Is}(:,1),ImagesCell{Is}(:,2),ModelPars,ModelType);
                CellAlpha{Is} = [AlphaX, AlphaY];
             end
             Norm0 = 1;
-            Norm  = fminsearch('splane_rms_norm',Norm0,Options,CellAlpha,ImagesCell,Dls_Ds);
+            Norm  = fminsearch(@astro.lensing.splane_rms_norm,Norm0,Options,CellAlpha,ImagesCell,Dls_Ds);
             ModelPars(:,ColNorm) = ModelPars(:,ColNorm).*Norm;
          otherwise
             error('Unknown CalcAlphaOnce Option');
@@ -97,7 +97,7 @@ switch Solve_IP
         %-----------------------------
         %--- Use MATLAB fminsearch ---
         %-----------------------------
-        Norm  = fminsearch('iplane_rms_norm',Norm0,Options,ModelPars,ModelType,ImagesCell,Dls_Ds);
+        Norm  = fminsearch(@astro.lensing.iplane_rms_norm,Norm0,Options,ModelPars,ModelType,ImagesCell,Dls_Ds);
 
      otherwise
         error('Unknonw Method_SP Option');

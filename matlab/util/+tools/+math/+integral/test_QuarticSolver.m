@@ -23,7 +23,7 @@ v=3*(rand(1e3,4)-0.5); v=[ones(size(v,1),1) v];
 import Util.integral.*
 
 tic;
-[x1, x2, x3, x4, epsilon, ValueAtRoot]=QuarticSolverVec(v(:,1),v(:,2),v(:,3),v(:,4),v(:,5));
+[x1, x2, x3, x4, epsilon, ValueAtRoot]=tools.math.integral.QuarticSolverVec(v(:,1),v(:,2),v(:,3),v(:,4),v(:,5));
 toc
 %%
 PlotArraySize=min(3,ceil(sqrt(size(v,1))));
@@ -66,12 +66,12 @@ v=3*(rand(1e5,4)-0.5); v=[ones(size(v,1),1) v];
 %v=tmp_v;
 
 tic;
-[v1, v2, v3, v4, epsilon, ValueAtRoot]=QuarticSolverVec(v(:,1),v(:,2),v(:,3),v(:,4),v(:,5));
+[v1, v2, v3, v4, epsilon, ValueAtRoot]=tools.math.integral.QuarticSolverVec(v(:,1),v(:,2),v(:,3),v(:,4),v(:,5));
 toc
 [x1, x2, x3, x4]=deal(zeros(size(v1)));
 tic;
 for i=1:size(v,1)
-    [x1(i,1), x2(i,1), x3(i,1), x4(i,1), epsilon(i,1), ValueAtRoot(i,:)]=QuarticSolver(v(i,1),v(i,2),v(i,3),v(i,4),v(i,5));
+    [x1(i,1), x2(i,1), x3(i,1), x4(i,1), epsilon(i,1), ValueAtRoot(i,:)]=tools.math.integral.QuarticSolver(v(i,1),v(i,2),v(i,3),v(i,4),v(i,5));
 end
 toc
 sum([x1 x2 x3 x4]-[v1 v2 v3 v4])

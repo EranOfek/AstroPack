@@ -286,7 +286,7 @@ function [C, X] = testRefine(~)
     I  = timeSeries.period.aliasIdentifier(T, E, F + 0.2/Tspan, [], 'Mag', Y, 'Plot', false);
     G  = F + (-0.3:1e-4:0.6).'/Tspan;
     [~, Im] = max(periodogramChi2(T, E, Y, G));
-    I0 = aliasIdentifier(T, E, F + 0.2/Tspan, [], 'Mag', Y0, 'Plot', false);
+    I0 = timeSeries.period.aliasIdentifier(T, E, F + 0.2/Tspan, [], 'Mag', Y0, 'Plot', false);
     C  = [check('noisy: |refined f - grid maximum|*T', abs(I.Freq - G(Im))*Tspan, 2e-3, [], 'lt')
           check('noiseless: |refined f - f|*T', abs(I0.Freq - F)*Tspan, 1e-3, [], 'lt')];
 end
@@ -387,7 +387,7 @@ function [C, X] = testNuisance(~)
     SeA = 0.5*sqrt(2/400);
     C  = [check('linear: Amp within 5 SE', abs(Il.Fit.Amp(1) - A)/SeA, 5, [], 'lt')
           check('''linear'' = matrix [T]: DeltaChi2', Im.Fit.DeltaChi2(1)/Il.Fit.DeltaChi2(1), 1, 1e-8, 'abs')
-          check('NumNuisance const/linear/quad', [aliasIdentifier(T, E, F, 'Plot', false).NumNuisance, ...
+          check('NumNuisance const/linear/quad', [timeSeries.period.aliasIdentifier(T, E, F, 'Plot', false).NumNuisance, ...
                 Il.NumNuisance, Iq.NumNuisance], [1 2 3], 0, 'abs')];
 end
 
@@ -409,7 +409,7 @@ function [C, X] = testDropDegenerate(~)
     T  = (1:100).';
     S  = warning('on', 'aliasIdentifier:dropped');     % lastwarn is not set for disabled warnings
     lastwarn('');
-    Txt = evalc('I = aliasIdentifier(T, [], [0.173; 1.0], ''Plot'', false);'); %#ok<NASGU>  (hides the intentional warning)
+    Txt = evalc('I = timeSeries.period.aliasIdentifier(T, [], [0.173; 1.0], ''Plot'', false);'); %#ok<NASGU>  (hides the intentional warning)
     [~, Id] = lastwarn;
     warning(S);
     C  = [check('remaining candidates', I.Freq.', 0.173, 1e-12, 'abs')
@@ -592,7 +592,7 @@ function Env = envInfo()
     Env.Date     = datestr(now, 'yyyy-mm-dd HH:MM:SS');
     Env.Version  = version;
     Env.Computer = computer;
-    Env.Path     = which('aliasIdentifier');
+    Env.Path     = which('timeSeries.period.aliasIdentifier');
     D = dir(Env.Path);
     if isempty(D)
         Env.FileDate  = '';

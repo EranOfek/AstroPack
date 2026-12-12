@@ -90,7 +90,7 @@ end
 
 if (nargout>0),
    if (IsFTP),
-      ListingFileCell = Util.files.file2str(FTP_Listing,'cell');
+      ListingFileCell = io.files.file2str(FTP_Listing,'cell');
       FilesInDir      = regexp(ListingFileCell,' ','split');
    
       Nd = length(FilesInDir);
@@ -123,7 +123,7 @@ if (nargout>0),
           Ndir = length(DirsList);
           for Idir=1:1:Ndir,
              NewURL = sprintf('%s%s%s',URL,DirsList{Idir},'/');
-             [NewDirsList,NewDirsListURL,NewFilesList,NewFilesListURL] = mwget(NewURL,varargin{:});
+             [NewDirsList,NewDirsListURL,NewFilesList,NewFilesListURL] = www.mwget(NewURL,varargin{:});
              DirsList     = [DirsList, NewDirsList];
              DirsListURL  = [DirsListURL, NewDirsListURL];
              FilesList    = [FilesList, NewFilesList];

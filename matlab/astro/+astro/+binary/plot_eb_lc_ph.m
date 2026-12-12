@@ -63,7 +63,7 @@ if (OrbEl(3)==1)
    error('infinite Period');
 end
 
-[LC,Period]=eb_light_curve(Lum,Mass,Radii,OrbEl,LimbFun,LDPars1,LDPars2,RefPars1,RefPars2);
+[LC,Period]=astro.binary.eb_light_curve(Lum,Mass,Radii,OrbEl,LimbFun,LDPars1,LDPars2,RefPars1,RefPars2);
 
 plot(LC(:,1)./Period,LC(:,2),'k-','Color',[0.8 0.8 0.8],'LineWidth',2);
 set(gca,'FontSize',14,'YDir','reverse');

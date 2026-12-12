@@ -30,17 +30,17 @@ function M=centermass2d(X,Y,Data);
 % Reliable: 2
 %------------------------------------------------------------------------------
 
-Sum      = sumnd(Data);
+Sum      = tools.math.stat.sumnd(Data);
 SizeData = size(Data);
 
 % barycenter
-M.X    = sumnd(Data.*X)./Sum;
-M.Y    = sumnd(Data.*Y)./Sum;
+M.X    = tools.math.stat.sumnd(Data.*X)./Sum;
+M.Y    = tools.math.stat.sumnd(Data.*Y)./Sum;
 
 % 2nd moments
-M.X2   = sumnd(Data.*X.^2)./Sum - M.X.^2;
-M.Y2   = sumnd(Data.*Y.^2)./Sum - M.Y.^2;
-M.XY   = sumnd(Data.*X.*Y)./Sum - M.X.*M.Y;
+M.X2   = tools.math.stat.sumnd(Data.*X.^2)./Sum - M.X.^2;
+M.Y2   = tools.math.stat.sumnd(Data.*Y.^2)./Sum - M.Y.^2;
+M.XY   = tools.math.stat.sumnd(Data.*X.*Y)./Sum - M.X.*M.Y;
 
 Npix = prod(SizeData);
 M.ErrX = sqrt(M.X2./Npix);

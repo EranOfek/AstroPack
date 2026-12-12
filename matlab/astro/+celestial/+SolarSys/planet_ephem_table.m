@@ -39,7 +39,7 @@ function planet_ephem_table(Year,ObjectName,ObserverType, Reference, ObsGeoCoo, 
 RAD    = 180./pi;
 DefAlt = -0.5667/RAD;
 
-JD_TT = julday([1 1 Year 0]) + [0:1:366].';
+JD_TT = celestial.time.julday([1 1 Year 0]) + [0:1:366].';
 N = length(JD_TT);
 
 
@@ -80,24 +80,24 @@ fprintf(FIDhtml,'<td>טרנזיט');
 
 for I=1:1:N,
    %--- planet position ---
-   [Coo,Dist,Ang,Mag] = planet_ephem(JD_TT(I)+0, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
-   [CooP]             = planet_ephem(JD_TT(I)-1, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
-   [CooN]             = planet_ephem(JD_TT(I)+1, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
+   [Coo,Dist,Ang,Mag] = celestial.SolarSys.planet_ephem(JD_TT(I)+0, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
+   [CooP]             = celestial.SolarSys.planet_ephem(JD_TT(I)-1, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
+   [CooN]             = celestial.SolarSys.planet_ephem(JD_TT(I)+1, ObjectName, ObserverType, Reference, ObsGeoCoo, DeltaT);
 
    %--- rise/set ---
-   GAST               = lst(JD_TT(I),0);
-   [TRS,TAlt,RS_Az]   = rise_set([CooP;Coo;CooN],GAST,DefAlt,ObsGeoCoo,DeltaT);
-   [PosConst]         = constellation(Coo,JD_TT(I));
-   Transit = convertdms(TRS(1)+TimeZone./24,'f','H');
-   Rise    = convertdms(TRS(2)+TimeZone./24,'f','H');
-   Set     = convertdms(TRS(3)+TimeZone./24,'f','H');
+   GAST               = celestial.time.lst(JD_TT(I),0);
+   [TRS,TAlt,RS_Az]   = celestial.SolarSys.rise_set([CooP;Coo;CooN],GAST,DefAlt,ObsGeoCoo,DeltaT);
+   [PosConst]         = celestial.stars.constellation(Coo,JD_TT(I));
+   Transit = celestial.coo.convertdms(TRS(1)+TimeZone./24,'f','H');
+   Rise    = celestial.coo.convertdms(TRS(2)+TimeZone./24,'f','H');
+   Set     = celestial.coo.convertdms(TRS(3)+TimeZone./24,'f','H');
 
-   Date = jd2date(JD_TT(I));
+   Date = celestial.time.jd2date(JD_TT(I));
 
    %--- coordinated rounding ---
    Date = Date(1:3);
-   RA   = convertdms(Coo(1),'r','H');
-   Dec  = convertdms(Coo(2),'r','D');
+   RA   = celestial.coo.convertdms(Coo(1),'r','H');
+   Dec  = celestial.coo.convertdms(Coo(2),'r','D');
    Dec(4) = round(Dec(4));
    if (Dec(1)==-1),
       DecS = '-';
@@ -106,7 +106,7 @@ for I=1:1:N,
    end
 
    %--- Angular diameter ---
-   [PhysRad, AngRad] = planet_radius(ObjectName,Dist(1),0);
+   [PhysRad, AngRad] = celestial.SolarSys.planet_radius(ObjectName,Dist(1),0);
 
    %--- Print to file ---
    fprintf(FID,'%02d-%02d-%04d   %02d:%02d:%04.1f %c%02d:%02d:%02d  %6.3f %6.3f %6.1f  %5.1f  %5.2f  %2d  %c%c%c  %02d:%02d %02d:%02d %02d:%02d\n',Date, RA, DecS, Dec(2:4),Dist(1), Dist(2), Ang(3).*RAD, Mag(1), Mag(2), round(2.*AngRad(1).*RAD.*3600), PosConst{1}(1), PosConst{1}(2), PosConst{1}(3), Rise(1:2), Set(1:2), Transit(1:2) );

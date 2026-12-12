@@ -112,7 +112,7 @@ else
             RotM1 = celestial.coo.rotm_coo('G',2451545.5);
         case {'s'}
             % convert to Equatorial J2000.0
-            RotM1 = celestial.coo.rotm_coo('G',2451545.5)*rotm_coo('SGg');
+            RotM1 = celestial.coo.rotm_coo('G',2451545.5)*celestial.coo.rotm_coo('SGg');
         case {'c'}
             % convert to Equatorial
             error('not implemented')
@@ -153,7 +153,7 @@ else
             RotM2 = celestial.coo.rotm_coo('g',2451545.5);
          case {'s'}
             % convert to Super galactic
-            RotM2 = celestial.coo.rotm_coo('gSG')*rotm_coo('g',2451545.5);
+            RotM2 = celestial.coo.rotm_coo('gSG')*celestial.coo.rotm_coo('g',2451545.5);
          case {'c'}
             % convert to CMB dipole
             error('not implemented')

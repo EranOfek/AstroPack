@@ -202,7 +202,7 @@ function [Grid, GridOpt] = pointings4TOO(Pol, Args)
                 %             fprintf('Cost: %d', CostMin);
             end
         end        
-        [CostOpt,~,Uncov] = costTOO(Pol,GridOpt,'plot',1);
+        [CostOpt,~,Uncov] = ultrasat.costTOO(Pol,GridOpt,'plot',1);
         fprintf('Best Cost: %.1f, Uncovered fraction: %.3f\n', CostOpt, Uncov);        
     end
     

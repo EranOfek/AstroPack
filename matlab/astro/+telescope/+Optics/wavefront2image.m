@@ -78,7 +78,7 @@ end
 Size = size(SumY);
 
 if (ischar(Support))
-    [Support,VecX,VecY]=telescope_support(Size,Support,Pars);
+    [Support,VecX,VecY]=telescope.Optics.telescope_support(Size,Support,Pars);
 end
 
 

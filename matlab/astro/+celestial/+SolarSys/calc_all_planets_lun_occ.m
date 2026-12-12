@@ -15,7 +15,7 @@ Ny = length(VecYear);
 for Ic=1:1:Nc,
    OccAll{Ic} = [];
    for Iy=1:1:Ny,
-      [Occ{Iy},Pl]=planets_lunar_occultations([1 1 VecYear(Iy)],[1 1 VecYear(Iy)+5],'all',Coo(Ic,:),2);
+      [Occ{Iy},Pl]=celestial.SolarSys.planets_lunar_occultations([1 1 VecYear(Iy)],[1 1 VecYear(Iy)+5],'all',Coo(Ic,:),2);
       OccAll{Ic} = [OccAll{Ic}; Occ{Iy}]
    end
 end

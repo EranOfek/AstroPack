@@ -76,7 +76,7 @@ LightTimeThreshold = 1e-9;
 if (size(JD_TT,2)==1),
    % do nothing
 else
-   JD_TT = julday(JD_TT).';
+   JD_TT = celestial.time.julday(JD_TT).';
 end
 N = length(JD_TT);
 % convert TDB...
@@ -136,24 +136,24 @@ ELP82_Type    = 'e2000';
 
 switch ObserverType
  case 'Mercury'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Mercury', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Mercury', VSOP87_Type, VSOP87_OutCoo); 
  case 'Venus'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Venus', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Venus', VSOP87_Type, VSOP87_OutCoo); 
  case 'Earth'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
  case 'Topo'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
     % convert geocentric to topocentric
     %[Geoc,GeocCart]=geod2geoc(ObsGeoCoo,RefEllips);
     JD_UT1 = JD_TT - DeltaT;
-    [G,Gt]=topocentric_vec(JD_UT1, ObsGeoCoo, RefEllips, Xp, Yp);
+    [G,Gt]=celestial.coo.topocentric_vec(JD_UT1, ObsGeoCoo, RefEllips, Xp, Yp);
     switch Reference
      case 'date'
         % do nothing - allready in date (Equatorial)
      case 'J2000'
         % rotate topocentric coordinates from Eq. date to Eq. J2000
         for I=1:1:N,        
-           Rot = rotm_coo('pd',JD_TT(I));
+           Rot = celestial.coo.rotm_coo('pd',JD_TT(I));
            G(:,I)  = Rot*G(:,I);
            Gt(:,I) = Rot*Gt(:,I);
         end
@@ -162,7 +162,7 @@ switch ObserverType
         % do nothing - allready in date (Ecliptic)
         % rotate topocentric coordinates from Eq. date to Ecl. date
         for I=1:1:N,        
-           Rot = rotm_coo('e',JD_TT(I));
+           Rot = celestial.coo.rotm_coo('e',JD_TT(I));
            G(:,I)  = Rot*G(:,I);
            Gt(:,I) = Rot*Gt(:,I);
         end        
@@ -175,17 +175,17 @@ switch ObserverType
  %   [X,Y,Z]=moonpos(JD_TT, ELP82_Type);
  %   ObsCoo = [X.';Y.';Z.'];
  case 'Mars'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Mars', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Mars', VSOP87_Type, VSOP87_OutCoo); 
  case 'Jupiter'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Jupiter', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Jupiter', VSOP87_Type, VSOP87_OutCoo); 
  case 'Saturn'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Saturn', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Saturn', VSOP87_Type, VSOP87_OutCoo); 
  case 'Uranus'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Uranus', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Uranus', VSOP87_Type, VSOP87_OutCoo); 
  case 'Neptune'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Neptune', VSOP87_Type, VSOP87_OutCoo); 
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Neptune', VSOP87_Type, VSOP87_OutCoo); 
  case 'Sun'
-    [ObsCoo,ObsVel]=calc_vsop87(JD_TT, 'Sun', VSOP87_Type, VSOP87_OutCoo);
+    [ObsCoo,ObsVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Sun', VSOP87_Type, VSOP87_OutCoo);
     %ObsCoo = zeros(3,N);  
  otherwise
     error('Unknown object name');
@@ -193,7 +193,7 @@ end
 
 
 % Sun Barycentric coordinates
-[SunCoo,SunVel]=calc_vsop87(JD_TT, 'Sun', VSOP87_Type, VSOP87_OutCoo);
+[SunCoo,SunVel]=celestial.SolarSys.calc_vsop87(JD_TT, 'Sun', VSOP87_Type, VSOP87_OutCoo);
 
 % solve for light time correction (Tau)
 Tau     = zeros(N,1);  % light-time correction [sec]
@@ -203,31 +203,31 @@ MaxDiff = max(abs(TauLast-Tau));
 while (MaxDiff>LightTimeThreshold)
    switch ObjectName
     case 'Mercury'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Mercury', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Mercury', VSOP87_Type, VSOP87_OutCoo); 
     case 'Venus'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Venus', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Venus', VSOP87_Type, VSOP87_OutCoo); 
     case 'Earth'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Earth', VSOP87_Type, VSOP87_OutCoo); 
     %case 'Moon'
     %   [X,Y,Z]=moonpos(JD_TT, ELP82_Type);
     %   ObjCoo = [X.';Y.';Z.'];
     case 'Mars'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Mars', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Mars', VSOP87_Type, VSOP87_OutCoo); 
     case 'Jupiter'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Jupiter', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Jupiter', VSOP87_Type, VSOP87_OutCoo); 
     case 'Saturn'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Saturn', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Saturn', VSOP87_Type, VSOP87_OutCoo); 
     case 'Uranus'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Uranus', VSOP87_Type, VSOP87_OutCoo); 
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Uranus', VSOP87_Type, VSOP87_OutCoo); 
     case 'Neptune'
-       [ObjCoo,ObjVel]=calc_vsop87(JD_TT-Tau, 'Neptune', VSOP87_Type, VSOP87_OutCoo);      
+       [ObjCoo,ObjVel]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Neptune', VSOP87_Type, VSOP87_OutCoo);      
     otherwise
        error('Unknown object name');
    end
    
    
    % Sun Barycentric coordinates
-   [SunCooTau,SunVelTau]=calc_vsop87(JD_TT-Tau, 'Sun', VSOP87_Type, VSOP87_OutCoo);
+   [SunCooTau,SunVelTau]=celestial.SolarSys.calc_vsop87(JD_TT-Tau, 'Sun', VSOP87_Type, VSOP87_OutCoo);
    
    P    = ObjCoo - ObsCoo;
    E    = ObsCoo - SunCoo;
@@ -252,13 +252,13 @@ switch Reference
  case 'date'
     % convert to Equinox of date
     % light deflection
-    P1 = light_deflection(P,Q,E);
+    P1 = celestial.coo.light_deflection(P,Q,E);
     % abberation of light
-    P2 = light_abberation(P1,ObsVel);
+    P2 = celestial.coo.light_abberation(P1,ObsVel);
     % Apply precession and nutation to the proper direction
     P3 = zeros(size(P2));
     for I=1:1:N,
-       R = rotm_coo('Pd',JD_TT(I));
+       R = celestial.coo.rotm_coo('Pd',JD_TT(I));
        P3(:,I) = R*P2(:,I);
     end
     % P3 is univt vector, apply distance
@@ -266,9 +266,9 @@ switch Reference
  case 'ecliptic'
     % coordinates are allready in Ecliptic of date
     % light deflection
-    P1 = light_deflection(P,Q,E);
+    P1 = celestial.coo.light_deflection(P,Q,E);
     % abberation of light
-    P2 = light_abberation(P1,ObsVel);
+    P2 = celestial.coo.light_abberation(P1,ObsVel);
     P3 = P2.*[ones(3,1)*sqrt(sum(P.*P,1))];
     
  otherwise
@@ -278,7 +278,7 @@ end
 % --- Ephemerids ---
 % planet equatorial coordinates
 if (nargout>=1),
-   Coo    = cosined(P3.');
+   Coo    = celestial.coo.cosined(P3.');
 end
 if (nargout>=2)
    % planet-observer distance
@@ -298,9 +298,9 @@ if (nargout>=3),
    %Elon = asin(AbsQ.*sin(Phi)./AbsE);
    Elon = acos((AbsP.^2 + AbsE.^2 - AbsQ.^2)./(2.*AbsP.*AbsE));
    % sign of elongation
-   PlCooEq  = cosined(P.');
-   SunCooEq = cosined(-E.');
-   [DistPS,PA_PS] = sphere_dist(PlCooEq(:,1),PlCooEq(:,2),SunCooEq(:,1),SunCooEq(:,2));
+   PlCooEq  = celestial.coo.cosined(P.');
+   SunCooEq = celestial.coo.cosined(-E.');
+   [DistPS,PA_PS] = celestial.coo.sphere_dist(PlCooEq(:,1),PlCooEq(:,2),SunCooEq(:,1),SunCooEq(:,2));
    SignElon = sign(PA_PS - pi).';
 
    Elon = Elon.*SignElon;
@@ -317,7 +317,7 @@ if (nargout>=4),
    Band = 'V';
    switch ObjectName
     case 'Saturn'
-       [SLO,SLS,DU,P]=saturn_rings(JD_TT);
+       [SLO,SLS,DU,P]=celestial.SolarSys.saturn_rings(JD_TT);
        % bug
        DU  = 0;
        SLO = 0;       
@@ -325,7 +325,7 @@ if (nargout>=4),
        DU  = 0;
        SLO = 0;
    end
-   Mag = planets_magnitude(ObjectName, R_RadVec, P_RadVec, O_RadVec, Band, DU, SLO);
+   Mag = celestial.SolarSys.planets_magnitude(ObjectName, R_RadVec, P_RadVec, O_RadVec, Band, DU, SLO);
    % Illuminated fraction of the disk of a planet
    K = 0.5.*(1 + cos(Phi));
    Mag = [Mag, K];

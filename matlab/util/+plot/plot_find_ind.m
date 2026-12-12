@@ -13,7 +13,7 @@ import Util.Geom.*
 
 CrossedMarkerSize = 12;
 
-errorxy(Data,varargin{:});
+plot.errorxy(Data,varargin{:});
 
 HoldStatus = get(gcf,'NextPlot');
 hold on;
@@ -29,7 +29,7 @@ while (strcmpi(Ans,'q')==0),
     case 'x'
        disp(' select a point using the mouse - and mark with red cross')
        [Xm,Ym] = ginput(1);
-       Dist = plane_dist(Xm,Ym,X,Y);
+       Dist = tools.math.geometry.plane_dist(Xm,Ym,X,Y);
        [Min,MinInd] = min(Dist);
        
        % plot red cross

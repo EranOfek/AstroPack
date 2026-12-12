@@ -56,7 +56,7 @@ if (nargin==0),
                   'Tag','StaticText1');
 
    %--- Observatory ---
-   [ObsCoo,IDstring,FullName] = observatory_coo('Wise');
+   [ObsCoo,IDstring,FullName] = telescope.obs.observatory_coo('Wise');
    h1 = uicontrol('Parent',h0, ...
 	          'Units','points', ...
 	          'BackgroundColor',[0.701960784313725 0.701960784313725 0.701960784313725], ...
@@ -304,14 +304,14 @@ if (nargin==0),
 
 
 else
-   [Junk,IDstring,FullName] = observatory_coo('Wise');
+   [Junk,IDstring,FullName] = telescope.obs.observatory_coo('Wise');
    [IDstringD, FullNameD,DD] = dec_list;
 
    switch Keyword
     case 'ObsCoo'
        ObsCooN = get(Handle,'Value');
        ObsCoo = deblank(IDstring(ObsCooN,:));
-       [ObsCoo] = observatory_coo(ObsCoo);
+       [ObsCoo] = telescope.obs.observatory_coo(ObsCoo);
     case 'Day'
        Day =  str2num(get(Handle,'String'));
        Date(1) = Day;
@@ -350,13 +350,13 @@ else
        close(2);
        figure(2);
        % obj_obs_cond(ObsCoo, Date, RA, Dec)
-       daily_observability(ObsCoo, Date, RA, Dec)
+       telescope.obs.daily_observability(ObsCoo, Date, RA, Dec)
 
     case 'Yearly'
        figure(2);
        close(2);
        figure(2);
-       yearly_observability(Date(3), [RA, Dec], ObsCoo, 0, AirMass);
+       telescope.obs.yearly_observability(Date(3), [RA, Dec], ObsCoo, 0, AirMass);
 
     case 'Help'
        !netscape http://wise-obs.tau.ac.il/~eran/MATLAB/ObsPlannerHelp.html &

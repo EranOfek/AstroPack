@@ -52,7 +52,7 @@ for Is=1:1:Nsource,
    %------------------------------------------------------------------
    %--- Calculate deflection and magnification for images position ---
    %------------------------------------------------------------------
-   [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
+   [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
 
    %--- Calculate source position corresponding to each image position ---
    BetaAllIm = [ObsImPos(:,1) - Dls_Ds(Is).*AlphaX, ObsImPos(:,2) - Dls_Ds(Is).*AlphaY];

@@ -22,17 +22,17 @@ if strcmpi(snname(1:3),'ztf')
     txtfile = sprintf('%s.txt',snname);
     csvfile = sprintf('%s.csv',snname);
     if exist(txtfile,'file')
-        Table = AstroUtil.supernova.SOPRANOS.readZTFtxt(txtfile);
-        bands = AstroUtil.supernova.SOPRANOS.ztfBandsTxt(Table);
+        Table = astro.supernova.SOPRANOS.readZTFtxt(txtfile);
+        bands = astro.supernova.SOPRANOS.ztfBandsTxt(Table);
     elseif exist(csvfile,'file')
-        ztfTable = AstroUtil.supernova.SOPRANOS.readZTF(csvfile);
-        bands = AstroUtil.supernova.SOPRANOS.ztfBands(ztfTable);
+        ztfTable = astro.supernova.SOPRANOS.readZTF(csvfile);
+        bands = astro.supernova.SOPRANOS.ztfBands(ztfTable);
     end
     RArad  = celestial.coo.convertdms(RAh,'SH','r');
     decRad = celestial.coo.convertdms(decd,'SD','r');
 elseif strcmpi(snname(1:3),'ptf')
-    [Table, RA, dec, redshift] = AstroUtil.supernova.SOPRANOS.readPTFout(snname);
-    bands = ztfBandsTxt(Table);
+    [Table, RA, dec, redshift] = astro.supernova.SOPRANOS.readPTFout(snname);
+    bands = astro.supernova.SOPRANOS.ztfBandsTxt(Table);
     
     RArad = RA./180*pi;
     decRad =dec./180*pi;

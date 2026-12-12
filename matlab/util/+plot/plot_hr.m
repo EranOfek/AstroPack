@@ -20,7 +20,7 @@ if (nargin<6),
    Sym = 'o';
 end
 
-errorxy([B-R,R,sqrt(Berr.^2 + Rerr.^2),Rerr],[1 2 3 4],Sym)
+plot.errorxy([B-R,R,sqrt(Berr.^2 + Rerr.^2),Rerr],[1 2 3 4],Sym)
 hold on;
 xlabel('B-R');
 ylabel('R');

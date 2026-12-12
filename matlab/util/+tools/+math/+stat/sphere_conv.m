@@ -21,8 +21,8 @@ InterpMethod = 'linear';
 N = numel(MatLong);
 ConvMat = zeros(size(Mat));
 for I=1:1:N,
-    D  = sphere_dist(MatLong(I),MatLat(I),MatLong(:),MatLat(:));
+    D  = celestial.coo.sphere_dist(MatLong(I),MatLat(I),MatLong(:),MatLat(:));
     KV = Weight(:).*interp1(Kernel(:,1),Kernel(:,2),real(D),InterpMethod);
-    ConvMat(I) = meannd(Mat(:).*KV);
+    ConvMat(I) = tools.math.stat.meannd(Mat(:).*KV);
 end
     

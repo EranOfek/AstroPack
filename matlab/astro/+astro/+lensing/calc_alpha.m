@@ -45,7 +45,7 @@ if (size(ThetaX,2)==1),
 else
    SizeTheta = size(ThetaX);
    %--- Assume ThetaY have the same size ---
-   ThetaVec  = [Util.array.mat2vec(ThetaX), Util.array.mat2vec(ThetaY)];
+   ThetaVec  = [tools.array.mat2vec(ThetaX), tools.array.mat2vec(ThetaY)];
 end
 Ntheta    = size(ThetaVec,1);
 
@@ -80,13 +80,13 @@ for Imod=1:1:Nmod,
        %------------------------
        switch Nargout
         case 2
-           [AlphaX,AlphaY]                          = alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY]                          = astro.lensing.alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         case 5
-           [AlphaX,AlphaY,A_11,A_22,A_12]           = alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12]           = astro.lensing.alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         case 6
-           [AlphaX,AlphaY,A_11,A_22,A_12,Phi]       = alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12,Phi]       = astro.lensing.alpha_spl(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         case 7
-           [AlphaX,AlphaY,A_11,A_22,A_12,Phi,Kappa] = alpha_spl(Theta,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12,Phi,Kappa] = astro.lensing.alpha_spl(Theta,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         otherwise
            error('Illegal number of ourput arguments');
        end
@@ -97,11 +97,11 @@ for Imod=1:1:Nmod,
        %------------------------
        switch Nargout
         case 2
-           [AlphaX,AlphaY]                    = alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
+           [AlphaX,AlphaY]                    = astro.lensing.alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
         case 5
-           [AlphaX,AlphaY,A_11,A_22,A_12]     = alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12]     = astro.lensing.alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
         case 6
-           [AlphaX,AlphaY,A_11,A_22,A_12,Phi] = alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12,Phi] = astro.lensing.alpha_sis(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,5),Pars(Imod,7));
 
         otherwise
            error('Illegal number of ourput arguments');
@@ -113,9 +113,9 @@ for Imod=1:1:Nmod,
        %------------------------------
        switch Nargout
         case 2
-           [AlphaX,AlphaY]                = alpha_kspl_fast(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY]                = astro.lensing.alpha_kspl_fast(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         case 5
-           [AlphaX,AlphaY,A_11,A_22,A_12] = alpha_kspl_fast(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
+           [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.alpha_kspl_fast(ThetaVec,Pars(Imod,1),Pars(Imod,2),Pars(Imod,3),Pars(Imod,4),Pars(Imod,5),Pars(Imod,6),Pars(Imod,7));
         otherwise
            error('Illegal number of ourput arguments');
        end

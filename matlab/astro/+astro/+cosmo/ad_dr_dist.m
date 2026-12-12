@@ -24,7 +24,7 @@ c = 29979245800; % cm/sec
 if (nargin==1)
     CosmoPars = 'wmap9';
 end
-Pars    = cosmo_pars(CosmoPars);
+Pars    = astro.cosmo.cosmo_pars(CosmoPars);
 H_0     = Pars.H0;
 Omega_0 = Pars.OmegaM;
 Lambda_0= Pars.OmegaL;

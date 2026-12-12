@@ -33,9 +33,9 @@ switch MinimizeMethod
     Options  = optimset(Options,'TolFun',1e-3,'TolX',1e-3,'MaxFunEvals',10,'MaxIter',10);
 
 
-    BestBeta = fminsearch('find_images_regions',BetaStart,Options,ModelPars,ModelType,ObsImagesPos,DlsDs);
+    BestBeta = fminsearch(@astro.lensing.find_images_regions,BetaStart,Options,ModelPars,ModelType,ObsImagesPos,DlsDs);
     %--- RMS for BestBeta ---
-    [RMS,Dist,ImPos] = find_images_regions(BestBeta,ModelPars,ModelType,ObsImagesPos,DlsDs);
+    [RMS,Dist,ImPos] = astro.lensing.find_images_regions(BestBeta,ModelPars,ModelType,ObsImagesPos,DlsDs);
 
  otherwise
     error('Unknown MinimizeMethod Option');

@@ -68,7 +68,7 @@ for Is=1:1:Nsource,
       %------------------------------------------------------------------
       %--- Calculate deflection and magnification for images position ---
       %------------------------------------------------------------------
-      [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
+      [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
       %--- Calculate source position corresponding to each image position ---
       BetaAllIm = [ObsImPos(:,1) - Dls_Ds(Is).*AlphaX, ObsImPos(:,2) - Dls_Ds(Is).*AlphaY];
       
@@ -128,7 +128,7 @@ for Is=1:1:Nsource,
           case 'FirstImage'
              %--- Use first image to estimat source position (Beta) ---
              % recomanded to use the smallest magnification image
-             [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(ObsImPos(1,1),ObsImPos(1,2),ModelPars,ModelType);
+             [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(ObsImPos(1,1),ObsImPos(1,2),ModelPars,ModelType);
              BetaStart = BetaAllIm(1,:);
       
           case 'Mean'
@@ -142,7 +142,7 @@ for Is=1:1:Nsource,
           case 'MagIsoWeighted'
              %--- Weight by magnitude (isotropic) ---
              Mag = 1./((1 - A_11).*(1 - A_22) - A_12.^2);
-             BetaStart = [wmean([BetaAllIm(:,1), 1./Mag]), wmean([BetaAllIm(:,2), 1./Mag])];
+             BetaStart = [tools.math.stat.wmean(BetaAllIm(:,1), 1./Mag), tools.math.stat.wmean(BetaAllIm(:,2), 1./Mag)];
       
           otherwise
              error('Unknown GuessBetaMethod');
@@ -154,7 +154,7 @@ for Is=1:1:Nsource,
          % i.e., don't solve for beta (psuedo image plane solution).
          switch CheckSingleBeta
           case 'yes'
-             [RMS_PI,Dist_PI,ImPos] = find_images_regions(BetaStart,ModelPars,ModelType,ObsImPos,Dls_Ds(Is));
+             [RMS_PI,Dist_PI,ImPos] = astro.lensing.find_images_regions(BetaStart,ModelPars,ModelType,ObsImPos,Dls_Ds(Is));
 
           case 'no'
              %--- do nothing ---
@@ -182,7 +182,7 @@ for Is=1:1:Nsource,
             %--- Solve for sorce position (Beta) that is minimize the scatter in the image plane ---
             %---------------------------------------------------------------------------------------
             MinimizeMethod = 'Direct';
-            [BestBeta,RMS_I,Dist_I,ImPos]=beta_minimize(BetaStart,ModelPars,ModelType,ObsImPos,Dls_Ds(Is),MinimizeMethod);
+            [BestBeta,RMS_I,Dist_I,ImPos]=astro.lensing.beta_minimize(BetaStart,ModelPars,ModelType,ObsImPos,Dls_Ds(Is),MinimizeMethod);
             switch StopIf_I_ScatterLarge
              case 1
                 Stop = 1;

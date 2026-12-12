@@ -116,7 +116,7 @@ if (Narg>0 && size(varargin{1},1)>1)
        Hspec = stairs(Spec(:,ColW),Spec(:,ColI));
     case 'errorxy'
        if (size(Spec,2)>2)
-          errorxy(Spec);
+          plot.errorxy(Spec);
        else
           disp('Spectrum doesnot contain error - cannot use errorxy');
        end
@@ -738,7 +738,7 @@ ColI = 2;
 WaveVec = [1000:10:20000].';
 
 Temp = str2num(get(findobj(gcbf,'Tag','edit_BlackBodyTemp'),'String'));
-Template  = [WaveVec, black_body(Temp,WaveVec)];
+Template  = [WaveVec, astro.spec.black_body(Temp,WaveVec)];
 
 UserData       = get(matchspec,'UserData');
 
@@ -1312,7 +1312,7 @@ else
    % polynomial scaling
    % interpolate Template to Spec
 
-   [Factor] = find_shift_scale_spec(Spec,Template,[],[],[],Poly);
+   [Factor] = astro.spec.find_shift_scale_spec(Spec,Template,[],[],[],Poly);
    ScaledTemplate = Template;
    ScaledTemplate(:,ColI) = ScaledTemplate(:,ColI).*Factor(:,2);
    ScalePar       = Factor;
@@ -1345,7 +1345,7 @@ switch ShiftMethod
         % do nothing
 end
 
-[Shift,Scale] = find_shift_scale_spec(Spec,Template,ShiftMethod,ScaleMethod,SigmaClip);
+[Shift,Scale] = astro.spec.find_shift_scale_spec(Spec,Template,ShiftMethod,ScaleMethod,SigmaClip);
 
 
 
@@ -1534,7 +1534,7 @@ MassRate = str2num(get(findobj(gcbf,'Tag','edit_AD_SM_Year'),'String'));
 InnerRad = str2num(get(findobj(gcbf,'Tag','edit_InnerRad'),'String'));
 OuterRad = str2num(get(findobj(gcbf,'Tag','edit_OuterRad'),'String'));
 
-Template  = accretion_disk(Mass,MassRate,InnerRad,OuterRad,WaveVec);
+Template  = astro.spec.accretion_disk(Mass,MassRate,InnerRad,OuterRad,WaveVec);
 
 UserData       = get(matchspec,'UserData');
 

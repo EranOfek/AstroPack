@@ -22,6 +22,6 @@ system(sprintf('unzip %s %s -d %s',ZipFile,String,TmpDir))
 
 File = cell(numel(List),1);
 for I=1:1:length(List)
-    File{I} = load2(sprintf('%s%s%s',TmpDir,filesep,List{I}));
+    File{I} = io.files.load2(sprintf('%s%s%s',TmpDir,filesep,List{I}));
     delete(sprintf('%s%s%s',TmpDir,filesep,List{I}));
 end

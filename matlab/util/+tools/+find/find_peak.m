@@ -84,7 +84,7 @@ else
        MaxX       = X(Ix(Ind));
        ErrX       = NaN;
     case 'wmean'
-       [MaxX,ErrX] = wmean([X(Ix),1./Y(Ix)]);
+       [MaxX,ErrX] = tools.math.stat.wmean(X(Ix),1./Y(Ix));
        [MaxY,Ind] = max(Y(Ix));
 %    case 'spline'
 %       PP = spline(X(Ix),Y(Ix));
@@ -94,7 +94,7 @@ else
 
        Ixs = find(abs(X-X0)<=StirWin);
 
-       Extram = find_local_extremum(X(Ixs),Y(Ixs),4);
+       Extram = tools.find.find_local_extremum(X(Ixs),Y(Ixs),4);
 
        % select maxima in range
        I=find( (Extram(:,1)-X0)<=SemiWidth & Extram(:,3)<0 );

@@ -39,7 +39,7 @@ Cont = true;
 Ind = 0;
 H = [];
 while Cont
-   Res = plot_int1(gcf,'mouse');
+   Res = plot.plot_int1(gcf,'mouse');
    
    
    switch Res.MB
@@ -51,7 +51,7 @@ while Cont
 
            switch lower(NearAlgo)
                case 'd'
-                   D = plane_dist(Res.Pos(1),Res.Pos(2),X,Y);
+                   D = tools.math.geometry.plane_dist(Res.Pos(1),Res.Pos(2),X,Y);
                    [~,MinI] = min(D);
                case 'x'
                    D = Res.Pos(1) - X;
@@ -74,7 +74,7 @@ while Cont
            
        case 2
            % remove point
-           D = plane_dist([Points.X]',[Points.Y]',Res.Pos(1),Res.Pos(2));
+           D = tools.math.geometry.plane_dist([Points.X]',[Points.Y]',Res.Pos(1),Res.Pos(2));
            [~,MinI] = min(D);
            Points(MinI).Status = 0;
            delete(H(MinI));

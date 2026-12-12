@@ -61,7 +61,7 @@ else
    %ThetaY = Util.array.mat2vec(ThetaY);
 
 
-   [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(ThetaX,ThetaY,ModelPars,ModelType);
+   [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(ThetaX,ThetaY,ModelPars,ModelType);
 
 
    save AlphaX.mat AlphaX

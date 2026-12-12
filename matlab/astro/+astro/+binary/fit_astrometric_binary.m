@@ -97,7 +97,7 @@ P = 365;
 for Ifreq=1:1:Nfreq
     %[Ifreq, Nfreq]
     P = 1./Freq(Ifreq);
-    [Fit(Ifreq).X,Fit(Ifreq).Chi2]=Util.fit.fminsearch_my({@chi2_astrometric_binary, P, t, X, Y, ErrX, ErrY, FitPM, FitPlx, MeanRA, MeanDec, Coo},GuessPars);
+    [Fit(Ifreq).X,Fit(Ifreq).Chi2]=tools.math.fit.fminsearch_my({@astro.binary.chi2_astrometric_binary, P, t, X, Y, ErrX, ErrY, FitPM, FitPlx, MeanRA, MeanDec, Coo},GuessPars);
 end
 
 % best fit
@@ -106,7 +106,7 @@ El.e = Fit(MinInd).X(1);
 El.T = Fit(MinInd).X(2);
 El.P = 1./Freq(MinInd);
 
-[Chi2,Res] = AstroUtil.binary.chi2_astrometric_binary([El.e, El.T], El.P, t, X, Y, ErrX, ErrY,FitPM,FitPlx,MeanRA,MeanDec,Coo);
+[Chi2,Res] = astro.binary.chi2_astrometric_binary([El.e, El.T], El.P, t, X, Y, ErrX, ErrY,FitPM,FitPlx,MeanRA,MeanDec,Coo);
 Dof        = Njd.*2 - 3 - Res.Npar;
 El.a       = Res.El.a;
 El.I       = Res.El.I;

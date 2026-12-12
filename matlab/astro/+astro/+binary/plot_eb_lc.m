@@ -58,7 +58,7 @@ else
 end
 
    
-[LC,Period]=eb_light_curve(Lum,Mass,Radii,OrbEl,LimbFun,LDPars1,LDPars2,RefPars1,RefPars2);
+[LC,Period]=astro.binary.eb_light_curve(Lum,Mass,Radii,OrbEl,LimbFun,LDPars1,LDPars2,RefPars1,RefPars2);
 
 plot(LC(:,1),LC(:,2),'b-');
 set(gca,'FontSize',14,'YDir','reverse');

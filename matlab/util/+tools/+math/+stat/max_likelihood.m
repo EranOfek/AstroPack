@@ -95,7 +95,7 @@ if (SizeNp(2)==1)
    %--- Single column probability ---
    Nh     = floor(Np./NFactor);
    %[min(ParNumDist), max(ParNumDist), Nh]
-   [X, P] = realhist(ParNumDist,[min(ParNumDist), max(ParNumDist), Nh]);
+   [X, P] = tools.math.stat.realhist(ParNumDist,[min(ParNumDist), max(ParNumDist), Nh]);
    ParNumDist = [X, P];
    MinProb    = 0.5./Np;
 elseif (SizeNp(2)==2)
@@ -141,7 +141,7 @@ if (nargout>3)
    for I=1:1:Nsim
 
       %SimEvents  = randgen([ParNumDist(:,1), ParNumDist(:,2)./max(ParNumDist(:,2))],Ne,ProbType,InterpMethod,NewSeed);
-      SimEvents  = randgen([ParNumDist(:,1), ParNumDist(:,2)],Ne,ProbType,InterpMethod,NewSeed);
+      SimEvents  = tools.math.stat.randgen([ParNumDist(:,1), ParNumDist(:,2)],Ne,ProbType,InterpMethod,NewSeed);
 
 %
 %SimEvents = exprnd((1./1.02),Ne,1);

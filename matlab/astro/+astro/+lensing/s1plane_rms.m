@@ -34,7 +34,7 @@ Nim      = size(ObsImPos,1);
 %------------------------------------------------------------------
 %--- Calculate deflection and magnification for images position ---
 %------------------------------------------------------------------
-[AlphaX,AlphaY] = calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
+[AlphaX,AlphaY] = astro.lensing.calc_alpha(ObsImPos(:,1),ObsImPos(:,2),ModelPars,ModelType);
 %--- Calculate source position corresponding to each image position ---
 
 % fit source position and normalization using least squares

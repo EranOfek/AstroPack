@@ -21,7 +21,7 @@ else
    If = strfind(TrimStr,' ');
 end
 if (~isempty(If))
-   TrimStr=spacetrim(TrimStr);
+   TrimStr=tools.string.spacetrim(TrimStr);
 end
 
 

@@ -116,11 +116,11 @@ switch Type
     % differs from RC3 (137.37 deg; see page 12, the difference is
     % mentioned but not commented).
 
-    RotM = rotm(-83.68./RADIAN,'x')*rotm(-137.37./RADIAN,'z');
+    RotM = tools.math.geometry.rotm(-83.68./RADIAN,'x')*tools.math.geometry.rotm(-137.37./RADIAN,'z');
 
  case {'SGg'}
 
-    RotM = [rotm(-83.68./RADIAN,'x')*rotm(-137.37./RADIAN,'z')].';
+    RotM = [tools.math.geometry.rotm(-83.68./RADIAN,'x')*tools.math.geometry.rotm(-137.37./RADIAN,'z')].';
 
  case {'gCMB'}
     % Data from Table 6 in: Hinshaw et al. (2006)
@@ -128,10 +128,10 @@ switch Type
     % l=263.86\pm0.04 deg
     % b=48.24\pm0.10
 
-    RotM = rotm(48.24./RADIAN,'y')*rotm(-263.86./RADIAN,'z');
+    RotM = tools.math.geometry.rotm(48.24./RADIAN,'y')*tools.math.geometry.rotm(-263.86./RADIAN,'z');
 
  case {'CMBg'}
-    RotM = rotm_coo('gCMB').';
+    RotM = celestial.coo.rotm_coo('gCMB').';
 
  otherwise
     error('Unknown rotation matrix type');

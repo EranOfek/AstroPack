@@ -18,7 +18,7 @@ function cutouts_photometry(Input, Args)
     
     if ~isa(Input, 'AstroImage')
         % read FileName into an AstroImage object
-        [AI, CalibObj] = read2AstroImage(Input, Args.read2AstroImageArgs{:},'ReadType','cutouts');
+        [AI, CalibObj] = wfast.read2AstroImage(Input, Args.read2AstroImageArgs{:},'ReadType','cutouts');
     else
         AI = Input;
     end

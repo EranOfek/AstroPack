@@ -30,7 +30,7 @@ end
 [MatX,MatY] = meshgrid(X,Y);
 VecX = MatX(:);
 VecY = MatY(:);
-[MinDist,IP] = dist_p2line(LineFun,[VecX,VecY]);
+[MinDist,IP] = tools.math.geometry.dist_p2line(LineFun,[VecX,VecY]);
 MatMinDist   = reshape(MinDist,size(MatFlag));
 MatFlag      = MatMinDist<0.5.*Xstep;
 

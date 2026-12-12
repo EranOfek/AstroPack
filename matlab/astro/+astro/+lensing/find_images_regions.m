@@ -87,7 +87,7 @@ switch SearchMethod
        Iconv = Iconv + 1;
        MP_DlsDs = ModelPars;
        MP_DlsDs(:,ColNorm) = MP_DlsDs(:,ColNorm).*Dls_Ds;
-       [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(ImPos(:,1),ImPos(:,2),MP_DlsDs,ModelType);
+       [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(ImPos(:,1),ImPos(:,2),MP_DlsDs,ModelType);
        %AlphaX = AlphaX.*Dls_Ds;
        %AlphaY = AlphaY.*Dls_Ds;
 
@@ -149,7 +149,7 @@ switch SearchMethod
 
        MP_DlsDs = ModelPars;
        MP_DlsDs(:,ColNorm) = MP_DlsDs(:,ColNorm).*Dls_Ds;
-       [AlphaX,AlphaY,A_11,A_22,A_12] = calc_alpha(StartImPos(Iim,1)+GridDiffX,StartImPos(Iim,2)+GridDiffY,MP_DlsDs,ModelType);
+       [AlphaX,AlphaY,A_11,A_22,A_12] = astro.lensing.calc_alpha(StartImPos(Iim,1)+GridDiffX,StartImPos(Iim,2)+GridDiffY,MP_DlsDs,ModelType);
        %AlphaX = AlphaX.*Dls_Ds;
        %AlphaY = AlphaY.*Dls_Ds;
        %--- calculate Beta = Theta - Alpha(Theta) ---

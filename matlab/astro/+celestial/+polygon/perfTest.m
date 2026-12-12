@@ -41,8 +41,8 @@ function [Result] = perfTest(X, Y, Args)
     LonPoly2 = LonPoly2 + [0.05, 0.05, -0.05, -0.05, 1, 1, 0.01];
     LatPoly2 = LatPoly2 + [-0.05 0.05 -0.05 0.05, 1 1, 0.01];
 
-    tic; for i=1:1e2, PolyFlag = whichPolygonsTilesPoly(LonPoly1, LatPoly1, LonPoly2, LatPoly2); end, T1=toc;
-    tic; for i=1:1e2, PolyFlag1 = whichPolygonsTilesPoly_mex(LonPoly1, LatPoly1, LonPoly2, LatPoly2); end, T2=toc;
+    tic; for i=1:1e2, PolyFlag = celestial.polygon.whichPolygonsTilesPoly(LonPoly1, LatPoly1, LonPoly2, LatPoly2); end, T1=toc;
+    tic; for i=1:1e2, PolyFlag1 = celestial.polygon.mex.whichPolygonsTilesPoly_mex(LonPoly1, LatPoly1, LonPoly2, LatPoly2); end, T2=toc;
 
     fprintf('celestial.polygon.whichPolygonsTilesPoly mex version is x %f faster than non mex\n',T1./T2);
 

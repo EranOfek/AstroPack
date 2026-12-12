@@ -140,7 +140,7 @@ for Iobj=1:1:Nobj
          Err  = zeros(length(InBands),1);
          for Iband=1:1:length(InBands)
             %[InMag,Dmag,Extrap_frac] = basic_synthetic_photometry(Spec,InBands{Iband},InABV{Iband},[],[0 1]);
-            [InMag,Extrap_frac] = synphot(Spec,InBands{Iband},[],InABV{Iband});
+            [InMag,Extrap_frac] = astro.spec.synphot(Spec,InBands{Iband},[],InABV{Iband});
             InMagMat(Iobj,Iz,Iebv,Iband) = InMag;
             Diff(Iband) = MeasuredMag(Iband,1) - InMag;
             Err(Iband) = MeasuredMag(Iband,2);   % Measurment error
@@ -151,7 +151,7 @@ for Iobj=1:1:Nobj
 
          RMS(Iobj,Iz,Iebv)   = std(Diff);
          Mean(Iobj,Iz,Iebv)  = mean(Diff);
-         WMean(Iobj,Iz,Iebv) = wmean([Diff,Err]);
+         WMean(Iobj,Iz,Iebv) = tools.math.stat.wmean(Diff,Err);
 
          if (AirMass(1)==AirMass(2) && Telluric(1)==Telluric(2))
             % do nothing - Use Spec as is
@@ -162,7 +162,7 @@ for Iobj=1:1:Nobj
 
          for Iband=1:1:length(OutBands)
             %[OutMag,Dmag,Extrap_frac] = basic_synthetic_photometry(Spec,OutBands{Iband},OutABV{Iband},[],[0 1]);
-            [OutMag,Extrap_frac] = synphot(Spec,OutBands{Iband},[],OutABV{Iband});
+            [OutMag,Extrap_frac] = astro.spec.synphot(Spec,OutBands{Iband},[],OutABV{Iband});
 
             OutMagMat(Iobj,Iz,Iebv,Iband)       = OutMag;
             OutExtrapMagMat(Iobj,Iz,Iebv,Iband) = Extrap_frac;
@@ -173,7 +173,7 @@ for Iobj=1:1:Nobj
 end
 
 
-[MinRMS,MinInd] = minnd(RMS);
+[MinRMS,MinInd] = tools.math.stat.minnd(RMS);
 if (length(MinInd)==2)
    switch StatType
     case 'mean'
