@@ -12,7 +12,9 @@ function [AD, Info] = injectSources(AD, InjCat, Args)
     %   of each pair is changed in place; with 'CreateNewObj', the pairs
     %   and their New and Ref images are copied first, so the input pairs
     %   are not changed (to search the same pairs with and without the
-    %   injected sources).
+    %   injected sources). The FFT of the New kept by an AstroZOGY pair is
+    %   cleared, so the sources may also be injected into pairs that were
+    %   already subtracted.
     % Input  : - An AstroDiff (e.g., AstroZOGY) object array.
     %          - InjCat: a table with the columns iAD, X, Y and Flux (see
     %            imProc.sub.makeInjectionList).
@@ -91,6 +93,11 @@ function [AD, Info] = injectSources(AD, InjCat, Args)
             end
             Image = imUtil.art.addSources(New.Image, Cube, XY);
             New.Image = cast(Image, 'like', New.Image);
+            % AstroZOGY keeps the FFT of the New once computed: clear it, so a
+            % pair that was already subtracted is subtracted with the sources
+            if isprop(AD(Iad), 'N_hat')
+                AD(Iad).N_hat = [];
+            end
             Info.NInjected(Iad)    = numel(Is);
             Info.FluxInjected(Iad) = sum(InjCat.Flux(Is));
         end
