@@ -131,7 +131,7 @@ function Runs = newVisits(Cfg, CfgFile, Args, Say)
     for K = 1:Nv
         PoolOf(K,:) = drawVisit(N, Visits(K));
     end
-    P    = PoolOf(sub2ind([Nv Ne], Iv, Ie));
+    P    = reshape(PoolOf(sub2ind([Nv Ne], Iv, Ie)), [], 1);   % a column also for a single visit (PoolOf a row)
     Date = datetime(N.DateObs(Visits(Iv)), 'InputFormat', Fmt)' + seconds((Ie - 1) .* prod(N.Exposure));
     Nr   = numel(Iv);
     Runs = table(Visits(Iv), Ie, P, N.Pool.RA0(P), N.Pool.Dec0(P), N.Pool.dRA(P), N.Pool.dDec(P), string(Date, Fmt), ...

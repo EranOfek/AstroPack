@@ -7,7 +7,9 @@ function [Truth, Files] = simulateTile(Args)
     %      set (Cfg.Catalog.OutFile) on the tile, with their U and SED
     %      (Cfg.Catalog.SED for the stars and the power-law sources (USource
     %      1, 2, 5), GalexOnlySED for the GALEX-only and synthetic sources
-    %      (3, 4)), and the transients (X, Y, U; a
+    %      (3, 4); for SED 'MultiSED' the SED of each source's SEDClass in
+    %      ultrasat.dut.classMix(Cfg.Catalog.ClassMix), NonStellarSED for the
+    %      class 'nonstellar'), and the transients (X, Y, U; a
     %      TransientTeff blackbody). All enter usim as observed U in the
     %      r = 0 filter, without extinction: the catalog rows as a catalog
     %      with U ('Catalog' with ColNames.U of simulateCatalogField), the
@@ -99,12 +101,25 @@ function [Truth, Files] = simulateTile(Args)
         [X, Y] = WCS.sky2xy(Cat.RA, Cat.Dec);
         In = onTile(X, Y, G);
         Row = find(In);
-        [Tpl, Teff] = sedSpec(Cfg.Catalog.SED, numel(Row));
-        Only = ismember(Cat.USource(Row), [3 4]);   % GALEX-only and their synthetic copies (5: power law, the set's SED)
-        if any(Only)
-            [TplO, TeffO] = sedSpec(Cfg.Catalog.GalexOnlySED, sum(Only));
-            Tpl(Only) = TplO;
-            Teff(Only) = TeffO;
+        if strcmp(Cfg.Catalog.SED, 'MultiSED')     % the SED of each source's class
+            Mix  = ultrasat.dut.classMix(Cfg.Catalog.ClassMix);
+            SEDs = Mix.SED;
+            SEDs{strcmp(Mix.Classes, 'nonstellar')} = Cfg.Catalog.NonStellarSED;
+            Cls  = Cat.SEDClass(Row);
+            Tpl  = strings(numel(Row), 1);
+            Teff = NaN(numel(Row), 1);
+            for K = unique(Cls(:))'
+                S = Cls == K;
+                [Tpl(S), Teff(S)] = sedSpec(SEDs{K}, sum(S));
+            end
+        else
+            [Tpl, Teff] = sedSpec(Cfg.Catalog.SED, numel(Row));
+            Only = ismember(Cat.USource(Row), [3 4]);   % GALEX-only and their synthetic copies (5: power law, the set's SED)
+            if any(Only)
+                [TplO, TeffO] = sedSpec(Cfg.Catalog.GalexOnlySED, sum(Only));
+                Tpl(Only) = TplO;
+                Teff(Only) = TeffO;
+            end
         end
         E = table(Cat.RA(Row), Cat.Dec(Row), X(Row), Y(Row), Cat.U(Row), Teff, Tpl, Cat.USource(Row), Row, ...
                   zeros(numel(Row), 1), 'VariableNames', {'RA','Dec','X','Y','U','Teff','Template','USource','CatRow','TransientID'});

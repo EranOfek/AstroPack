@@ -12,14 +12,22 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
     %      distribution).
     %   3. U (AB, the r = 0 filter) = NUV + (U - NUV) of the SED, by
     %      ultrasat.dut.sedColors; the sources with U <= MaxU are kept.
+    %      SED 'MultiSED' (Mix = ultrasat.dut.classMix(ClassMix)), after
+    %      the draws of step 2: each power-law source is kept, as a
+    %      non-stellar source (galaxy or QSO, SEDClass 1, U from NUV with
+    %      NonStellarSED), with the probability Mix.NonStellarFrac of its NUV
+    %      bin; the stars are drawn apart (USource 6): per class k and U bin
+    %      i a Poisson number of mean Area*Mix.StarDensity(i,k-1), positions
+    %      random uniform in the cone, U uniform in the bin, NUV NaN.
     %   The draws do not depend on the SED, so catalogs of different SEDs
     %   with the same Seed have the same sources (positions and NUV); the
     %   one with the more negative U - NUV keeps more of them.
     %   Columns: as ultrasat.dut.buildSourceCatalog, so the same downstream
     %   code reads both: RA, Dec [deg], U [AB mag], USource (5: power law,
-    %   U from NUV with the set's SED), G, BP, RP, Plx, ErrPlx (NaN), NUV
+    %   U from NUV with the set's SED; 6: 'MultiSED' star), G, BP, RP, Plx, ErrPlx (NaN), NUV
     %   [AB mag], e_NUV, FUV, e_FUV, MatchDist, Nblend (NaN), SynthParent (0),
-    %   InGap (0).
+    %   InGap (0); 'MultiSED' only: SEDClass (the class index in
+    %   ultrasat.dut.classMix(ClassMix).Classes).
     %   Writes OutFile (a FITS binary table).
     % Input  : * ...,key,val,...
     %            'CatType' - must be 'PowerLaw' (the field that selects this
@@ -28,7 +36,12 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
     %            'Radius' - [deg] the cone radius. Default is 15.
     %            'MaxU' - Default is 22.5.
     %            'SED' - one SED for all sources: 'BB<Teff>' or a Pickles
-    %                   template name. Default is 'G2V'.
+    %                   template name; or 'MultiSED': an SED per source from
+    %                   ClassMix. Default is 'G2V'.
+    %            'ClassMix' - 'MultiSED' only: the name of the mix, as
+    %                   ultrasat.dut.classMix. Default is 'N3'.
+    %            'NonStellarSED' - 'MultiSED' only: the SED of the class
+    %                   'nonstellar' (galaxies and QSOs). Default is 'BB20000'.
     %            'Slope' - of log10 dN/dm. Default is 0.312.
     %            'Intercept' - of log10 dN/dm, with dN/dm per deg^2 per mag.
     %                   Default is -3.950 (with Slope 0.312: the GALEX AIS
@@ -41,12 +54,14 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
     %                   header (e.g. ultrasat.simconfig.headerRows). Default is {}.
     %            'Verbose' - Default is true.
     % Output : - Cat: a table of the sources (the columns above).
-    %          - Info: the expected and drawn counts, U - NUV and the files.
+    %          - Info: the expected and drawn counts, U - NUV, the kept
+    %            sources per class ('MultiSED') and the files.
     % Author : D. Kovaleva (Nov 2026)
     % Example: Cfg = ultrasat.dut.config('CatType', 'PowerLaw', 'ConfigN', 4);
     %          C = ultrasat.simconfig.toArgs(Cfg.Catalog);
     %          [Cat, Info] = ultrasat.dut.buildPowerLawCatalog(C{:});
     %          [Cat, Info] = ultrasat.dut.buildPowerLawCatalog('CatType','PowerLaw','Radius',1,'Verbose',false);
+    %          [Cat, Info] = ultrasat.dut.buildPowerLawCatalog('SED','MultiSED','Radius',1,'Verbose',false);
 
     arguments
         Args.CatType (1,:) char {mustBeMember(Args.CatType, {'PowerLaw'})} = 'PowerLaw'
@@ -55,6 +70,8 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
         Args.Radius (1,1) double {mustBePositive} = 15
         Args.MaxU (1,1) double = 22.5
         Args.SED (1,:) char = 'G2V'
+        Args.ClassMix (1,:) char = 'N3'
+        Args.NonStellarSED (1,:) char = 'BB20000'
         Args.Slope (1,1) double {mustBePositive} = 0.312
         Args.Intercept (1,1) double = -3.950
         Args.NUVRange (1,2) double = [13 26]
@@ -89,9 +106,45 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
     RA    = mod(Args.RA0 + atan2d(sin(Phi) .* SinT .* cosd(Args.Dec0), CosT - sind(Args.Dec0) .* SinD), 360);
     NUV   = log10(E1(1) + rand(N, 1) .* (E1(2) - E1(1))) ./ Args.Slope;
 
-    % 3. U of the SED and the cut
-    [~, UmNUV] = ultrasat.dut.sedColors(Args.SED, Args.GABminusVega);
-    U    = NUV + UmNUV;
+    % 3. U of the SED and the cut; 'MultiSED': the power-law sources kept as
+    %    non-stellar, then the stars from the star densities of the class mix
+    IsMulti = strcmp(Args.SED, 'MultiSED');
+    if IsMulti
+        Mix = ultrasat.dut.classMix(Args.ClassMix);
+        if Args.NUVRange(1) < Mix.Edges(1) || Args.NUVRange(2) > Mix.Edges(end)
+            error('dut:buildPowerLawCatalog:ClassMixRange', 'NUVRange %s is outside the NUV bins of the class mix %s (%g-%g)', ...
+                  mat2str(Args.NUVRange), Args.ClassMix, Mix.Edges(1), Mix.Edges(end));
+        end
+        Ncls  = numel(Mix.Classes);
+        SEDs  = Mix.SED;
+        SEDs{1} = Args.NonStellarSED;
+        [~, UmNUV] = ultrasat.dut.sedColors(Args.NonStellarSED, Args.GABminusVega);
+        NonSt = rand(N, 1) < Mix.NonStellarFrac(discretize(NUV, Mix.Edges));
+        % the stars: a Poisson number per class and U bin, uniform positions in the cone and U in the bin
+        Ns    = poissrnd(Area .* Mix.StarDensity);                     % [NU x Ncls-1]
+        Nst   = sum(Ns(:));
+        [Iu, Ik] = ndgrid(1:size(Ns,1), 2:Ncls);
+        Iu    = repelem(Iu(:), Ns(:));
+        StCls = repelem(Ik(:), Ns(:));
+        CosS  = 1 - rand(Nst, 1) .* (1 - cosd(Args.Radius));
+        SinS  = sqrt(1 - CosS.^2);
+        PhiS  = 2*pi*rand(Nst, 1);
+        SinDS = sind(Args.Dec0) .* CosS + cosd(Args.Dec0) .* SinS .* cos(PhiS);
+        DecS  = asind(SinDS);
+        RAS   = mod(Args.RA0 + atan2d(sin(PhiS) .* SinS .* cosd(Args.Dec0), CosS - sind(Args.Dec0) .* SinDS), 360);
+        Lo    = Mix.UEdges(Iu);
+        US    = Lo(:) + rand(Nst, 1) .* (reshape(Mix.UEdges(Iu + 1), [], 1) - Lo(:));
+        RA    = [RA(NonSt); RAS];
+        Dec   = [Dec(NonSt); DecS];
+        U     = [NUV(NonSt) + UmNUV; US];
+        Class = [ones(sum(NonSt), 1); StCls];
+        Src   = [5*ones(sum(NonSt), 1); 6*ones(Nst, 1)];
+        NUV   = [NUV(NonSt); NaN(Nst, 1)];
+    else
+        [~, UmNUV] = ultrasat.dut.sedColors(Args.SED, Args.GABminusVega);
+        U   = NUV + UmNUV;
+        Src = 5*ones(N, 1);
+    end
     Keep = U <= Args.MaxU;
     Nk   = sum(Keep);
 
@@ -99,26 +152,52 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
     Cat0(:,1)  = RA(Keep);
     Cat0(:,2)  = Dec(Keep);
     Cat0(:,3)  = U(Keep);
-    Cat0(:,4)  = 5;
+    Cat0(:,4)  = Src(Keep);
     Cat0(:,10) = NUV(Keep);
     Cat0(:,16) = 0;
     Cat0(:,17) = 0;
     Names = {'RA','Dec','U','USource','G','BP','RP','Plx','ErrPlx','NUV','e_NUV','FUV','e_FUV', ...
              'MatchDist','Nblend','SynthParent','InGap'};
     Units = {'deg','deg','mag','','mag','mag','mag','mas','mas','mag','mag','mag','mag','arcsec','','',''};
+    if IsMulti
+        Cat0(:,18) = Class(Keep);
+        Names{18}  = 'SEDClass';
+        Units{18}  = '';
+    end
     Cat = array2table(Cat0, 'VariableNames', Names);
     Cat.Properties.VariableUnits = Units;
 
-    Info = struct('N', Nk, 'Ndrawn', N, 'Nexpected', Nexp, 'Area', Area, 'UmNUV', UmNUV, ...
+    Info = struct('N', Nk, 'Ndrawn', N, 'Nexpected', Nexp, 'Area', Area, 'UmNUV', UmNUV, 'NClass', [], ...
                   'Time', toc(T0), 'Files', {{}});
-    Say('power law 10^(%.3f NUV %+.3f), NUV %g-%g, %.0f deg^2: %d drawn (%.0f expected); SED %s, U - NUV = %.3f; U <= %.2f: %d sources (%.0f s)', ...
-        Args.Slope, Args.Intercept, Args.NUVRange, Area, N, Nexp, Args.SED, UmNUV, Args.MaxU, Nk, Info.Time);
+    if IsMulti
+        Info.NClass = accumarray(Class(Keep), 1, [Ncls 1])';
+        Say('power law 10^(%.3f NUV %+.3f), NUV %g-%g, %.0f deg^2: %d drawn (%.0f expected), %d kept as non-stellar (%s, U - NUV = %.3f); stars of mix %s: %d; U <= %.2f: %d sources (%.0f s)', ...
+            Args.Slope, Args.Intercept, Args.NUVRange, Area, N, Nexp, sum(NonSt), Args.NonStellarSED, UmNUV, Args.ClassMix, ...
+            Nst, Args.MaxU, Nk, Info.Time);
+        for K = 1:Ncls
+            Say('  %-10s %-8s %d sources', Mix.Classes{K}, SEDs{K}, Info.NClass(K));
+        end
+    else
+        Say('power law 10^(%.3f NUV %+.3f), NUV %g-%g, %.0f deg^2: %d drawn (%.0f expected); SED %s, U - NUV = %.3f; U <= %.2f: %d sources (%.0f s)', ...
+            Args.Slope, Args.Intercept, Args.NUVRange, Area, N, Nexp, Args.SED, UmNUV, Args.MaxU, Nk, Info.Time);
+    end
 
     if ~isempty(Args.OutFile)
-        H = { ...
-            'CATTYPE',  'PowerLaw',     'random uniform positions, NUV from a power law'; ...
-            'SED',      Args.SED,       'the SED of all sources'; ...
-            'UMNUV',    UmNUV,          'U - NUV of the SED'; ...
+        if IsMulti
+            HS = {'SED', 'MultiSED', 'an SED per source, by class (column SEDClass)'; ...
+                  'CLASSMIX', Args.ClassMix, 'the class mix, ultrasat.dut.classMix'; ...
+                  'UMNUV', UmNUV, 'U - NUV of the non-stellar sources (SEDClass 1)'; ...
+                  'NNONST', int32(sum(NonSt)), 'power-law sources kept as non-stellar'; ...
+                  'NSTARS', int32(Nst), 'stars drawn from the star densities'; ...
+                  'USRC6', 'star_density', 'USource 6: star, U from the class star density'};
+            for K = 1:numel(SEDs)
+                HS(end+1,:) = {sprintf('SEDCL%02d', K), [Mix.Classes{K} ':' SEDs{K}], sprintf('SEDClass %d', K)}; %#ok<AGROW>
+            end
+        else
+            HS = {'SED',   Args.SED, 'the SED of all sources'; ...
+                  'UMNUV', UmNUV,    'U - NUV of the SED'};
+        end
+        H = [{'CATTYPE',  'PowerLaw',     'random uniform positions, NUV from a power law'}; HS; { ...
             'UFILTER',  'ULTRASAT r=0', 'U: AB, the ULTRASAT filter at the field center'; ...
             'MAXU',     Args.MaxU,      'U cut'; ...
             'CONE_RA',  Args.RA0,       '[deg] cone center'; ...
@@ -131,7 +210,7 @@ function [Cat, Info] = buildPowerLawCatalog(Args)
             'NEXPECT',  Nexp,           'expected number of sources over the NUV range'; ...
             'NDRAWN',   int32(N),       'drawn number of sources over the NUV range'; ...
             'USRC5',    'power_law',    'USource 5: power-law source, U from NUV with SED'; ...
-            'NSRC',     int32(Nk),      'number of sources'};
+            'NSRC',     int32(Nk),      'number of sources'}];
         H = [H; Args.Header];
         ultrasat.dut.writeTable(Cat, Args.OutFile, H, 'SOURCES');
         Info.Files = {Args.OutFile};

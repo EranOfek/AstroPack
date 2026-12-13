@@ -33,7 +33,11 @@ function Cfg = config(Args)
     % Input  : * ...,key,val,...
     %            --- the set
     %            'SED' - the spectrum of all catalog sources: 'G2V' (default)
-    %                   or 'BB20000' (a 20000 K blackbody).
+    %                   or 'BB20000' (a 20000 K blackbody); or 'MultiSED'
+    %                   ('PowerLaw' only): the power-law sources kept as
+    %                   non-stellar (GalexOnlySED) by the NUV fractions of
+    %                   ClassMix, and stars drawn per class from its star
+    %                   densities (see ultrasat.dut.buildPowerLawCatalog).
     %            'ConfigN' - the configuration number within the SED; a
     %                   changed configuration needs a new number. Default is 1.
     %            'VersionSuffix' - appended to the set name: DUT-<SED>-<ConfigN><VersionSuffix>,
@@ -62,6 +66,9 @@ function Cfg = config(Args)
     %                   the N3 field, NUV 15-20.5).
     %            'LawNUVRange' - 'PowerLaw' only: [mag] the NUV range of the
     %                   law. Default is [13 26].
+    %            'ClassMix' - 'MultiSED' only: the non-stellar fractions and
+    %                   the star densities per class, as ultrasat.dut.classMix.
+    %                   Default is 'N3'.
     %            'CatRadius' - [deg] the radius of the catalog cone around the
     %                   field center. Default is 15.
     %            'MaxU' - the faintest U (AB, r = 0 filter) kept. Default is 22.5.
@@ -166,12 +173,13 @@ function Cfg = config(Args)
     % Example: Cfg = ultrasat.dut.config('ConfigN', 3);                    % DUT-G2V-3
     %          Cfg = ultrasat.dut.config('SED', 'BB20000', 'ConfigN', 2);  % DUT-BB20000-2
     %          Cfg = ultrasat.dut.config('CatType', 'PowerLaw', 'ConfigN', 4, 'DitherLeg', 4, 'VersionSuffix', '-ap2');  % DUT-G2V-4-ap2
+    %          Cfg = ultrasat.dut.config('SED', 'MultiSED', 'CatType', 'PowerLaw', 'ConfigN', 1);  % DUT-MultiSED-1
     %          Cfg = ultrasat.simconfig.read(File);                        % a saved set
     %          C   = ultrasat.simconfig.toArgs(Cfg.Usim);
 
     arguments
         % the set
-        Args.SED (1,:) char {mustBeMember(Args.SED, {'G2V', 'BB20000'})} = 'G2V'
+        Args.SED (1,:) char {mustBeMember(Args.SED, {'G2V', 'BB20000', 'MultiSED'})} = 'G2V'
         Args.ConfigN (1,1) double {mustBePositive, mustBeInteger} = 1
         Args.VersionSuffix (1,:) char = ''
         Args.Field (1,:) char = 'N3'
@@ -185,6 +193,7 @@ function Cfg = config(Args)
         Args.LawSlope (1,1) double {mustBePositive} = 0.312
         Args.LawIntercept (1,1) double = -3.950
         Args.LawNUVRange (1,2) double = [13 26]
+        Args.ClassMix (1,:) char = 'N3'
         Args.CatRadius (1,1) double = 15
         Args.MaxU (1,1) double = 22.5
         Args.MatchRadius (1,1) double = 3
@@ -252,6 +261,9 @@ function Cfg = config(Args)
     Cfg.Meta = struct('Task', 'DUT', 'SED', Args.SED, 'ConfigN', Args.ConfigN, 'Version', Version, ...
                       'Field', Args.Field, 'RA0', Args.RA0, 'Dec0', Args.Dec0, 'T0', Args.T0, 'Seed', Args.Seed);
     IsPL = strcmp(Args.CatType, 'PowerLaw');
+    if strcmp(Args.SED, 'MultiSED') && ~IsPL
+        error('dut:config:MultiSED', 'SED ''MultiSED'' needs CatType ''PowerLaw''');
+    end
     if IsPL
         Cfg.Meta.CatType = Args.CatType;
     end
@@ -294,6 +306,10 @@ function Cfg = config(Args)
                              'MaxU', Args.MaxU, 'SED', Args.SED, 'Slope', Args.LawSlope, 'Intercept', Args.LawIntercept, ...
                              'NUVRange', Args.LawNUVRange, 'GABminusVega', Args.GABminusVega, 'Seed', Base + 1, ...
                              'OutFile', Cfg.Catalog.OutFile);
+        if strcmp(Args.SED, 'MultiSED')
+            Cfg.Catalog.ClassMix      = Args.ClassMix;
+            Cfg.Catalog.NonStellarSED = Args.GalexOnlySED;
+        end
     end
 
     % the scene: no extinction, the catalog's own U cut
