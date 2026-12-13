@@ -276,6 +276,28 @@ function Result = unitTest()
         error('FAIL: mode %.2f far from background %d', M17, Back17);
     end
 
+    % ------------------------------------------------------------------
+    % 18. imUtil.background.backVar 'Fit','bilinear': a bilinear sky is
+    %     recovered, and a bright-star halo is not subtracted with it
+    % ------------------------------------------------------------------
+    N18 = 1716;
+    [X18, Y18] = meshgrid(((1:N18) - (N18 + 1)/2)/(N18/2), ((1:N18) - (N18 + 1)/2)/(N18/2));
+    Sky18  = 100 + X18 - 1.5.*Y18 + 1.5.*X18.*Y18;
+    Halo18 = 60.*exp(-hypot((X18 - 0.75).*N18/2, (Y18 + 0.65).*N18/2)./150);
+    A18    = {'Method',@imUtil.background.modeVar_LogHist, 'Block',[256 256]};
+    [B18, ~, ~, ~, F18] = imUtil.background.backVar(single(poissrnd(Sky18)), A18{:}, 'Fit','bilinear');
+    % the block sigmas are uniform, so a few blocks may be removed by chance
+    if max(abs(B18 - Sky18), [], 'all') > 1 || F18.Nblock < 40
+        error('FAIL: backVar Fit=bilinear does not recover a bilinear sky');
+    end
+    Im18   = single(poissrnd(Sky18 + Halo18));
+    Core18 = Halo18 > 30;
+    B18i   = imUtil.background.backVar(Im18, A18{:});
+    [B18f, ~, ~, ~, F18] = imUtil.background.backVar(Im18, A18{:}, 'Fit','bilinear');
+    if F18.Nrej < 1 || median(B18f(Core18) - Sky18(Core18)) > 0.5.*median(B18i(Core18) - Sky18(Core18))
+        error('FAIL: backVar Fit=bilinear follows the halo');
+    end
+
     fprintf('=== All tests PASSED ===\n');
 
 end

@@ -71,6 +71,16 @@ function [Result, FailedList] = backVar(Obj, Args)
     %                   imUtil.background.backVar. Not used by the
     %                   backBertin methods.
     %                   Default is 'nearest'.
+    %            'Fit' - 'none' (interpolate the block values) | 'bilinear'
+    %                   (fit a + b*X + c*Y + d*X*Y to the block values, the
+    %                   blocks with an extreme sigma removed first). See
+    %                   imUtil.background.backVar. Not used by the
+    %                   backBertin methods.
+    %                   Default is 'none'.
+    %            'FitNsigma' - Block sigma rejection threshold of the
+    %                   'bilinear' fit. Default is 3.
+    %            'FitMinBlocks' - Minimum number of blocks for the
+    %                   'bilinear' fit. Default is 6.
     %            'SubBack' - A logical indicating if to subtract
     %                   background. Default is false.
     %            'AddHeaderInfo' - If true, then will update image header
@@ -122,6 +132,9 @@ function [Result, FailedList] = backVar(Obj, Args)
 
         Args.ExtendFull = true;
         Args.ExtrapMethod = 'nearest';  % 'nearest' | 'linear'
+        Args.Fit          = 'none';     % 'none' | 'bilinear'
+        Args.FitNsigma    = 3;
+        Args.FitMinBlocks = 6;
         
         Args.SubBack    = false;
         Args.AddHeaderInfo = true;
@@ -211,7 +224,10 @@ function [Result, FailedList] = backVar(Obj, Args)
                                                  'Overlap',Args.Overlap,...
                                                  'CCDSEC',Args.CCDSEC,...
                                                  'ExtendFull',Args.ExtendFull,...
-                                                 'ExtrapMethod',Args.ExtrapMethod);
+                                                 'ExtrapMethod',Args.ExtrapMethod,...
+                                                 'Fit',Args.Fit,...
+                                                 'FitNsigma',Args.FitNsigma,...
+                                                 'FitMinBlocks',Args.FitMinBlocks);
             end
             catch ME
                 FailedList = [FailedList,Iobj];

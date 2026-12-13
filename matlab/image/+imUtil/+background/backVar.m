@@ -1,4 +1,4 @@
-function [Back, Var, BackSmall, VarSmall] = backVar(Image, Args)
+function [Back, Var, BackSmall, VarSmall, FitInfo] = backVar(Image, Args)
     % Estimate the background and variance (image or scalar) of an image
     %   See also: imUtil.background.backVarScalar
     % Input  : - A 2D image.
@@ -54,13 +54,43 @@ function [Back, Var, BackSmall, VarSmall] = backVar(Image, Args)
     %                           the variance image is floored at the lowest
     %                           block variance.
     %                   Default is 'nearest'.
-    %                   
+    %            'Fit' - How the background is built from the block values:
+    %                   'none' - interpolate the block values (sparse2full);
+    %                   'bilinear' - fit B = a + b*X + c*Y + d*X*Y to the
+    %                           block values and use the fitted surface. Before
+    %                           the fit, the blocks whose sigma (sqrt of the
+    %                           block variance) is above the median block sigma
+    %                           by more than 'FitNsigma' robust spreads
+    %                           (1.4826*MAD) are removed (e.g., blocks raised by
+    %                           the halo of a bright star). The surface is too
+    %                           stiff to follow a halo, so the halo is not
+    %                           subtracted with the sky (issue #1513), but it
+    %                           does not follow background variations smaller
+    %                           than the image either. The variance is not
+    %                           fitted. Not used with a scalar background
+    %                           (empty 'Block' and 'CCDSEC').
+    %                   Default is 'none'.
+    %            'FitNsigma' - The block sigma rejection threshold of the
+    %                   'bilinear' fit [robust spreads]. Default is 3.
+    %            'FitMinBlocks' - The minimum number of blocks for the
+    %                   'bilinear' fit. Blocks are not removed if fewer
+    %                   would remain, and with fewer valid blocks the block
+    %                   values are interpolated as with 'none'.
+    %                   Default is 6.
+    %
     % Output : - A background image (or scalar).
     %          - A variance image (or scalar)
     %          - The small background image - the background evaluated in
-    %            each block.
+    %            each block. With 'Fit','bilinear', the fitted surface at
+    %            the block centers.
     %          - The small variance image - the variance evaluated in
     %            each block.
+    %          - A structure with the 'bilinear' fit information:
+    %            .Nblock - number of blocks fitted (0 if not fitted).
+    %            .Nrej - number of blocks removed before the fit.
+    %            .Par - [a b c d], with X and Y in units of the image half
+    %                   size, measured from the image center.
+    %            .RMS - rms of the fitted blocks around the surface.
     % Author : Eran Ofek (2025 Oct) 
     % Example: R=poissrnd(ones(1726,1726).*100);
     %          [B,V]=imUtil.background.backVar(R);
@@ -72,6 +102,7 @@ function [Back, Var, BackSmall, VarSmall] = backVar(Image, Args)
     %          [B,V]=imUtil.background.backVar(R, 'Method', {@median, 'rvar_mex'}, 'ExtendFull',false); % scalar output
     %          [B,V]=imUtil.background.backVar(R, 'Method',@imUtil.background.modeVar_LogHist, 'Block',[256 256], 'ExtendFull',false); % small matrix output
     %          [B,V]=imUtil.background.backVar(R, 'Method',@imUtil.background.modeVar_LogHist, 'Block',[256 256]); % full matrix output
+    %          [B,V,~,~,FitInfo]=imUtil.background.backVar(R, 'Block',[256 256], 'Fit','bilinear'); % bilinear surface
 
     arguments
         Image
@@ -87,7 +118,13 @@ function [Back, Var, BackSmall, VarSmall] = backVar(Image, Args)
 
         Args.ExtendFull = true;
         Args.ExtrapMethod = 'nearest';  % 'nearest' | 'linear'
+
+        Args.Fit          = 'none';     % 'none' | 'bilinear'
+        Args.FitNsigma    = 3;
+        Args.FitMinBlocks = 6;
     end
+
+    FitInfo = struct('Nblock',0, 'Nrej',0, 'Par',nan(1,4), 'RMS',NaN);
 
     ImageFieldName = 'Im';
 
@@ -133,11 +170,45 @@ function [Back, Var, BackSmall, VarSmall] = backVar(Image, Args)
         VarSmall  = reshape(VarSmall, fliplr(Nxy));
     
 
+        VecY   = floor(Center(1:Nxy(2),2));
+        VecX   = floor(Center(1:Nxy(2):end,1));
+
+        if strcmpi(Args.Fit, 'bilinear')
+            % a + b*X + c*Y + d*X*Y fitted to the block values, after removing
+            % the blocks with an extreme sigma (e.g., a bright star halo)
+            SizeIm = size(Image);
+            NormX  = @(X) (X - (SizeIm(2) + 1).*0.5)./(SizeIm(2).*0.5);
+            NormY  = @(Y) (Y - (SizeIm(1) + 1).*0.5)./(SizeIm(1).*0.5);
+            [MatX, MatY] = meshgrid(NormX(VecX), NormY(VecY));
+            H      = [ones(numel(MatX),1), MatX(:), MatY(:), MatX(:).*MatY(:)];
+            MinBlocks = max(Args.FitMinBlocks, 4);
+            Use    = isfinite(BackSmall(:));
+            if nnz(Use)>=MinBlocks
+                Sig    = sqrt(double(VarSmall(:)));
+                Valid  = Use & isfinite(Sig);
+                MedSig = median(Sig(Valid));
+                Spread = 1.4826.*median(abs(Sig(Valid) - MedSig));
+                Rej    = Valid & Sig>(MedSig + Args.FitNsigma.*Spread);
+                if Spread>0 && nnz(Use & ~Rej)>=MinBlocks
+                    Use          = Use & ~Rej;
+                    FitInfo.Nrej = nnz(Rej);
+                end
+                Par            = H(Use,:) \ double(BackSmall(Use));
+                FitInfo.Nblock = nnz(Use);
+                FitInfo.Par    = Par.';
+                FitInfo.RMS    = std(double(BackSmall(Use)) - H(Use,:)*Par);
+                BackSmall      = cast(reshape(H*Par, size(BackSmall)), 'like',BackSmall);
+            end
+        end
+
         % do not interpolate/extrapolate sparse back/var to full image
         if Args.ExtendFull
-            VecY   = floor(Center(1:Nxy(2),2));
-            VecX   = floor(Center(1:Nxy(2):end,1));
-            Back   = imUtil.image.sparse2full(BackSmall, VecX, VecY, size(Image), 'Smooth',false, 'ExtrapMethod',Args.ExtrapMethod);
+            if FitInfo.Nblock>0
+                [MatX, MatY] = meshgrid(NormX(1:SizeIm(2)), NormY(1:SizeIm(1)));
+                Back = cast(Par(1) + Par(2).*MatX + Par(3).*MatY + Par(4).*MatX.*MatY, 'like',Image);
+            else
+                Back = imUtil.image.sparse2full(BackSmall, VecX, VecY, size(Image), 'Smooth',false, 'ExtrapMethod',Args.ExtrapMethod);
+            end
             Var    = imUtil.image.sparse2full(VarSmall, VecX, VecY, size(Image),  'Smooth',false, 'ExtrapMethod',Args.ExtrapMethod);
             if strcmpi(Args.ExtrapMethod,'linear')
                 % a noisy edge block can drive the extrapolated variance
