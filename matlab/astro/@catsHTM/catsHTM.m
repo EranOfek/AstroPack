@@ -718,18 +718,9 @@ classdef catsHTM
             I = I + 1;
             Data(I).Status  = true;
             Data(I).iscatsHTM  = true;
-            Data(I).Dir  = '/GAIA/DR4_19/';
-            Data(I).Name = 'GAIADR419';   % no '_' in catalog names (the index name is the part before the first '_'), as GAIADR219
-            Data(I).Desc = 'GAIA-DR4 catalog / G<19 subset of GAIADR4 (574M sources, 131 columns)';
-            Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
-            Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
-
-            I = I + 1;
-            Data(I).Status  = true;
-            Data(I).iscatsHTM  = true;
-            Data(I).Dir  = '/GAIA/DR4slim/';
-            Data(I).Name = 'GAIADR4slim';
-            Data(I).Desc = 'GAIA-DR4 catalog / 16 columns of GAIADR4 (astrometry, G/BP/RP, ruwe, RV, source_id), all 2.0B sources';
+            Data(I).Dir  = '/GAIA/DR4slim_19/';
+            Data(I).Name = 'GAIADR4slim19';   % no '_' in catalog names (the index name is the part before the first '_'), as GAIADR219
+            Data(I).Desc = 'GAIA-DR4 catalog / G<19 sources of GAIADR4 (574M), 16 columns (astrometry, G/BP/RP, ruwe, RV, source_id)';
             Data(I).Ref  = 'Gaia collaboration 2026 (Gaia DR4)';
             Data(I).RefLink = 'https://www.cosmos.esa.int/web/gaia/dr4';
 
