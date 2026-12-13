@@ -295,6 +295,16 @@ classdef PhotCalibTrans < Component
         % magnitudes together and cancels in their difference).
         AperCorrColorTerm = {}
 
+        % The stars the positional aperture correction was fitted on and how
+        % they were selected, so that the epochs of a coadd can fit their own
+        % constant term on the same stars (epochAperCorrConst, called by
+        % applyPhotCalibShifts). Struct with .RA, .Dec [deg] (column vectors),
+        % .RefFluxCol, .Sel (the selection arguments of calcAperCorr),
+        % .SigmaClip, .MaxIter; [] when calcAperCorr did not fit a positional
+        % correction or the catalog has no RA/Dec (e.g. a calibration restored
+        % from a header).
+        AperCorrStars = []
+
         % Constant band
         DeltaZP_CB = NaN        % Constant-band delta ZP [mag] (set by applyConstBand)
 
@@ -4531,7 +4541,9 @@ classdef PhotCalibTrans < Component
             %            'PosMaxIter'     - Fit iterations (1 disables clip). Default 3.
             %            'Verbose'        - Enable verbose output. Default is false.
             % Output : - PhotCalibTrans object with AperCorr, AperCorrColNames,
-            %            and AperCorrNStars populated.
+            %            and AperCorrNStars populated; with a positional fit
+            %            also AperCorrPositional and AperCorrStars (the fitted
+            %            stars and their selection, for epochAperCorrConst).
             % Author : D. Kovaleva (Mar 2026)
             % Example: PC = PC.calcAperCorr(Cat);
             %          PC = PC.calcAperCorr(Cat, 'RefFluxCol', 'FLUX_PSF');
@@ -4594,6 +4606,7 @@ classdef PhotCalibTrans < Component
             % Reset any previous positional fits.
             Obj.AperCorrPositional = {};
             Obj.AperCorrColorTerm  = {};
+            Obj.AperCorrStars      = [];
 
             % Resolve the CCDSEC used to normalize the positional fit onto
             % [-1,1]: explicit arg wins, else the object's CCDSEC (populated
@@ -4697,82 +4710,16 @@ classdef PhotCalibTrans < Component
                 return;
             end
 
-            % Filter by S/N
-            HaveSN = ismember(Args.SNColName, AllColNames);
-            if HaveSN
-                SN = CatObj.getCol(Args.SNColName);
-                Mask = SN > Args.MinSN & SN < Args.MaxSN;
-            else
-                Msg = sprintf('calcAperCorr: S/N column %s not found - using all sources', Args.SNColName);
-                Obj.msgLog(LogLevel.Warning, Msg);
-                Mask = true(CatObj.sizeCatalog, 1);
-            end
-
-            % Screen by SN-corrected PSF-fit quality (issue #1274): artifact
-            % detections (e.g. the ~500 ghost-halo pseudo-sources that
-            % steered the positional fit to a ~1 mag/crop gradient) carry
-            % PSF_CHI2DOF far above real stars at the same S/N. A raw chi2
-            % cut cannot separate them from good bright stars, whose
-            % chi2/dof is legitimately inflated by the systematic floor of
-            % issue #1271, E[chi2dof] = 1 + (SN*SysFloor/1.086)^2. Divide
-            % that floor out and cut the corrected chi2 at MaxCorrChi2:
-            % real stars sit at ~1-1.6, ghosts at ~60. AND-combined with
-            % the S/N mask.
-            if ~isempty(Args.MaxCorrChi2)
-                if ismember(Args.Chi2ColName, AllColNames) && HaveSN
-                    Chi2     = CatObj.getCol(Args.Chi2ColName);
-                    CorrChi2 = Chi2(:) ./ (1 + (SN(:).*Args.SysFloor./1.086).^2);
-                    Mask     = Mask & CorrChi2 < Args.MaxCorrChi2;
-                else
-                    Obj.msgLog(LogLevel.Warning, sprintf( ...
-                        'calcAperCorr: column %s or %s not found - corrected-chi2 screen skipped', ...
-                        Args.Chi2ColName, Args.SNColName));
-                end
-            end
-
-            % Legacy raw chi2 range (superseded by the SN-corrected screen
-            % above; off by default). Applied as an additional cut when set.
-            if ~isempty(Args.Chi2Range)
-                if ismember(Args.Chi2ColName, AllColNames)
-                    Chi2 = CatObj.getCol(Args.Chi2ColName);
-                    Mask = Mask & Chi2(:) > Args.Chi2Range(1) & Chi2(:) < Args.Chi2Range(2);
-                else
-                    Obj.msgLog(LogLevel.Warning, sprintf( ...
-                        'calcAperCorr: chi2 column %s not found - chi2 range screen skipped', ...
-                        Args.Chi2ColName));
-                end
-            end
-
-            % Reject bad-flag detections (FLAGS bitmask). Saturated / NaN /
-            % negative / cosmic-ray / near-edge sources bias the aperture
-            % correction; NearEdge in particular levers the position-dependent
-            % fit toward the crop corners. AND-combined with the S/N mask.
-            if Args.FilterBadFlags && ~isempty(Args.BadFlags) && ...
-                    ismember(Args.FlagsColName, AllColNames)
-                BD = BitDictionary(Args.BitDictName);
-                [BadInd, ~] = BD.name2bit(Args.BadFlags);
-                BadInd = double(BadInd(:));
-                Missing = Args.BadFlags(~isfinite(BadInd));
-                if ~isempty(Missing)
-                    Obj.msgLog(LogLevel.Warning, sprintf( ...
-                        'calcAperCorr: bad-flag name(s) not in %s: %s', ...
-                        Args.BitDictName, strjoin(Missing, ', ')));
-                end
-                BadInd = BadInd(isfinite(BadInd));
-                if ~isempty(BadInd)
-                    BadMask = uint32(0);
-                    for Ib = 1:numel(BadInd)
-                        BadMask = bitor(BadMask, bitshift(uint32(1), uint32(BadInd(Ib))));
-                    end
-                    FlagsVec = CatObj.getCol(Args.FlagsColName);
-                    FlagsVec(isnan(FlagsVec)) = 0;
-                    IsBad = bitand(uint32(FlagsVec), BadMask) ~= 0;
-                    Mask = Mask & ~IsBad(:);
-                end
-            elseif Args.FilterBadFlags && ~ismember(Args.FlagsColName, AllColNames)
-                Obj.msgLog(LogLevel.Warning, sprintf( ...
-                    'calcAperCorr: FLAGS column %s not found - bad-flag filter skipped', Args.FlagsColName));
-            end
+            % Calibrator selection: S/N window, SN-corrected PSF-fit chi2 and
+            % bad flags (aperCorrStarMask). The epochs of a coadd select with
+            % the same screens (epochAperCorrConst), so they are kept with the
+            % fitted stars in AperCorrStars.
+            Sel = struct('SNColName', Args.SNColName, 'MinSN', Args.MinSN, 'MaxSN', Args.MaxSN, ...
+                         'Chi2ColName', Args.Chi2ColName, 'SysFloor', Args.SysFloor, ...
+                         'MaxCorrChi2', Args.MaxCorrChi2, 'Chi2Range', Args.Chi2Range, ...
+                         'FilterBadFlags', Args.FilterBadFlags, 'BadFlags', {Args.BadFlags}, ...
+                         'FlagsColName', Args.FlagsColName, 'BitDictName', Args.BitDictName);
+            Mask = Obj.aperCorrStarMask(CatObj, Sel, 'calcAperCorr');
 
             NStars = sum(Mask);
             if NStars < 5
@@ -5062,6 +5009,17 @@ classdef PhotCalibTrans < Component
                     end
                     Obj.AperCorrPositional = PosCell;
                     Obj.AperCorrColorTerm  = ColCell;
+                    % The fitted stars (RA, Dec) and their selection, for the
+                    % per-epoch constant (epochAperCorrConst). Left empty when
+                    % the catalog has no sky coordinates.
+                    try
+                        [RAall, DecAll] = CatObj.getLonLat('deg');
+                        Obj.AperCorrStars = struct('RA', RAall(Mask), 'Dec', DecAll(Mask), ...
+                            'RefFluxCol', Args.RefFluxCol, 'Sel', Sel, ...
+                            'SigmaClip', Args.PosSigmaClip, 'MaxIter', Args.PosMaxIter);
+                    catch
+                        Obj.AperCorrStars = [];
+                    end
                 end
             end
 
@@ -5112,6 +5070,11 @@ classdef PhotCalibTrans < Component
             %                     'positional' - the positional fit only; columns
             %                                    without one are left unchanged
             %                                    (no scalar fallback).
+            %            'ConstShift' - [1 x N_aper] shift [mag] added to the
+            %                     positional surface of each column of
+            %                     AperCorrColNames: an epoch's own constant term
+            %                     minus the coadd's (epochAperCorrConst). NaN
+            %                     entries, or [] (default), leave the surface as is.
             % Output : - CatObj with corrected magnitude columns (in place).
             % Author : D. Kovaleva (Aug 2026)
             % Example: Cat = PC.applyAperCorr(Cat);
@@ -5125,6 +5088,7 @@ classdef PhotCalibTrans < Component
                 Args.ColColor (1,:) char = 'BP_RP'   % colour column for the aperture-correction colour term
                 Args.ColColorDist (1,:) char = 'GAIA_DIST'    % companion match distance [arcsec]
                 Args.ColorMaxDist (1,1) double = 1            % accept the colour only within this separation
+                Args.ConstShift double = []          % [1 x N_aper] shift [mag] added to the positional surface of each column (an epoch's own constant term, epochAperCorrConst); NaN or [] = none
                 Args.ApplyColorTerm logical = false  % add the fitted colour term A5*(colour-anchor) to the magnitudes. FALSE by default and in the pipeline: catalog magnitudes are left colour-uncorrected by policy, and the coefficient is published in the header (APCC_<tag>) so imProc.calib.applyColorTerm can apply it on demand. Set true only to reproduce the pre-policy behaviour.
             end
             if isempty(Obj.AperCorr) || isempty(Obj.AperCorrColNames)
@@ -5168,6 +5132,9 @@ classdef PhotCalibTrans < Component
                 % Position-dependent shift, unless the caller forced 'scalar'.
                 if ~strcmp(Args.Mode, 'scalar')
                     dCorr = Obj.aperCorrAtPos(Iap, Xper, Yper);
+                    if ~isempty(dCorr) && numel(Args.ConstShift) >= Iap && isfinite(Args.ConstShift(Iap))
+                        dCorr = dCorr + Args.ConstShift(Iap);
+                    end
                 end
                 % Colour term, added on top of the positional surface. Off by
                 % default: the fitted coefficient is published in the header
@@ -5235,6 +5202,225 @@ classdef PhotCalibTrans < Component
                 end
             end
             dCorr = dCorr(:);
+        end
+
+        function Mask = aperCorrStarMask(Obj, CatObj, Sel, Caller)
+            % Select the stars an aperture correction is fitted on.
+            %   The screens of calcAperCorr: the S/N window (MinSN, MaxSN), the
+            %   SN-corrected PSF-fit chi2 (issue #1274), an optional raw chi2
+            %   range, and bad FLAGS bits. A missing column skips its screen
+            %   with a warning. Used by calcAperCorr (coadd) and by
+            %   epochAperCorrConst (its epochs), so both apply the same cuts.
+            % Input  : - PhotCalibTrans object (for the log).
+            %          - AstroCatalog.
+            %          - Struct of selection parameters with the fields
+            %            SNColName, MinSN, MaxSN, Chi2ColName, SysFloor,
+            %            MaxCorrChi2, Chi2Range, FilterBadFlags, BadFlags,
+            %            FlagsColName, BitDictName: the calcAperCorr arguments
+            %            of the same names, as stored in AperCorrStars.Sel.
+            %          - Name of the caller, used in the warnings. Default is
+            %            'aperCorrStarMask'.
+            % Output : - Logical column vector, true for the selected stars.
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: Mask = PC.aperCorrStarMask(Cat, PC.AperCorrStars.Sel);
+            arguments
+                Obj
+                CatObj
+                Sel struct
+                Caller (1,:) char = 'aperCorrStarMask'
+            end
+            AllColNames = CatObj.ColNames;
+
+            % Filter by S/N
+            HaveSN = ismember(Sel.SNColName, AllColNames);
+            if HaveSN
+                SN = CatObj.getCol(Sel.SNColName);
+                Mask = SN > Sel.MinSN & SN < Sel.MaxSN;
+            else
+                Msg = sprintf([Caller, ': S/N column %s not found - using all sources'], Sel.SNColName);
+                Obj.msgLog(LogLevel.Warning, Msg);
+                Mask = true(CatObj.sizeCatalog, 1);
+            end
+
+            % Screen by SN-corrected PSF-fit quality (issue #1274): artifact
+            % detections (e.g. the ~500 ghost-halo pseudo-sources that
+            % steered the positional fit to a ~1 mag/crop gradient) carry
+            % PSF_CHI2DOF far above real stars at the same S/N. A raw chi2
+            % cut cannot separate them from good bright stars, whose
+            % chi2/dof is legitimately inflated by the systematic floor of
+            % issue #1271, E[chi2dof] = 1 + (SN*SysFloor/1.086)^2. Divide
+            % that floor out and cut the corrected chi2 at MaxCorrChi2:
+            % real stars sit at ~1-1.6, ghosts at ~60. AND-combined with
+            % the S/N mask.
+            if ~isempty(Sel.MaxCorrChi2)
+                if ismember(Sel.Chi2ColName, AllColNames) && HaveSN
+                    Chi2     = CatObj.getCol(Sel.Chi2ColName);
+                    CorrChi2 = Chi2(:) ./ (1 + (SN(:).*Sel.SysFloor./1.086).^2);
+                    Mask     = Mask & CorrChi2 < Sel.MaxCorrChi2;
+                else
+                    Obj.msgLog(LogLevel.Warning, sprintf( ...
+                        [Caller, ': column %s or %s not found - corrected-chi2 screen skipped'], ...
+                        Sel.Chi2ColName, Sel.SNColName));
+                end
+            end
+
+            % Legacy raw chi2 range (superseded by the SN-corrected screen
+            % above; off by default). Applied as an additional cut when set.
+            if ~isempty(Sel.Chi2Range)
+                if ismember(Sel.Chi2ColName, AllColNames)
+                    Chi2 = CatObj.getCol(Sel.Chi2ColName);
+                    Mask = Mask & Chi2(:) > Sel.Chi2Range(1) & Chi2(:) < Sel.Chi2Range(2);
+                else
+                    Obj.msgLog(LogLevel.Warning, sprintf( ...
+                        [Caller, ': chi2 column %s not found - chi2 range screen skipped'], ...
+                        Sel.Chi2ColName));
+                end
+            end
+
+            % Reject bad-flag detections (FLAGS bitmask). Saturated / NaN /
+            % negative / cosmic-ray / near-edge sources bias the aperture
+            % correction; NearEdge in particular levers the position-dependent
+            % fit toward the crop corners. AND-combined with the S/N mask.
+            if Sel.FilterBadFlags && ~isempty(Sel.BadFlags) && ...
+                    ismember(Sel.FlagsColName, AllColNames)
+                BD = BitDictionary(Sel.BitDictName);
+                [BadInd, ~] = BD.name2bit(Sel.BadFlags);
+                BadInd = double(BadInd(:));
+                Missing = Sel.BadFlags(~isfinite(BadInd));
+                if ~isempty(Missing)
+                    Obj.msgLog(LogLevel.Warning, sprintf( ...
+                        [Caller, ': bad-flag name(s) not in %s: %s'], ...
+                        Sel.BitDictName, strjoin(Missing, ', ')));
+                end
+                BadInd = BadInd(isfinite(BadInd));
+                if ~isempty(BadInd)
+                    BadMask = uint32(0);
+                    for Ib = 1:numel(BadInd)
+                        BadMask = bitor(BadMask, bitshift(uint32(1), uint32(BadInd(Ib))));
+                    end
+                    FlagsVec = CatObj.getCol(Sel.FlagsColName);
+                    FlagsVec(isnan(FlagsVec)) = 0;
+                    IsBad = bitand(uint32(FlagsVec), BadMask) ~= 0;
+                    Mask = Mask & ~IsBad(:);
+                end
+            elseif Sel.FilterBadFlags && ~ismember(Sel.FlagsColName, AllColNames)
+                Obj.msgLog(LogLevel.Warning, sprintf( ...
+                    [Caller, ': FLAGS column %s not found - bad-flag filter skipped'], Sel.FlagsColName));
+            end
+            Mask = Mask(:);
+        end
+
+        function [Shift, Nstars] = epochAperCorrConst(Obj, CatObj, Args)
+            % Constant term of the aperture correction, fitted on one epoch.
+            %   The epoch keeps the coadd's position-dependent shape (every
+            %   coefficient but the constant) and fits its own constant on the
+            %   coadd's aperture-correction stars (AperCorrStars, matched by
+            %   RA/Dec) that pass the same selection in the epoch catalog
+            %   (S/N window, corrected chi2, bad flags; aperCorrStarMask).
+            %   Per aperture, the correction each star needs,
+            %   2.5*log10(FLUX_<aper>/FLUX_<ref>), minus the coadd's surface
+            %   without its constant, is fitted by a constant with the coadd
+            %   fit's sigma clipping (imUtil.calib.fitPositionalDiff), so the
+            %   constant is the same estimator as the coadd's. The first basis
+            %   function of the coadd fit is taken to be the constant, as in
+            %   the default bilinear model and the APC0_* header keyword.
+            % Input  : - PhotCalibTrans object of the coadd (scalar).
+            %          - AstroCatalog of one epoch with the FLUX_* columns,
+            %            X/Y (or XFULL/YFULL) and RA/Dec.
+            %          * ...,key,val,...
+            %            'MinStars'    - Minimum number of matched stars;
+            %                   below it the coadd's constant is kept.
+            %                   Default is 10.
+            %            'MatchRadius' - Match radius [arcsec]. Default is 2.
+            %            'ColX' - native X column. Default 'X' (XFULL fallback).
+            %            'ColY' - native Y column. Default 'Y' (YFULL fallback).
+            % Output : - Shift: [1 x N_aper] epoch constant minus coadd constant
+            %            [mag], per column of AperCorrColNames, to be added to
+            %            the coadd surface (applyAperCorr 'ConstShift'). NaN
+            %            where it is not fitted (reference aperture, no
+            %            positional fit, no stored stars or coordinates, fewer
+            %            than MinStars stars): the coadd's constant is kept.
+            %          - Nstars: number of matched stars passing the selection.
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: [Shift, N] = PC.epochAperCorrConst(EpochCat);
+            %          EpochCat = PC.applyAperCorr(EpochCat, 'ConstShift', Shift);
+            arguments
+                Obj(1,1)
+                CatObj
+                Args.MinStars (1,1) double = 10
+                Args.MatchRadius (1,1) double = 2
+                Args.ColX (1,:) char = 'X'
+                Args.ColY (1,:) char = 'Y'
+            end
+            Naper  = numel(Obj.AperCorrColNames);
+            Shift  = nan(1, Naper);
+            Nstars = 0;
+            St     = Obj.AperCorrStars;
+            HasPos = iscell(Obj.AperCorrPositional) && numel(Obj.AperCorrPositional) == Naper;
+            if Naper == 0 || ~HasPos || ~isstruct(St) || isempty(St.RA) || ...
+                    isempty(CatObj) || isempty(CatObj.Catalog)
+                return;
+            end
+            AllCol = CatObj.ColNames;
+            X = [];  Y = [];  RA = [];  Dec = [];
+            for CN = {Args.ColX, 'XFULL'}
+                if isempty(X) && ismember(CN{1}, AllCol); X = CatObj.getCol(CN{1}); end
+            end
+            for CN = {Args.ColY, 'YFULL'}
+                if isempty(Y) && ismember(CN{1}, AllCol); Y = CatObj.getCol(CN{1}); end
+            end
+            try
+                [RA, Dec] = CatObj.getLonLat('deg');
+            catch
+                % no sky coordinates: keep the coadd's constant
+            end
+            if isempty(X) || isempty(Y) || isempty(RA) || ~ismember(St.RefFluxCol, AllCol)
+                return;
+            end
+            % Epoch stars passing the coadd's selection, matched to the coadd's
+            % stars: the nearest within MatchRadius (small-angle distances).
+            Ind = find(Obj.aperCorrStarMask(CatObj, St.Sel, 'epochAperCorrConst') & ...
+                       isfinite(RA(:)) & isfinite(Dec(:)));
+            if numel(Ind) < Args.MinStars
+                return;
+            end
+            CosD = cosd(median(St.Dec));
+            Dra  = mod(RA(Ind).' - St.RA(:) + 180, 360) - 180;
+            D2   = (Dra .* CosD).^2 + (Dec(Ind).' - St.Dec(:)).^2;   % [N_coadd x N_epoch] deg^2
+            [D2min, Imin] = min(D2, [], 2);
+            Use = unique(Ind(Imin(D2min <= (Args.MatchRadius/3600)^2)));
+            Nstars = numel(Use);
+            if Nstars < Args.MinStars
+                return;
+            end
+            Fref = CatObj.getCol(St.RefFluxCol);
+            Fref = Fref(Use);
+            for Iap = 1:Naper
+                PosFit = Obj.AperCorrPositional{Iap};
+                ColName = Obj.AperCorrColNames{Iap};
+                if startsWith(ColName, 'FLUX_')
+                    FluxCol = ColName;
+                else
+                    FluxCol = ['FLUX_', ColName(numel(Obj.MagColPrefix)+1:end)];
+                end
+                if isstruct(PosFit) && isfield(PosFit, 'Par') && ~isempty(PosFit.Par) && ...
+                        ~strcmp(FluxCol, St.RefFluxCol) && ismember(FluxCol, AllCol)
+                    Fa    = CatObj.getCol(FluxCol);
+                    Ratio = Fa(Use) ./ Fref;
+                    Ratio(~(Ratio > 0)) = NaN;
+                    Surf  = Obj.aperCorrAtPos(Iap, X(Use), Y(Use));
+                    if ~isempty(Surf)
+                        R    = 2.5 .* log10(Ratio(:)) - (Surf(:) - PosFit.Par(1));
+                        Good = isfinite(R);
+                        if sum(Good) >= Args.MinStars
+                            Fit = imUtil.calib.fitPositionalDiff(R(Good), X(Use(Good)), Y(Use(Good)), ...
+                                    'Model', {@(x,y) 1}, 'CCDSEC', [], 'FitMethod', '\', ...
+                                    'SigmaClip', St.SigmaClip, 'MaxIter', St.MaxIter);
+                            Shift(Iap) = Fit.Par(1) - PosFit.Par(1);
+                        end
+                    end
+                end
+            end
         end
 
         function HeaderObj = aperCorrToHeader(Obj, HeaderObj)
@@ -7543,6 +7729,21 @@ classdef PhotCalibTrans < Component
             %                        'scalar' - always the scalar median (the
             %                        behavior before Dec 2026); 'positional' -
             %                        the positional fit only.
+            %            'EpochAperCorrConst' - Each epoch fits its own constant
+            %                        term of the positional aperture correction
+            %                        and keeps the coadd's x, y and xy terms
+            %                        (epochAperCorrConst): on the coadd's
+            %                        aperture-correction stars that pass the same
+            %                        selection (S/N window, chi2, flags) in the
+            %                        epoch, with the coadd fit's clipped mean.
+            %                        The epoch header's APC0_<tag> holds the
+            %                        epoch's constant. Not in 'scalar' mode.
+            %                        Default is true (issue #1535).
+            %            'EpochAperCorrMinStars' - Fewer matched stars than this
+            %                        keep the coadd's constant. Default is 10.
+            %            'EpochAperCorrMatchRadius' - Radius [arcsec] for
+            %                        matching the epoch stars to the coadd's.
+            %                        Default is 2.
             %            'UpdateHeader' - Write PT_* to epoch headers. Default is true.
             %            'MagSystem' - Magnitude system. Default is 'AB'.
             %            'Verbose'   - Print progress. Default is true.
@@ -7626,6 +7827,9 @@ classdef PhotCalibTrans < Component
                 Args.AddZP logical = true
                 Args.ApplyAperCorr logical = true
                 Args.AperCorrMode (1,:) char {mustBeMember(Args.AperCorrMode, {'auto','scalar','positional'})} = 'auto'
+                Args.EpochAperCorrConst logical = true
+                Args.EpochAperCorrMinStars (1,1) double = 10
+                Args.EpochAperCorrMatchRadius (1,1) double = 2
                 Args.UpdateHeader logical = true
                 Args.MagSystem char = 'AB'
                 Args.Verbose logical = false
@@ -7839,6 +8043,7 @@ classdef PhotCalibTrans < Component
                     % Direct numeric access: CatObj.Table getter calls array2table
                     % on numeric Catalog every invocation (AstroTable.m:276).
                     HasCat = ~isempty(CatObj) && ~isempty(CatObj.Catalog) && size(CatObj.Catalog, 1) > 0;
+                    ConstShift = [];   % the epoch's own aperture-correction constant minus the coadd's
 
                     ExpTime_epoch = ExpTime_coadd;
                     if isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)
@@ -7928,8 +8133,16 @@ classdef PhotCalibTrans < Component
                             % there is no positional fit. Sign as in
                             % calcAperCorr: AperCorr = MagRef - MagAper,
                             % applied as Mag + AperCorr.
+                            % The epoch's own constant term on the coadd's
+                            % stars (issue #1535); NaN keeps the coadd's.
                             if Args.ApplyAperCorr
-                                CatObj = PC_c.applyAperCorr(CatObj, 'Mode', Args.AperCorrMode);
+                                if Args.EpochAperCorrConst && ~strcmp(Args.AperCorrMode, 'scalar')
+                                    ConstShift = PC_c.epochAperCorrConst(CatObj, ...
+                                        'MinStars',    Args.EpochAperCorrMinStars, ...
+                                        'MatchRadius', Args.EpochAperCorrMatchRadius);
+                                end
+                                CatObj = PC_c.applyAperCorr(CatObj, 'Mode', Args.AperCorrMode, ...
+                                                            'ConstShift', ConstShift);
                             end
                         end
                     end
@@ -7940,10 +8153,22 @@ classdef PhotCalibTrans < Component
 
                     if Args.UpdateHeader && isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)
                         EpochHeader = EpochAIs(Ie, Ic).HeaderData;
-                        EpochHeader.deleteKey({'PT_.*', 'APCOR.*'});
+                        % Every calibration keyword the template writes, the
+                        % aperture-correction coefficients included, so a
+                        % header that already has them (a re-run) is not
+                        % left with two copies.
+                        EpochHeader.deleteKey({'PT_.*', 'APCOR.*', 'APC0_.*', 'APCX_.*', 'APCY_.*', 'APCXY_.*', 'APCC_.*', 'APCCE_.*'});
                         EpochTemplate = TemplateKeys;
                         if ~isempty(NormRowIdx)
                             EpochTemplate{NormRowIdx, 2} = NormNew;
+                        end
+                        % APC0_<tag> = the epoch's own constant term
+                        for Iap = find(isfinite(ConstShift))
+                            KeyC0 = PhotCalibTrans.fluxCol2AperCorrKeys(PC_c.AperCorrColNames{Iap}).C0;
+                            Irow  = find(strcmp(EpochTemplate(:, 1), KeyC0), 1, 'last');
+                            if ~isempty(Irow) && isnumeric(EpochTemplate{Irow, 2})
+                                EpochTemplate{Irow, 2} = EpochTemplate{Irow, 2} + ConstShift(Iap);
+                            end
                         end
                         EpochHeader.Data = [EpochHeader.Data; EpochTemplate];
                     end
