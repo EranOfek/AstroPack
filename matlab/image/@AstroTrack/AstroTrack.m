@@ -9,7 +9,7 @@ classdef AstroTrack < Base
         Dec % 2x1 Dec endpoints of the cluster (time ordered: from->to)
         Directions % for each member: +1 like above, -1 opposite, 0 not known (for clusters with a single streak)
         Speed % arcsec/sec, stored for convenience, could be computed a posteriori
-        CrossSpread % arcsec standard deviation of the cross track distances
+        CrossSpread % arcsec, max deviation of the cross track distances from fitting great circle
     end
     
     methods

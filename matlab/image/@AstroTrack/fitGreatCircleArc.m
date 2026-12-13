@@ -24,7 +24,7 @@ function fitGreatCircleArc(S)
                imUtil.streaks.fitGreatCircle(RA, Dec);           
            s.RA=RAExtremes;
            s.Dec=DecExtremes;
-           s.CrossSpread=std(crosstrack,'omitnan')*3600;
+           s.CrossSpread=max(crosstrack,[],'omitnan')*3600;
            % assign directions according to increasing or decreasing alongtrack
            s.Directions(q)=sign(alongtrack(2:2:end)-alongtrack(1:2:end-1));
            for i=1:N
