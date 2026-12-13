@@ -64,6 +64,17 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %            'StampStatus'     - If false, insert without writing the stamps (for tests on
     %                                real archive dirs; a later run inserts the visits again). Default is true.
     %            'DryRun'          - If true, build the tables but do not insert or stamp. Default is false.
+    %            'CorrectAperCorr' - If true, the epoch headers of the affected pipeline versions get
+    %                                the epoch's own constant of the aperture correction (APC0_<tag>),
+    %                                as src_proc gets it from insertArchiveSourceCatalogs2DB with the
+    %                                same option: it is fitted on the epoch and coadd catalogs
+    %                                (util.correctAperCorr, issue #1535), which are then read too.
+    %                                Default is false.
+    %            'ProcCatMat'      - File template of the epoch catalogue MAT file (CorrectAperCorr).
+    %                                Default is '*_sci_proc_Cat_1.mat'.
+    %            'CoaddCatTemplate'- File template of the coadd catalogues (CorrectAperCorr).
+    %                                Default is 'LAST*coadd_Cat_1.fits'.
+    %            'CoaddCatHDU'     - HDU of the image header in the catalogue FITS files. Default is 3.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
     %            'Logger'          - A MsgLogger (pipeline.last.insertDB.util.ingestLogger) for the run
     %                                start and end, each visit and each error. If empty, create one:
@@ -71,7 +82,8 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %                                Default is [].
     % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc,
     %            .NoCoadd (true for a visit without coadd images), .Status,
-    %            .Time (seconds per stage: ReadCoadd, ReadEpoch, ConvertVisit,
+    %            .Time (seconds per stage: ReadCoadd, ReadEpoch, AperCorr (reading the
+    %            catalogs and fitting), ConvertVisit,
     %            ConvertProc (incl. id_coadd), InsertVisit, InsertProc, Stamp),
     %            and with DryRun also .Visit and .Proc (the tables built).
     % Author : A.M. Krassilchtchikov (2026 Oct)
@@ -109,6 +121,10 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
         Args.TransferStamp     = "transfered";
         Args.StampStatus logical = true;
         Args.DryRun logical    = false;
+        Args.CorrectAperCorr logical = false;
+        Args.ProcCatMat        = '*_sci_proc_Cat_1.mat';
+        Args.CoaddCatTemplate  = 'LAST*coadd_Cat_1.fits';
+        Args.CoaddCatHDU       = 3;
         Args.MaxVisits         = Inf;
         Args.Logger            = [];
     end
@@ -220,7 +236,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
             continue
         end
 
-        Time = struct('ReadCoadd',0, 'ReadEpoch',0, 'ConvertVisit',0, 'ConvertProc',0, 'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
+        Time = struct('ReadCoadd',0, 'ReadEpoch',0, 'AperCorr',0, 'ConvertVisit',0, 'ConvertProc',0, 'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
         R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'NoCoadd',false, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[]);
         try
             % coadd headers: needed for image_visit and for id_coadd of image_proc
@@ -249,12 +265,23 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
             end
             if NeedProc
                 T0 = tic;
-                HP = readEpochHeaders(DataDir, Args);
+                if Args.CorrectAperCorr
+                    [CatP, HP] = readEpochCatalogs(DataDir, Args);
+                else
+                    HP = readEpochHeaders(DataDir, Args);
+                end
                 R.Time.ReadEpoch = toc(T0);
                 if isempty(HP) && R.NoCoadd
                     error('insertArchiveImageHeaders2DB:noCoadd', 'no coadd images or epoch catalogues');
                 elseif isempty(HP)
                     error('insertArchiveImageHeaders2DB:noProc', 'no epoch catalogues');
+                end
+                if Args.CorrectAperCorr
+                    % the epoch constants, fitted on the stars of the coadd catalogs, into HP
+                    T0 = tic;
+                    [CatV, HV] = readCatalogs(DataDir, Args.CoaddCatTemplate, Args.CoaddCatHDU);
+                    pipeline.last.insertDB.util.correctAperCorr(CatP, HP, 'CoaddCat',CatV, 'CoaddHead',HV, 'CorrectCat',false);
+                    R.Time.AperCorr = toc(T0);
                 end
                 T0 = tic;
                 TP = pipeline.last.insertDB.util.headers2columns(HP, SpecProc);
@@ -310,8 +337,8 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
         if R.NoCoadd
             NoCoaddText = ' (no coadd images)';
         end
-        Log(LogLevel.Info, '%s %s: %d coadd, %d epoch rows%s; read %.2f+%.2f s, convert %.2f+%.2f s, insert %.2f+%.2f s, stamp %.2f s', ...
-            R.Status, DataDir, R.Nvisit, R.Nproc, NoCoaddText, R.Time.ReadCoadd, R.Time.ReadEpoch, R.Time.ConvertVisit, R.Time.ConvertProc, ...
+        Log(LogLevel.Info, '%s %s: %d coadd, %d epoch rows%s; read %.2f+%.2f s, aperture correction %.2f s, convert %.2f+%.2f s, insert %.2f+%.2f s, stamp %.2f s', ...
+            R.Status, DataDir, R.Nvisit, R.Nproc, NoCoaddText, R.Time.ReadCoadd, R.Time.ReadEpoch, R.Time.AperCorr, R.Time.ConvertVisit, R.Time.ConvertProc, ...
             R.Time.InsertVisit, R.Time.InsertProc, R.Time.Stamp);
         Result(end+1) = R; %#ok<AGROW>
         Ndone = Ndone + 1;
@@ -390,6 +417,32 @@ function H = readHeaders(DataDir, Template, HDU)
         return
     end
     H = AstroHeader(fullfile(DataDir, {List.name}), HDU);
+end
+
+function [Cat, H] = readCatalogs(DataDir, Template, HDU)
+    % Read the catalogues and their image headers of all files matching the template in a visit dir
+    List = dir(fullfile(DataDir, Template));
+    if isempty(List)
+        Cat = AstroCatalog.empty;
+        H   = AstroHeader.empty;
+        return
+    end
+    Files = fullfile(DataDir, {List.name});
+    Cat   = AstroCatalog(Files);
+    H     = AstroHeader(Files, HDU);
+end
+
+function [Cat, H] = readEpochCatalogs(DataDir, Args)
+    % Read the epoch catalogues and image headers of a visit: from the proc_Cat and
+    % proc_Head MAT files if there are such, else from the proc_Cat FITS files
+    if isempty(dir(fullfile(DataDir, Args.ProcHeadMat))) || isempty(dir(fullfile(DataDir, Args.ProcCatMat)))
+        [Cat, H] = readCatalogs(DataDir, Args.ProcTemplate, Args.ProcHDU);
+    else
+        [Cat, H] = pipeline.last.load.loadEpochCatMat(DataDir, 'Read',"both", ...
+                                                      'CatTemplate',Args.ProcCatMat, 'HeadTemplate',Args.ProcHeadMat);
+        Cat = reshape(Cat.', 1, []);   % order of the FITS file names: epoch, then crop
+        H   = reshape(H.',   1, []);
+    end
 end
 
 function H = readEpochHeaders(DataDir, Args)

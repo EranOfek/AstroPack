@@ -99,8 +99,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                (letters, digits, . _ -). The matcher then takes a visit
     %                                it has already stored as new data: its detections are
     %                                stored once more. Default is "".
-    %            'CorrectAperCorr' - If true, give the epoch magnitudes the position-dependent aperture
-    %                                correction (util.correctAperCorr, issue #1535). Default is false.
+    %            'CorrectAperCorr' - If true, give the epoch magnitudes of the affected pipeline
+    %                                versions the aperture correction of the present pipeline: the
+    %                                coadd's position-dependent surface with the epoch's own
+    %                                constant, fitted on the stars of the coadd catalogs, which are
+    %                                then read also when only src_proc is filled
+    %                                (util.correctAperCorr, issue #1535). Default is false.
     %            'KeepTables'      - If true, also return .Visit and .Proc (the tables built)
     %                                of an inserted visit. Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
@@ -117,7 +121,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                numbers and the answer of the matcher in attrs.
     %                                Default is [].
     % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc
-    %            (numbers of rows), .Status, .Time (seconds per stage: ReadVisit, ReadProc,
+    %            (numbers of rows), .Status, .Time (seconds per stage: ReadVisit, ReadProc, AperCorr,
     %            ConvertVisit, ConvertProc, BjdVisit, BjdProc, InsertVisit, InsertProc, Stamp),
     %            and with DryRun or KeepTables also .Visit and .Proc (the tables built).
     %            With Route "matcher" .Matcher.Visit and .Matcher.Proc are the answers of
@@ -342,7 +346,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             continue
         end
 
-        Time = struct('ReadVisit',0, 'ReadProc',0, 'ConvertVisit',0, 'ConvertProc',0, 'BjdVisit',0, 'BjdProc',0, ...
+        Time = struct('ReadVisit',0, 'ReadProc',0, 'AperCorr',0, 'ConvertVisit',0, 'ConvertProc',0, 'BjdVisit',0, 'BjdProc',0, ...
                       'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
         R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[], 'Matcher',[]);
         perfLog(Perf, sprintf('visitStart %s', DataDir));
@@ -378,7 +382,17 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                     error('insertArchiveSourceCatalogs2DB:noProc', 'no epoch catalogues');
                 end
                 if Args.CorrectAperCorr
-                    CatP = pipeline.last.insertDB.util.correctAperCorr(CatP, HeadP);
+                    % the epoch constants are fitted on the stars of the coadd catalogs
+                    if ~NeedVisit
+                        T0 = tic;
+                        [CatV, HeadV] = readFitsCatalogs(DataDir, Args.VisitTemplate, Args.HeadHDU);
+                        R.Time.ReadVisit = toc(T0);
+                        perfLog(Perf, sprintf('readVisit source=fits catalogs=%d', numel(CatV)), R.Time.ReadVisit);
+                    end
+                    T0 = tic;
+                    CatP = pipeline.last.insertDB.util.correctAperCorr(CatP, HeadP, 'CoaddCat',CatV, 'CoaddHead',HeadV);
+                    R.Time.AperCorr = toc(T0);
+                    perfLog(Perf, sprintf('aperCorr catalogs=%d', numel(CatP)), R.Time.AperCorr);
                 end
                 T0 = tic;
                 [TP, Missing] = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
