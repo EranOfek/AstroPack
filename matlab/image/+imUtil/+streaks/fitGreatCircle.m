@@ -19,6 +19,26 @@ function [pole, crossTrackDeg, RAExtremes, DecExtremes, alongTrackDeg] = ...
     dec = deg2rad(decDeg);
     U = [cos(dec).*cos(ra), cos(dec).*sin(ra), sin(dec)];
 
+    if numel(raDeg) == 2
+        % Two points define their great-circle plane directly; avoid an
+        % eigendecomposition, which can introduce endpoint truncation.
+        poleVector = cross(U(1,:), U(2,:));
+        sinSeparation = norm(poleVector);
+        cosSeparation = max(-1, min(1, dot(U(1,:), U(2,:))));
+        if sinSeparation < 1e-12
+            error('Two coincident or antipodal points do not define a unique great circle.');
+        end
+        pole = (poleVector ./ sinSeparation).';
+
+        crossTrackDeg = [0; 0];
+        RAExtremes = raDeg.';
+        DecExtremes = decDeg.';
+
+        separationDeg = atan2d(sinSeparation, cosSeparation);
+        alongTrackDeg = [0; separationDeg];
+        return
+    end
+
     % Plane through the origin minimizing sum of squared perpendicular
     % vector distances. The eigenvector for the smallest eigenvalue is
     % the great-circle pole.
@@ -60,11 +80,11 @@ function [pole, crossTrackDeg, RAExtremes, DecExtremes, alongTrackDeg] = ...
 
     RAExtremes= mod(atan2d(Q(:,2), Q(:,1)), 360)';
     DecExtremes= asind(max(-1, min(1, Q(:,3))))';
-    
+
     % iMin and iMax identify the original points defining the endpoints.
     % Usually the points are passed in increasing time order, at least of streaklet
-    %  Invert the two extremes if iMin>iMax; that could work in most cases
-    
+    % Invert the two extremes if iMin>iMax; that could work in most cases
+
     if iMax<iMin
         RAExtremes=RAExtremes([2,1]);
         DecExtremes=DecExtremes([2,1]);
