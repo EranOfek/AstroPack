@@ -15,19 +15,21 @@ function collinear = isCollinear(A1,A2,Args)
         Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     end
 
+    collinear = false(1,numel(A1));
+
     if isa(A2,'AstroTracklet') && numel(A2)==1
         RA=A2.RAExtremes;
         Dec=A2.DecExtremes;
     elseif isnumeric(A2) && all(size(A2)==2)
         RA=A2(1,:);
         Dec=A2(2,:);
+    elseif  isempty(A2)
+        return
     else
         error('A2 must be a scalar AstroTracklet or a 2-by-2 double array.');
     end
     
     RAD=180/pi;
-    
-    collinear = false(1,numel(A1));
     
     for i=1:numel(A1)
         % with the notation of trackletclustering.lyx, beta is the cross track

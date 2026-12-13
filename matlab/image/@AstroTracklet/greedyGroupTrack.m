@@ -39,6 +39,7 @@ function [StreakCluster] = greedyGroupTrack(A,Args)
 
 arguments
     A AstroTracklet
+    Args.InitialCluster AstroTrack = AstroTrack.empty(0,1);
     Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
@@ -46,9 +47,9 @@ arguments
     Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
 end
 
-StreakCluster=AstroTrack;
+StreakCluster=Args.InitialCluster;
 
-Nclusters=0;
+Nclusters=numel(StreakCluster);
 for k=1:numel(A)
     if ~isempty(A(k).RA) && ~isempty(A(k).ExtentIndices) && ...
          A(k).ExtentIndices(2)>A(k).ExtentIndices(1)
