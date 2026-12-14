@@ -420,7 +420,10 @@ function TranCat=findTransients(AD, Args)
             XCat_New = XCat_New(~NearEdge_New);
             YCat_New = YCat_New(~NearEdge_New);
             
-            [XCat_Ref, YCat_Ref] = AD(Iobj).Ref.CatData.getXY();
+            % Ref catalogue carries its own pixel frame (hundreds of px off on
+            % LAST crops); go through the sky into the New frame (#1189).
+            [RA_Ref, Dec_Ref] = AD(Iobj).Ref.CatData.getLonLat('deg');
+            [XCat_Ref, YCat_Ref] = AD(Iobj).New.WCS.sky2xy(RA_Ref, Dec_Ref, 'InUnits','deg');
             XCat_Ref = XCat_Ref(~NearEdge_Ref);
             YCat_Ref = YCat_Ref(~NearEdge_Ref);
                        
