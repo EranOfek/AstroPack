@@ -7705,7 +7705,10 @@ classdef PhotCalibTrans < Component
             %          * ...,key,val,...
             %            'DeltaZP'   - [Nepoch × Ncrop] pre-computed ZP shifts
             %                        [mag]. Same sign as zp_meddiff.FitZP:
-            %                        positive when epoch is fainter.
+            %                        median of (MAG_epoch - MAG_ref) over the
+            %                        stars, positive when the epoch is fainter.
+            %                        It is subtracted from the epoch ZP, so the
+            %                        epoch magnitudes match the reference.
             %                        Default is [] (compute from MS).
             %            'MS'        - Cell array {Ncrop} of MatchedSources,
             %                        one per crop, or scalar MatchedSources for
@@ -7750,7 +7753,7 @@ classdef PhotCalibTrans < Component
             %            'PropagateBackMag' - Compute & write BACKMAG to each
             %                        epoch header [mag/arcsec^2]. Per-epoch
             %                        formula:
-            %                          BACKMAG = (ZP_base + dZP)
+            %                          BACKMAG = (ZP_base - dZP)
             %                                  - 2.5*log10(MedBack_ep / ExpTime_ep)
             %                                  + 5*log10(PixScale_ep)
             %                        Requires the corresponding coadd-level
@@ -7765,7 +7768,7 @@ classdef PhotCalibTrans < Component
             %                        empirical polyfit of MAG vs log10(SN) on
             %                        the freshly-calibrated epoch catalog.
             %                        Fallback when <3 sources in [MinSN, MaxSN]:
-            %                          LIMMAG_ep = PC.LimMag + dZP
+            %                          LIMMAG_ep = PC.LimMag - dZP
             %                                    - 2.5*log10(sqrt(PC.NCoadd))
             %                        Requires isfinite(PC_c.LimMag) (i.e. the
             %                        coadd-level evaluateLimMag must have run);
@@ -7790,7 +7793,7 @@ classdef PhotCalibTrans < Component
             %                          'empirical'  - empirical only; NaN if
             %                                       polyfit can't run.
             %                          'analytical' - skip polyfit, always use
-            %                                       PC.LimMag + dZP - 2.5*log10(sqrt(NCoadd)).
+            %                                       PC.LimMag - dZP - 2.5*log10(sqrt(NCoadd)).
             % Output : - Updated AstroImages with MAG, ZP, header.
             %            When PropagateBackMag/PropagateLimMag is true, the
             %            epoch headers also carry BACKMAG/LIMMAG keys.
@@ -8030,7 +8033,7 @@ classdef PhotCalibTrans < Component
                     dZP = DeltaZP(Ie, Ic);
                     NormNew = NormOrig;
                     if isfinite(dZP)
-                        NormNew = NormOrig * 10^(dZP / 2.5);
+                        NormNew = NormOrig * 10^(-dZP / 2.5);   % a fainter epoch (dZP > 0) has a lower transmission
                     end
                     NormPerEpoch(Ie, Ic) = NormNew;
 
@@ -8065,9 +8068,9 @@ classdef PhotCalibTrans < Component
                             Xcol = CatObj.Catalog(:, Xidx);
                             Ycol = CatObj.Catalog(:, Yidx);
                             [FieldCorr, ~] = PC_c.TransModel.Tran2DObj.forward([Xcol, Ycol]);
-                            ZP_epoch = (ZP_base - FieldCorr(:)) + dZP;
+                            ZP_epoch = (ZP_base - FieldCorr(:)) - dZP;
                         else
-                            ZP_epoch = repmat(ZP_base + dZP, Nrows, 1);
+                            ZP_epoch = repmat(ZP_base - dZP, Nrows, 1);
                         end
 
                         if Args.AddZP
@@ -8176,7 +8179,7 @@ classdef PhotCalibTrans < Component
                     % --- BACKMAG: scalar sky surface brightness per epoch ---
                     % Mirrors evaluateBackMag's coadd-level formula but with
                     % the epoch's own ExpTime, MedBack and PixScale; ZP uses
-                    % the field-centre ZP_base shifted by dZP (no Tran2D).
+                    % the field-centre ZP_base shifted by -dZP (no Tran2D).
                     if DoPropBackMag && isa(AIie, 'AstroImage')
                         % Fast path: MEDBCK already in epoch header (written by backVar).
                         MedBack_ep = NaN;
@@ -8207,7 +8210,7 @@ classdef PhotCalibTrans < Component
                             end
                         end
 
-                        ZP_epoch_scalar = ZP_base + dZP;
+                        ZP_epoch_scalar = ZP_base - dZP;
                         BackMag_ep      = NaN;
                         if isfinite(MedBack_ep) && MedBack_ep > 0 && ...
                                 isfinite(PixScale_ep) && PixScale_ep > 0 && ...
@@ -8240,7 +8243,7 @@ classdef PhotCalibTrans < Component
                     %                or non-finite output).
                     % 'empirical'  : empirical only; NaN on failure.
                     % 'analytical' : skip polyfit; scale coadd LimMag by
-                    %                sqrt(NCoadd) and apply dZP.
+                    %                sqrt(NCoadd) and subtract dZP.
                     if DoPropLimMag
                         LimMag_ep = NaN;
                         TryEmpirical = strcmpi(Args.LimMagMethod, 'auto') || ...
@@ -8273,7 +8276,7 @@ classdef PhotCalibTrans < Component
                             end
                         end
                         if (UseAnalytical || (DoFallback && ~isfinite(LimMag_ep))) && PC_c.NCoadd > 0
-                            LimMag_ep = PC_c.LimMag + dZP - 2.5*log10(sqrt(PC_c.NCoadd));
+                            LimMag_ep = PC_c.LimMag - dZP - 2.5*log10(sqrt(PC_c.NCoadd));
                         end
 
                         if Args.UpdateHeader && isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)

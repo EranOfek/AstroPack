@@ -1,0 +1,97 @@
+function tests = test_PhotCalibTrans_epochZPSign
+    % Unit tests for the sign of the relative epoch zero point in
+    % PhotCalibTrans.applyPhotCalibShifts. DeltaZP has the zp_meddiff
+    % convention: the median over the stars of MAG_epoch - MAG_ref, positive
+    % when the epoch is fainter. Applying it must remove the epoch-to-epoch
+    % change, so the same stars get the same magnitudes in every epoch.
+    % Author : D. Kovaleva (Dec 2026)
+    % Example: runtests('tests/image/test_PhotCalibTrans_epochZPSign.m')
+    tests = functiontests(localfunctions);
+end
+
+%% Setup
+
+function setupOnce(TestCase)
+    % Two epochs of the same stars, the second fainter by DZ mag, and the
+    % zp_meddiff DeltaZP measured from them: [0; DZ].
+    DZ  = 0.05;
+    PC  = localFittedPC();
+    C1  = localExposureCat(1);
+    C2  = localExposureCat(10^(-0.4*DZ));
+    Cat = [C1; C2];
+    [Out, Norm, DeltaZP] = PC.applyPhotCalibShifts(Cat, 'DeltaZP', [0; DZ], ...
+        'UpdateHeader', false, 'Verbose', false);
+    TestCase.TestData.DZ      = DZ;
+    TestCase.TestData.Out     = Out;
+    TestCase.TestData.Norm    = Norm;
+    TestCase.TestData.DeltaZP = DeltaZP;
+    TestCase.TestData.NormFit = PC.TransModel.getAllFunPar().Val(strcmp(PC.TransModel.getAllFunPar().Name, 'Norm'));
+end
+
+%% Test Functions
+
+function testEpochMagnitudesAgree(TestCase)
+    % The fainter epoch is brought to the level of the other one.
+    MagCols = {'MAG_AB_APER_1', 'MAG_AB_APER_3', 'MAG_AB_PSF'};
+    M1 = TestCase.TestData.Out(1).getCol(MagCols);
+    M2 = TestCase.TestData.Out(2).getCol(MagCols);
+    verifyTrue(TestCase, all(isfinite(M1(:))), 'Epoch magnitudes are not finite.');
+    verifyEqual(TestCase, M2, M1, 'AbsTol', 1e-9, ...
+        'The epoch zero point does not remove the epoch-to-epoch change.');
+end
+
+function testZeroPointShift(TestCase)
+    % The fainter epoch gets the lower zero point, by DZ.
+    Z1 = TestCase.TestData.Out(1).getCol('AB_ZP');
+    Z2 = TestCase.TestData.Out(2).getCol('AB_ZP');
+    verifyEqual(TestCase, Z2 - Z1, -TestCase.TestData.DZ * ones(size(Z1)), 'AbsTol', 1e-12, ...
+        'The fainter epoch must have the lower zero point.');
+end
+
+function testNormPerEpoch(TestCase)
+    % The fainter epoch has the lower transmission. DeltaZP is centred,
+    % so the two Norm values bracket the fitted one.
+    N  = TestCase.TestData.Norm;
+    DZ = TestCase.TestData.DZ;
+    verifyEqual(TestCase, TestCase.TestData.DeltaZP, [-DZ/2; DZ/2], 'AbsTol', 1e-15);
+    verifyEqual(TestCase, N(2)/N(1), 10^(-0.4*DZ), 'RelTol', 1e-12, ...
+        'The fainter epoch must have the lower Norm.');
+    verifyEqual(TestCase, sqrt(N(1)*N(2)), TestCase.TestData.NormFit, 'RelTol', 1e-12);
+end
+
+%% Local functions
+
+function PC = localFittedPC()
+    % A calibration with the structure calibrate builds (DefaultLASTFunList,
+    % cheby1_4_xt Tran2D, positional aperture corrections) and fixed values.
+    FC = imUtil.calib.predefSeqCompositeFun();
+    PC = PhotCalibTrans('AirMass', 1.3, 'ExpTime', 400, 'NCoadd', 20);
+    PC.CCDSEC = [1 1716 1 1716];
+    PC.TransModel = tools.math.fun.CompositeFun.model(FC.DefaultLASTFunList, ...
+        'UseTran2D', true, 'Tran2DType', 'cheby1_4_xt');
+    T = PC.TransModel.Tran2DObj;
+    T.ParNX = [858.5 857.5];
+    T.ParNY = [858.5 857.5];
+    T.ParX  = 0.002 * (1:numel(T.ParX));
+    T.ParY  = zeros(size(T.ParX));
+    PC.PhotZP = PC.evaluatePhotZP();
+    % Aperture corrections: APER_1 and PSF with a surface; the scalar
+    % median differs from the center value APC0.
+    PC.AperCorrColNames   = {'MAG_AB_APER_1', 'MAG_AB_PSF'};
+    PC.AperCorr           = [-0.110, -0.020];
+    PC.AperCorrPositional = {struct('Par', [-0.100 0.010 -0.020 0.005]), ...
+                             struct('Par', [-0.015 -0.008 0.004 0.002])};
+end
+
+function Cat = localExposureCat(Scale)
+    % Exposure catalog: positions over the sub-image, fluxes for 3 columns,
+    % all multiplied by Scale.
+    N = 25;
+    [Xg, Yg] = meshgrid(linspace(20, 1700, 5));
+    X = Xg(:); Y = Yg(:);
+    F = Scale * 1e4 * (1:N)';
+    ColNames = {'X', 'Y', 'FLUX_APER_1', 'FLUXERR_APER_1', 'FLUX_APER_3', ...
+                'FLUXERR_APER_3', 'FLUX_PSF', 'SN'};
+    Cat = AstroCatalog({[X, Y, 0.8*F, 0.01*ones(N,1), F, 0.01*ones(N,1), 0.95*F, 100*ones(N,1)]}, ...
+                       'ColNames', ColNames);
+end
