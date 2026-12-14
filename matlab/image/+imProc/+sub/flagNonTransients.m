@@ -56,8 +56,8 @@ function TranCat = flagNonTransients(Obj, Args)
                 'BadPix_SoftMinScore' - |SCORE| below which a candidate on a
                        BadPix_Soft pixel is flagged on the mask alone, since
                        a faint defect cannot be told from a point source by
-                       shape. Not applied when smearTemplate reports
-                       Info.NoSmear, i.e. the coadd holds no smear at all.
+                       shape. Applied also when smearTemplate reports
+                       Info.NoSmear.
                        Default is 14, set by what survives the whole chain:
                        at 12, three defects came through across 11 crops, all
                        at SCORE 12.6 to 12.7. Costs 0.15 per cent of real
@@ -292,8 +292,8 @@ function TranCat = flagNonTransients(Obj, Args)
 
         % Hard bad-pixel filters
         Args.flagBadPix_Hard logical = true
-        % CR_DeltaHT is soft only: the derived template never sets NoSmear, so
-        % the BadPix_SoftMinScore floor and the smear filter cover it (#1383).
+        % CR_DeltaHT is soft only: the BadPix_SoftMinScore floor, applied on
+        % every crop, and the smear filter cover it (#1383).
         Args.BadPix_Hard cell = {'Interpolated','NaN','NearEdge','Hole','Negative'}
 
         % Soft bad-pixel filters
@@ -881,14 +881,8 @@ function TranCat = flagNonTransients(Obj, Args)
             % 0.15 per cent of real transients. Going to 15 would cost 0.23
             % per cent and buy no further margin on the observed cases.
             %   Independent of the smear calibration, so it applies even when
-            % no template or threshold could be built.
-            %   Except when there is no smear in this coadd at all.
-            % imProc.sub.smearTemplate sets Info.NoSmear when the drift is
-            % about a pixel per epoch or more: each defect deposit then lands
-            % on its own pixel, the clip removes it, and no smear survives to
-            % be filtered. Faint marked candidates there are not smear
-            % artifacts, so the floor would cost completeness with nothing to
-            % catch.
+            % no template or threshold could be built, and also on NoSmear
+            % crops: skipping it there let 2026-10-07 through (#1383).
             NoSmear = ~isempty(Obj(Iobj).SmearTemplateInfo) && ...
                       isfield(Obj(Iobj).SmearTemplateInfo, 'NoSmear') && ...
                       Obj(Iobj).SmearTemplateInfo.NoSmear;
@@ -932,13 +926,7 @@ function TranCat = flagNonTransients(Obj, Args)
                 Dense = DenseIm(IndCand) > VThresh;
             end
 
-            % No smear in this coadd means nothing here is a smear artifact,
-            % so neither the floor nor the density gate applies.
-            if NoSmear
-                BadPixSoft = false(NumCand,1);
-            else
-                BadPixSoft = (Noisy & abs(Score) < Args.BadPix_SoftMinScore) | Dense;
-            end
+            BadPixSoft = (Noisy & abs(Score) < Args.BadPix_SoftMinScore) | Dense;
 
             if CandCat.isColumn('SN_smear')
                 SN_smear = CandCat.getCol('SN_smear');
