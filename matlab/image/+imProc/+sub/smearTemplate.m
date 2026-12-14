@@ -110,11 +110,12 @@ function [Template, Info] = smearTemplate(Obj, Args)
     %                   object: the directory from
     %                   Obj.New.ImageData.FileName, the crop from the CROPID
     %                   header keyword.
-    %            'CoaddMode' - 'wrobust' reproduces the coadd rejection,
-    %                   which is a first order part of the shape and takes the
-    %                   agreement with a measured template from about 0.87 to
-    %                   about 0.98. 'mean' is the linear faint limit.
-    %                   Default is 'wrobust'.
+    %            'CoaddMode' - 'mean' weights the registered deltas the
+    %                   way the coadd does, without its rejection. Defects at
+    %                   realistic brightness survive the rejection (#1439), so
+    %                   this is the shape the coadd holds. 'wrobust' applies
+    %                   the rejection to a noise-free delta, which strips the
+    %                   track as the drift grows. Default is 'mean'.
     %            'MaxSearchShift' - Extra stamp padding. Default is 8.
     %            'ColX','ColY','ColSN','MinSN' - Columns and cut used by
     %                   lcUtil.positionDrift on the archived MergedMat. The
@@ -182,7 +183,7 @@ function [Template, Info] = smearTemplate(Obj, Args)
         Args.ShiftXY              = [];
         Args.VisitDir             = '';
         Args.CropID               = [];
-        Args.CoaddMode            = 'wrobust';
+        Args.CoaddMode            = 'mean';
         Args.MaxSearchShift       = 8;
         Args.ColX                 = 'X1';
         Args.ColY                 = 'Y1';
@@ -673,11 +674,9 @@ function K = smearKernel(Obj, ShiftXY, Var, Stamp, Mode)
             W = (1./Var)./sum(1./Var);
             K = sum(Cube .* reshape(W(:),1,1,[]), 3);
         case 'wrobust'
-            % The same rejection coadd_WRobust applies. Modelling it takes
-            % the agreement with a measured template from about 0.87 to
-            % about 0.98. On a noiseless cube the min/max rejection always
-            % strips the two largest contributors, which is the extreme
-            % rather than the typical bright case.
+            % The coadd_WRobust rejection on a noiseless cube. It always
+            % strips the largest contributor, so the track vanishes as the
+            % drift grows, and the cut fails past ~48 px (#1439).
             VarS = cast(Var(:), 'like',Cube);
             OneS = ones(numel(Var), 1, 'like',Cube);
             K = imUtil.stack.wcoaddRobust(Cube, [], 'Var',VarS, 'F',OneS, ...
