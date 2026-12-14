@@ -85,6 +85,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                          a field with no accepted epoch is skipped (def.).
     %                   'skip'  - print a message, return an empty AstroImage for it and go on to the next field;
     %                   'error' - throw buildRefImages:TooFewEpochs.
+    %         'StopOnError'          - if false, an error while building one field is recorded in Info
+    %                   (RefMode "failed", ErrorId, ErrorMessage), the field gets an empty AstroImage and
+    %                   the run goes on with the next field; if true, the error stops the run (for
+    %                   debugging). A failed DB write (buildRefImages:Write2DB) and MinEpochAction
+    %                   'error' stop the run in any case (issue #1556) (def. false)
     %         'SubBack'              - subtract the background in the coaddition step (def. true)
     %         'StackMethod'          - stacking method passed to the coadd function (def. 'wrobust').
     %                   A string array or cellstr, e.g. ["wrobust","proper"], builds one reference per
@@ -175,12 +180,16 @@ function [Result,Info] = buildRefImages(RefID, Args)
     % Output : - an AstroImage array of the reference images, one row per field and one column
     %            per stack method (an empty AstroImage for a skipped field)
     %          - Info structure array, one element per field, with the counters CounterFWHM (epochs
-    %            above 'MaxEpochFWHM'), CounterMissing (epochs whose input files are not found),
-    %            CounterBadWCS, CounterGoodWCS,
+    %            above 'MaxEpochFWHM'), CounterMissing (epochs with an input file - Image, Mask, PSF
+    %            or Cat - not found), CounterCoverage (epochs below 'MinCoverage'), CounterNoZP
+    %            (stitched epochs without a PT_ZP), CounterBadWCS, CounterGoodWCS,
     %            CounterBadStitch, NimagesFootprint, and
-    %            RefMode  - "stack", "best" (see 'MinEpochAction') or "skipped";
+    %            BestCoverage - the highest coverage of the field reached by an epoch (NaN if none
+    %                       was checked);
+    %            RefMode  - "stack", "best" (see 'MinEpochAction'), "skipped" or "failed" (see 'StopOnError');
     %            Nepoch   - number of epochs found in the DB (skipped there) or accepted;
-    %            BestFWHM - DB FWHM of the epoch used by RefMode "best" (NaN otherwise)
+    %            BestFWHM - DB FWHM of the epoch used by RefMode "best" (NaN otherwise);
+    %            ErrorId, ErrorMessage - of the error of a "failed" field ("" otherwise)
     %          - reference image files (Image, Mask, PSF, Cat) written to disk and image_ref table filled in the DB
     % Author : A.M. Krassilchtchikov (2026 Apr) 
     % Example: G = io.files.load2('LAST_RefIm_Grid_v3.mat'); RefGrid = G.LAST_RefIm_Grid;
@@ -241,6 +250,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
 
         Args.MinEpoch           = 8;       % minimum number of epochs (accepted groups) to build a reference (issue #1404)
         Args.MinEpochAction     = 'best';  % 'best' | 'skip' | 'error'
+        Args.StopOnError logical = false;  % false - record a failed field in Info and go on (issue #1556)
         Args.SubBack            = true;  % don't change unless you understand what you are doing
         Args.StackMethod        = 'wrobust';
         Args.StackMethodArgs    = {}; %{'coadd_WRobustArgs',{'backVarArgs',{'Method',@imUtil.background.modeVar_Hist}}};     
@@ -398,9 +408,12 @@ function [Result,Info] = buildRefImages(RefID, Args)
     % one element per field, so that the counters of a field start from 0
     Info = struct('CounterFWHM',num2cell(zeros(1,Nref)), ...      % groups above MaxEpochFWHM
                   'CounterMissing',0, ...   % groups skipped because input files are missing
+                  'CounterCoverage',0, ...  % groups below MinCoverage
+                  'CounterNoZP',0, ...      % stitched groups without a zero point
                   'CounterBadWCS',0, 'CounterGoodWCS',0, ...
                   'CounterBadStitch',0, ...   % groups dropped because the stitched image astrometry failed
-                  'NimagesFootprint',0, 'RefMode',"", 'Nepoch',0, 'BestFWHM',NaN);
+                  'NimagesFootprint',0, 'BestCoverage',NaN, 'RefMode',"", 'Nepoch',0, 'BestFWHM',NaN, ...
+                  'ErrorId',"", 'ErrorMessage',"");
 
     if ~any(strcmpi(Args.MinEpochAction, {'best','skip','error'}))
         error('buildRefImages:MinEpochAction', 'MinEpochAction must be ''best'', ''skip'' or ''error''');
@@ -423,539 +436,565 @@ function [Result,Info] = buildRefImages(RefID, Args)
             Tag = string(Iref);
         end
 
-        if Args.Verbose > 0
-            tstart = tic;
-            cprintf('blue','Starting to build reference image %d of %d (field %d) at RA %.2f Dec %.2f \n',K,Nref,Iref,RefGrid.RA(Iref),RefGrid.Dec(Iref));
-        end
-            
-        % read or build the WCS of the target reference image
-        if ~isempty(Args.RefWCS)
-            RefWCS = Args.RefWCS(Iref);
-        else
-            % rotated as the grid image, so that the WCS footprint is the polygon
-            % of the grid corners used below; North-oriented for a grid without
-            % PA (issue #1045)
-            if any(strcmp(RefGrid.Properties.VariableNames, 'PA'))
-                PA = RefGrid.PA(Iref)./RAD;   % [deg] -> [rad]
-            else
-                PA = [];
-            end
-            RefWCS = AstroWCS.buildSimpleWCS(RefGrid.RA(Iref),RefGrid.Dec(Iref),'Naxis1',Args.Naxis1,'Naxis2',Args.Naxis2,...
-                'PA',PA,'PixScale',Args.PixScale);
-        end        
-        % create an empty reference AstroImage and attach the RefWCS to it
-        AIref = AstroImage({zeros(Args.Naxis2,Args.Naxis1,'single')}); % rows=Naxis2=Y, cols=Naxis1=X
-        AIref.WCS = RefWCS; 
-        AIref.WCS.Success = true;  % must have Success=true
-        AIref.HeaderData = AIref.WCS.wcs2header; 
-        
-        % 0. build the ref polygon to be covered and find the healpix coverage
-        P0 = [RefGrid.RA1(Iref), RefGrid.Dec1(Iref); RefGrid.RA2(Iref), RefGrid.Dec2(Iref); ...
-              RefGrid.RA3(Iref), RefGrid.Dec3(Iref); RefGrid.RA4(Iref), RefGrid.Dec4(Iref)]; 
-        [UpixLow, Raster0] = celestial.healpix.pixCoversPolygon(P0, 'RA0',RefGrid.RA(Iref), 'Dec0',RefGrid.Dec(Iref), ...
-            'RasterResolution',Args.RasterResolution, 'NsideSearch',Args.NsideSearch, 'NsideLow',Args.NsideLow);
-        
-        % 1. find the overlapping coadd proc or single-epoch proc images (determined by Args.SearchTable)
-        Q = sprintf("select distinct %s from %s where",Args.Fields, Args.SearchTable);
-        PixList = strjoin("toString(" + string(UpixLow(:)).' + ")", ", ");
-        W = sprintf(" toString(upix_low) IN (%s)", PixList);
-        
-        % add image quality filter
-        if ~isempty(Args.QueryFilter)
-            W = strcat("(",W,") and ",Args.QueryFilter); 
-        end
-        
-        % send the query and retrieve a table of image characteristics        
-        T = Args.DB.query(strcat(Q,W)); 
-        
-        
-        % number of candidate epochs (groups of images) in the DB; the number of accepted
-        % epochs can only be smaller, so a sparse field is skipped here, before the catalog
-        % pre-fetch, the downloads and the stitching (issue #1404)
-        NgroupDB = 0;
-        if ~isempty(T)
-            NgroupDB = max(findgroups(T(:, Args.GroupByFields)));
-        end
-
-        if NgroupDB < MinEpoch && ~(UseBestAction && NgroupDB > 0)
-            [Info(K), RefImage] = skipFewEpochs(Info(K), Tag, NgroupDB, MinEpoch, Args.MinEpochAction, 'found in the DB');
-        else
+        % one field: an error is recorded in Info and the run goes on (issue #1556)
+        try
             if Args.Verbose > 0
-                fprintf('%d images found in the DB to build reference #%d at %.2f, %.2f \n',height(T), Iref, RefGrid.RA(Iref), RefGrid.Dec(Iref));
+                tstart = tic;
+                cprintf('blue','Starting to build reference image %d of %d (field %d) at RA %.2f Dec %.2f \n',K,Nref,Iref,RefGrid.RA(Iref),RefGrid.Dec(Iref));
             end
-
-            % pre-fetch reference catalogs once for this field (shared across all groups)
-            if Args.Verbose > 1
-                fprintf('Pre-fetching astrometric and photometric catalogs (r=%.1f deg)...\n', Args.AstrometricCatRad);
-            end
-            % Retrieve the two catalogs separately. Fetching their union and
-            % splitting it afterwards applies the neighboors rejection of
-            % getAstrometricCatalog to the deeper, union range, which in a
-            % crowded field discards nearly everything - and a source removed
-            % there can not be recovered by the later queryRange. Each range
-            % must therefore be filtered within itself, and 'MinFracIsolated'
-            % brightens the faint limit when the field is too crowded even
-            % for that.
-            AstrometricCat = imProc.cat.getAstrometricCatalog(RefGrid.RA(Iref), RefGrid.Dec(Iref), ...
-                'Radius',Args.AstrometricCatRad,'RadiusUnits','deg','OutUnits','rad', ...
-                'RangeMag',Args.AstrometricCatMagRange,'RangePlx',Args.AstrometricCatPlxRange,...
-                'MinFracIsolated',Args.MinFracIsolated);
-            PhotCat        = imProc.cat.getAstrometricCatalog(RefGrid.RA(Iref), RefGrid.Dec(Iref), ...
-                'Radius',Args.AstrometricCatRad,'RadiusUnits','deg','OutUnits','rad', ...
-                'RangeMag',Args.PhotCatMagRange,'RangePlx',Args.PhotCatPlxRange,...
-                'MinFracIsolated',Args.MinFracIsolated);
-            if Args.Verbose > 1
-                fprintf('   astrometric catalog: %d sources; photometric catalog: %d sources\n', ...
-                        sizeCatalog(AstrometricCat), sizeCatalog(PhotCat));
-            end
-
-            % identify sets of subimages from the same epoch and telescope to be stitched
-            T = sortrows(T, Args.GroupByFields);            
-            GroupFields = T(:, Args.GroupByFields);
-            [Grp, ~]    = findgroups(GroupFields);                       
             
-            Ngroup   = max(Grp);
-            if Args.Verbose > 0              
-                fprintf('%d groups of images found\n',Ngroup);
-            end
-            %
-            StackImages = cell(1,Ngroup); % preallocated buffer, trimmed to Nstack after the group loop
-            StackGroup  = zeros(1,Ngroup); % group of each accepted epoch
-            StackFWHM   = nan(1,Ngroup);   % median DB FWHM of the crops of each accepted epoch
-            Nstack = 0;
-            Info(K).NimagesFootprint = size(T,1);
-
-            AllGain   = nan(Ngroup,1);
-            AllNcoadd = nan(Ngroup,1);
-            GroupList = 1:Ngroup;              % epochs to try; extended by the FWHM fallback below
-            if isfinite(Args.MaxNepoch)
-                % try the sharpest epochs first, so that the cap keeps the best ones
-                GroupFWHM = splitapply(@(x) median(double(x), 'omitnan'), T.fwhm, Grp);
-                [~, GroupList] = sort(GroupFWHM(:).');   % NaN FWHM go last
-            end
-            FWHMLimit = Args.MaxEpochFWHM;
-            RejFWHM   = nan(1,Ngroup);         % FWHM of the epochs rejected by MaxEpochFWHM
-            Ilist     = 0;
-            while Ilist < numel(GroupList) % loop by sets of epoch + telescope
-                Ilist  = Ilist + 1;
-                Igroup = GroupList(Ilist);
-                
-                TabGrp  = T(Grp == Igroup, :);               
-                Nim     = height(TabGrp);
-
-                if Args.Verbose > 1
-                    fprintf('Group %d: %d images found in the DB \n',Igroup,Nim);
-                end
-                
-                % 2. select exposures by specific obs. time, mount, telescope, time span, etc.
-                %
-                % if T2.jd_start ...
-                %   fprintf('Epoch %d is skipped due to..\n', Iepoch);
-                %   continue % to the next epoch
-                % end
-                
-                % 3. select the overlapping proc images by some quality
-                %
-                % T2 = T2(quality condition,:)
-                
-                Nim = height(TabGrp);
-                if Args.Verbose > 1
-                    fprintf('Group %d: %d images selected according to the time and quality criteria \n',Igroup,Nim);
-                end
-            
-                % 3a. check whether the crops in TabGrp provide sufficient sky coverage of the reference
-                %     region P0; deselects crops that do not contribute, and skips to the next epoch if
-                %     the surviving crops do not reach Args.MinCoverage
-                %     NB: TabGrp must not be empty here -- isSpherePolyIntersect_mex crashes (rather than
-                %     erroring) on an empty candidate set; guard this call if steps 2/3 above are ever
-                %     implemented and can empty TabGrp
-                switch Args.CoverageAlgo
-                    case 'raster'
-                        CropsLon = [TabGrp.ra1, TabGrp.ra2, TabGrp.ra3, TabGrp.ra4].';
-                        CropsLat = [TabGrp.dec1, TabGrp.dec2, TabGrp.dec3, TabGrp.dec4].';
-                    case 'area'
-                        CropsLon = [TabGrp.rau1, TabGrp.rau2, TabGrp.rau3, TabGrp.rau4].';
-                        CropsLat = [TabGrp.decu1, TabGrp.decu2, TabGrp.decu3, TabGrp.decu4].';
-                    otherwise
-                        error('buildRefImages:UnknownCoverageAlgo', 'Unknown Args.CoverageAlgo: %s', Args.CoverageAlgo);
-                end
-                [Sel, AllCovered, CoverageAll] = celestial.polygon.checkPolygonCoverage(P0(:,1), P0(:,2), double(CropsLon), double(CropsLat), ...
-                    'Algo',Args.CoverageAlgo, 'MinCoverage',Args.MinCoverage, 'RasterResolution',Args.RasterResolution, 'Raster0',Raster0);
-                TabGrp = TabGrp(Sel, :);
-
-                if Args.Verbose > 1
-                    fprintf('Group %d: %d images with actual sky overlap with the reference region\n',Igroup,height(TabGrp));
-                end
-
-                Nim = height(TabGrp);
-
-                % the FWHM of the epoch: the median over its crops that cover the reference
-                EpochFWHM = -Inf;
-                if isfinite(Args.MaxEpochFWHM)
-                    EpochFWHM = median(double(TabGrp.fwhm), 'omitnan');
-                end
-                if ~AllCovered
-                    % incomplete coverage: skip this epoch
-                    if Args.Verbose > 1
-                        fprintf('Incomplete coverage of %.4f, epoch %d is skipped\n', CoverageAll, Igroup);
-                    end
-                elseif ~(EpochFWHM < FWHMLimit)
-                    % too wide a PSF (or no FWHM): skip this epoch
-                    Info(K).CounterFWHM = Info(K).CounterFWHM + 1;
-                    RejFWHM(Igroup)     = EpochFWHM;
-                    if Args.Verbose > 1
-                        fprintf('FWHM %.2f is above MaxEpochFWHM, epoch %d is skipped\n', EpochFWHM, Igroup);
-                    end
+            % read or build the WCS of the target reference image
+            if ~isempty(Args.RefWCS)
+                RefWCS = Args.RefWCS(Iref);
+            else
+                % rotated as the grid image, so that the WCS footprint is the polygon
+                % of the grid corners used below; North-oriented for a grid without
+                % PA (issue #1045)
+                if any(strcmp(RefGrid.Properties.VariableNames, 'PA'))
+                    PA = RefGrid.PA(Iref)./RAD;   % [deg] -> [rad]
                 else
-                    % 4.1 retrieve the crop images
-                    if Args.Verbose > 0
-                        fprintf('Group %d: %d images filtered, dowloading and stitching...',Igroup,Nim);
+                    PA = [];
+                end
+                RefWCS = AstroWCS.buildSimpleWCS(RefGrid.RA(Iref),RefGrid.Dec(Iref),'Naxis1',Args.Naxis1,'Naxis2',Args.Naxis2,...
+                    'PA',PA,'PixScale',Args.PixScale);
+            end        
+            % create an empty reference AstroImage and attach the RefWCS to it
+            AIref = AstroImage({zeros(Args.Naxis2,Args.Naxis1,'single')}); % rows=Naxis2=Y, cols=Naxis1=X
+            AIref.WCS = RefWCS; 
+            AIref.WCS.Success = true;  % must have Success=true
+            AIref.HeaderData = AIref.WCS.wcs2header; 
+        
+            % 0. build the ref polygon to be covered and find the healpix coverage
+            P0 = [RefGrid.RA1(Iref), RefGrid.Dec1(Iref); RefGrid.RA2(Iref), RefGrid.Dec2(Iref); ...
+                  RefGrid.RA3(Iref), RefGrid.Dec3(Iref); RefGrid.RA4(Iref), RefGrid.Dec4(Iref)]; 
+            [UpixLow, Raster0] = celestial.healpix.pixCoversPolygon(P0, 'RA0',RefGrid.RA(Iref), 'Dec0',RefGrid.Dec(Iref), ...
+                'RasterResolution',Args.RasterResolution, 'NsideSearch',Args.NsideSearch, 'NsideLow',Args.NsideLow);
+        
+            % 1. find the overlapping coadd proc or single-epoch proc images (determined by Args.SearchTable)
+            Q = sprintf("select distinct %s from %s where",Args.Fields, Args.SearchTable);
+            PixList = strjoin("toString(" + string(UpixLow(:)).' + ")", ", ");
+            W = sprintf(" toString(upix_low) IN (%s)", PixList);
+        
+            % add image quality filter
+            if ~isempty(Args.QueryFilter)
+                W = strcat("(",W,") and ",Args.QueryFilter); 
+            end
+        
+            % send the query and retrieve a table of image characteristics        
+            T = Args.DB.query(strcat(Q,W)); 
+        
+        
+            % number of candidate epochs (groups of images) in the DB; the number of accepted
+            % epochs can only be smaller, so a sparse field is skipped here, before the catalog
+            % pre-fetch, the downloads and the stitching (issue #1404)
+            NgroupDB = 0;
+            if ~isempty(T)
+                NgroupDB = max(findgroups(T(:, Args.GroupByFields)));
+            end
+
+            if NgroupDB < MinEpoch && ~(UseBestAction && NgroupDB > 0)
+                [Info(K), RefImage] = skipFewEpochs(Info(K), Tag, NgroupDB, MinEpoch, Args.MinEpochAction, 'found in the DB');
+            else
+                if Args.Verbose > 0
+                    fprintf('%d images found in the DB to build reference #%d at %.2f, %.2f \n',height(T), Iref, RefGrid.RA(Iref), RefGrid.Dec(Iref));
+                end
+
+                % pre-fetch reference catalogs once for this field (shared across all groups)
+                if Args.Verbose > 1
+                    fprintf('Pre-fetching astrometric and photometric catalogs (r=%.1f deg)...\n', Args.AstrometricCatRad);
+                end
+                % Retrieve the two catalogs separately. Fetching their union and
+                % splitting it afterwards applies the neighboors rejection of
+                % getAstrometricCatalog to the deeper, union range, which in a
+                % crowded field discards nearly everything - and a source removed
+                % there can not be recovered by the later queryRange. Each range
+                % must therefore be filtered within itself, and 'MinFracIsolated'
+                % brightens the faint limit when the field is too crowded even
+                % for that.
+                AstrometricCat = imProc.cat.getAstrometricCatalog(RefGrid.RA(Iref), RefGrid.Dec(Iref), ...
+                    'Radius',Args.AstrometricCatRad,'RadiusUnits','deg','OutUnits','rad', ...
+                    'RangeMag',Args.AstrometricCatMagRange,'RangePlx',Args.AstrometricCatPlxRange,...
+                    'MinFracIsolated',Args.MinFracIsolated);
+                PhotCat        = imProc.cat.getAstrometricCatalog(RefGrid.RA(Iref), RefGrid.Dec(Iref), ...
+                    'Radius',Args.AstrometricCatRad,'RadiusUnits','deg','OutUnits','rad', ...
+                    'RangeMag',Args.PhotCatMagRange,'RangePlx',Args.PhotCatPlxRange,...
+                    'MinFracIsolated',Args.MinFracIsolated);
+                if Args.Verbose > 1
+                    fprintf('   astrometric catalog: %d sources; photometric catalog: %d sources\n', ...
+                            sizeCatalog(AstrometricCat), sizeCatalog(PhotCat));
+                end
+
+                % identify sets of subimages from the same epoch and telescope to be stitched
+                T = sortrows(T, Args.GroupByFields);            
+                GroupFields = T(:, Args.GroupByFields);
+                [Grp, ~]    = findgroups(GroupFields);                       
+            
+                Ngroup   = max(Grp);
+                if Args.Verbose > 0              
+                    fprintf('%d groups of images found\n',Ngroup);
+                end
+                %
+                StackImages = cell(1,Ngroup); % preallocated buffer, trimmed to Nstack after the group loop
+                StackGroup  = zeros(1,Ngroup); % group of each accepted epoch
+                StackFWHM   = nan(1,Ngroup);   % median DB FWHM of the crops of each accepted epoch
+                Nstack = 0;
+                Info(K).NimagesFootprint = size(T,1);
+
+                AllGain   = nan(Ngroup,1);
+                AllNcoadd = nan(Ngroup,1);
+                GroupList = 1:Ngroup;              % epochs to try; extended by the FWHM fallback below
+                if isfinite(Args.MaxNepoch)
+                    % try the sharpest epochs first, so that the cap keeps the best ones
+                    GroupFWHM = splitapply(@(x) median(double(x), 'omitnan'), T.fwhm, Grp);
+                    [~, GroupList] = sort(GroupFWHM(:).');   % NaN FWHM go last
+                end
+                FWHMLimit = Args.MaxEpochFWHM;
+                RejFWHM   = nan(1,Ngroup);         % FWHM of the epochs rejected by MaxEpochFWHM
+                Ilist     = 0;
+                while Ilist < numel(GroupList) % loop by sets of epoch + telescope
+                    Ilist  = Ilist + 1;
+                    Igroup = GroupList(Ilist);
+                
+                    TabGrp  = T(Grp == Igroup, :);               
+                    Nim     = height(TabGrp);
+
+                    if Args.Verbose > 1
+                        fprintf('Group %d: %d images found in the DB \n',Igroup,Nim);
+                    end
+                
+                    % 2. select exposures by specific obs. time, mount, telescope, time span, etc.
+                    %
+                    % if T2.jd_start ...
+                    %   fprintf('Epoch %d is skipped due to..\n', Iepoch);
+                    %   continue % to the next epoch
+                    % end
+                
+                    % 3. select the overlapping proc images by some quality
+                    %
+                    % T2 = T2(quality condition,:)
+                
+                    Nim = height(TabGrp);
+                    if Args.Verbose > 1
+                        fprintf('Group %d: %d images selected according to the time and quality criteria \n',Igroup,Nim);
+                    end
+            
+                    % 3a. check whether the crops in TabGrp provide sufficient sky coverage of the reference
+                    %     region P0; deselects crops that do not contribute, and skips to the next epoch if
+                    %     the surviving crops do not reach Args.MinCoverage
+                    %     NB: TabGrp must not be empty here -- isSpherePolyIntersect_mex crashes (rather than
+                    %     erroring) on an empty candidate set; guard this call if steps 2/3 above are ever
+                    %     implemented and can empty TabGrp
+                    switch Args.CoverageAlgo
+                        case 'raster'
+                            CropsLon = [TabGrp.ra1, TabGrp.ra2, TabGrp.ra3, TabGrp.ra4].';
+                            CropsLat = [TabGrp.dec1, TabGrp.dec2, TabGrp.dec3, TabGrp.dec4].';
+                        case 'area'
+                            CropsLon = [TabGrp.rau1, TabGrp.rau2, TabGrp.rau3, TabGrp.rau4].';
+                            CropsLat = [TabGrp.decu1, TabGrp.decu2, TabGrp.decu3, TabGrp.decu4].';
+                        otherwise
+                            error('buildRefImages:UnknownCoverageAlgo', 'Unknown Args.CoverageAlgo: %s', Args.CoverageAlgo);
+                    end
+                    [Sel, AllCovered, CoverageAll] = celestial.polygon.checkPolygonCoverage(P0(:,1), P0(:,2), double(CropsLon), double(CropsLat), ...
+                        'Algo',Args.CoverageAlgo, 'MinCoverage',Args.MinCoverage, 'RasterResolution',Args.RasterResolution, 'Raster0',Raster0);
+                    TabGrp = TabGrp(Sel, :);
+                    Info(K).BestCoverage = max(Info(K).BestCoverage, CoverageAll);   % max ignores the initial NaN
+
+                    if Args.Verbose > 1
+                        fprintf('Group %d: %d images with actual sky overlap with the reference region\n',Igroup,height(TabGrp));
                     end
 
-                    if any(strcmp(TabGrp.Properties.VariableNames, 'filename'))
-                        % the file name is in the table (v1): the path is the night folder
-                        % diryear/dirmon/dirday and the visit folder subdir, under the first
-                        % base path that has the file
-                        Rel = extractBefore(string(TabGrp.filename), "_") + "/" + ...
-                              compose("%04d/%02d/%02d", double(TabGrp.diryear), double(TabGrp.dirmon), double(TabGrp.dirday)) + ...
-                              "/proc/" + string(TabGrp.subdir) + "/" + string(TabGrp.filename);
-                        FilesIm = string(Args.BasePath{1}) + "/" + Rel;
-                        for Ib = 2:numel(Args.BasePath)
-                            Inot = ~isfile(FilesIm);
-                            FilesIm(Inot) = string(Args.BasePath{Ib}) + "/" + Rel(Inot);
-                        end
-                        Inot = ~isfile(FilesIm);
-                        FilesIm(Inot) = string(Args.BasePath{1}) + "/" + Rel(Inot);   % a missing file is reported on the first base
-                    else
-                        AF = AstroFileName;
-                        AF.ProjName = {'LAST', 1, TabGrp.mountnum, TabGrp.camnum};
-                        AF.JD = double(TabGrp.jd_start);
-                        AF.julday2time;
-                        AF.Time = extractBefore(AF.Time, ".") + "." + TabGrp.filetime; % repair the last digits from 'filetime'
-                        AF.FieldID = TabGrp.fieldid;
-                        AF.CropID  = TabGrp.cropid;
-                        AF.Counter = 0;
-                        AF.Level   = "coadd";
-                        AF.CCDID   = 1;
-                        AF.SubDir  = TabGrp.subdir;
-                        AF.BasePath                = Args.BasePath(1);
-                        AF.BasePathIncludeProjName = true;
-                        AF.AddSubDir               = true;
+                    Nim = height(TabGrp);
 
-                        % in some visits the coadd file name carries a time different from
-                        % the DB one (e.g., when the first image of the visit was rejected):
-                        % take the time of a missing file from the single coadd of its crop
-                        % in the visit directory (issue #1375)
-                        FilesIm = AF.genFull;
-                        for Imiss = find(~isfile(FilesIm(:))).'
-                            Found = dir(fullfile(fileparts(FilesIm(Imiss)), ...
-                                sprintf('*_000_001_%03d_sci_coadd_Image_1.fits', TabGrp.cropid(Imiss))));
-                            if isscalar(Found)
-                                AF.Time(Imiss) = string(regexp(Found.name, '\d{8}\.\d{6}\.\d{3}', 'match', 'once'));
-                                if Args.Verbose > 1
-                                    fprintf('\n   %s not found, reading %s', FilesIm(Imiss), Found.name);
+                    % the FWHM of the epoch: the median over its crops that cover the reference
+                    EpochFWHM = -Inf;
+                    if isfinite(Args.MaxEpochFWHM)
+                        EpochFWHM = median(double(TabGrp.fwhm), 'omitnan');
+                    end
+                    if ~AllCovered
+                        % incomplete coverage: skip this epoch
+                        Info(K).CounterCoverage = Info(K).CounterCoverage + 1;
+                        if Args.Verbose > 1
+                            fprintf('Incomplete coverage of %.4f, epoch %d is skipped\n', CoverageAll, Igroup);
+                        end
+                    elseif ~(EpochFWHM < FWHMLimit)
+                        % too wide a PSF (or no FWHM): skip this epoch
+                        Info(K).CounterFWHM = Info(K).CounterFWHM + 1;
+                        RejFWHM(Igroup)     = EpochFWHM;
+                        if Args.Verbose > 1
+                            fprintf('FWHM %.2f is above MaxEpochFWHM, epoch %d is skipped\n', EpochFWHM, Igroup);
+                        end
+                    else
+                        % 4.1 retrieve the crop images
+                        if Args.Verbose > 0
+                            fprintf('Group %d: %d images filtered, dowloading and stitching...',Igroup,Nim);
+                        end
+
+                        if any(strcmp(TabGrp.Properties.VariableNames, 'filename'))
+                            % the file name is in the table (v1): the path is the night folder
+                            % diryear/dirmon/dirday and the visit folder subdir, under the first
+                            % base path that has the file
+                            Rel = extractBefore(string(TabGrp.filename), "_") + "/" + ...
+                                  compose("%04d/%02d/%02d", double(TabGrp.diryear), double(TabGrp.dirmon), double(TabGrp.dirday)) + ...
+                                  "/proc/" + string(TabGrp.subdir) + "/" + string(TabGrp.filename);
+                            FilesIm = string(Args.BasePath{1}) + "/" + Rel;
+                            for Ib = 2:numel(Args.BasePath)
+                                Inot = ~isfile(FilesIm);
+                                FilesIm(Inot) = string(Args.BasePath{Ib}) + "/" + Rel(Inot);
+                            end
+                            Inot = ~isfile(FilesIm);
+                            FilesIm(Inot) = string(Args.BasePath{1}) + "/" + Rel(Inot);   % a missing file is reported on the first base
+                        else
+                            AF = AstroFileName;
+                            AF.ProjName = {'LAST', 1, TabGrp.mountnum, TabGrp.camnum};
+                            AF.JD = double(TabGrp.jd_start);
+                            AF.julday2time;
+                            AF.Time = extractBefore(AF.Time, ".") + "." + TabGrp.filetime; % repair the last digits from 'filetime'
+                            AF.FieldID = TabGrp.fieldid;
+                            AF.CropID  = TabGrp.cropid;
+                            AF.Counter = 0;
+                            AF.Level   = "coadd";
+                            AF.CCDID   = 1;
+                            AF.SubDir  = TabGrp.subdir;
+                            AF.BasePath                = Args.BasePath(1);
+                            AF.BasePathIncludeProjName = true;
+                            AF.AddSubDir               = true;
+
+                            % in some visits the coadd file name carries a time different from
+                            % the DB one (e.g., when the first image of the visit was rejected):
+                            % take the time of a missing file from the single coadd of its crop
+                            % in the visit directory (issue #1375)
+                            FilesIm = AF.genFull;
+                            for Imiss = find(~isfile(FilesIm(:))).'
+                                Found = dir(fullfile(fileparts(FilesIm(Imiss)), ...
+                                    sprintf('*_000_001_%03d_sci_coadd_Image_1.fits', TabGrp.cropid(Imiss))));
+                                if isscalar(Found)
+                                    AF.Time(Imiss) = string(regexp(Found.name, '\d{8}\.\d{6}\.\d{3}', 'match', 'once'));
+                                    if Args.Verbose > 1
+                                        fprintf('\n   %s not found, reading %s', FilesIm(Imiss), Found.name);
+                                    end
+                                end
+                            end
+
+                            FilesIm = AF.genFull;
+                        end
+
+                        % the DB may list visits whose files were deleted (e.g., old coadds
+                        % removed after the reprocessing): reading them would give empty
+                        % images, so check the files first (issue #1492); all the products
+                        % that readProducts reads, as it names them, not only the Image (issue #1556)
+                        FilesProd = AstroFileName(FilesIm(:)).genProducts('OutProduct',["Image","Mask","PSF","Cat"]);
+                        Missing   = ~isfile(FilesProd);
+                        MissingFile = FilesProd(find(Missing, 1));
+                        Missing   = any(Missing, 2);
+                        BadWCS  = false;
+                        if ~any(Missing)
+                            AI = AstroImage.readProducts(FilesIm, 'UseMex', true);
+                            % the PSF file has no header, so the number of stars the PSF
+                            % was built from is lost on reading (Nstars = NaN); take it
+                            % from the image header, otherwise the proper coadd PSF has
+                            % no stars and imProc.psf.fwhm leaves FWHM blank (issue #1499)
+                            for Icrop = 1:numel(AI)
+                                AI(Icrop).PSFData.Nstars = AI(Icrop).HeaderData.getVal(Args.KeyPSFNstars);
+                            end
+
+                            AllGain(Igroup)   = AI(1).HeaderData.getVal(Args.KeyGain);
+                            AllNcoadd(Igroup) = AI(1).HeaderData.getVal(Args.KeyNcoadd);
+                            % for:
+    %                         AI=pipeline.last.queryDB.loadProducts(TabGrp); % does not load anything ?
+
+                            % check if WCS is present in all the selected crops
+                            BadWCS = any(isnan(arrayfun(@(x) x.WCS.PhiP, AI)));
+                        end
+
+                        if any(Missing)
+                            % input files not found: skip this epoch
+                            Info(K).CounterMissing = Info(K).CounterMissing + 1;
+                            if Args.Verbose > 0
+                                cprintf('red','\n%d of %d input crops have files not found (e.g., %s), skipping the epoch %d\n', ...
+                                        sum(Missing), numel(Missing), MissingFile, Igroup);
+                            end
+                        elseif BadWCS
+                            % bad WCS in one or several crops: skip this epoch
+                            Info(K).CounterBadWCS = Info(K).CounterBadWCS + 1;
+                            if Args.Verbose > 0
+                                cprintf('red','\nWCS is not correct in one or several crops, skipping the epoch %d\n',Igroup);
+                            end
+                        else
+                            Info(K).CounterGoodWCS = Info(K).CounterGoodWCS + 1;
+
+                            % 4.2 stitch the set of covering crops
+                            %                         telescope.obs.plotFOVfromQueryTable(TabEpoch,'Lines',L)
+                            StitchedImage = imProc.stack.stitchCrops(AI, ...
+                                'UpdateWCS',true,'UpdateZP',true, ...
+                                'AstrometricCat',AstrometricCat,'PhotCat',PhotCat, ...
+                                'PhotZPMethod',Args.PhotZPMethod,...
+                                'KeyZP',Args.KeyZP,...
+                                'PSFMethod',Args.PSFMethod,...
+                                'BitDict',BitDict);
+
+                            % Do not coadd a group whose astrometry failed: its WCS
+                            % was never refined, so it would be registered on a
+                            % wrong solution and silently degrade the reference.
+                            % The coadd scales the epochs by their PT_ZP and fails on a missing one
+                            % (imProc.stack.getFluxMatch): drop such an epoch (issue #1556)
+                            EpochZP = StitchedImage.HeaderData.getVal('PT_ZP');
+                            if isempty(StitchedImage.WCS) || ~StitchedImage.WCS.Success
+                                Info(K).CounterBadStitch = Info(K).CounterBadStitch + 1;
+                                if Args.Verbose > 0
+                                    cprintf('red','\nAstrometry of the stitched image failed, skipping the epoch %d\n',Igroup);
+                                end
+                            elseif ~(isnumeric(EpochZP) && isscalar(EpochZP) && isfinite(EpochZP))
+                                Info(K).CounterNoZP = Info(K).CounterNoZP + 1;
+                                if Args.Verbose > 0
+                                    cprintf('red','\nNo zero point (PT_ZP) of the stitched image, skipping the epoch %d\n',Igroup);
+                                end
+                            else
+                                if isnan(julday(StitchedImage))
+                                    StitchedImage.HeaderData = replaceVal(StitchedImage.HeaderData, 'JD', TabGrp.jd_start(1));
+                                end
+
+                                if Args.Verbose > 0
+                                    fprintf(' done \n');
+                                end
+
+                                % add the image to the preallocated stack buffer
+                                Nstack = Nstack + 1;
+                                StackImages{Nstack} = StitchedImage;
+                                StackGroup(Nstack)  = Igroup;
+                                if ismember('fwhm', TabGrp.Properties.VariableNames)
+                                    StackFWHM(Nstack) = median(double(TabGrp.fwhm), 'omitnan');
                                 end
                             end
                         end
-
-                        FilesIm = AF.genFull;
                     end
 
-                    % the DB may list visits whose files were deleted (e.g., old coadds
-                    % removed after the reprocessing): reading them would give empty
-                    % images, so check the files first (issue #1492)
-                    Missing = ~isfile(FilesIm(:));
-                    BadWCS  = false;
-                    if ~any(Missing)
-                        AI = AstroImage.readProducts(FilesIm, 'UseMex', true);
-                        % the PSF file has no header, so the number of stars the PSF
-                        % was built from is lost on reading (Nstars = NaN); take it
-                        % from the image header, otherwise the proper coadd PSF has
-                        % no stars and imProc.psf.fwhm leaves FWHM blank (issue #1499)
-                        for Icrop = 1:numel(AI)
-                            AI(Icrop).PSFData.Nstars = AI(Icrop).HeaderData.getVal(Args.KeyPSFNstars);
-                        end
-
-                        AllGain(Igroup)   = AI(1).HeaderData.getVal(Args.KeyGain);
-                        AllNcoadd(Igroup) = AI(1).HeaderData.getVal(Args.KeyNcoadd);
-                        % for:
-%                         AI=pipeline.last.queryDB.loadProducts(TabGrp); % does not load anything ?
-
-                        % check if WCS is present in all the selected crops
-                        BadWCS = any(isnan(arrayfun(@(x) x.WCS.PhiP, AI)));
+                    if isinf(FWHMLimit) && Args.MaxEpochFWHM < Inf && Nstack > 0
+                        break   % the fallback below has found its epoch
                     end
-
-                    if any(Missing)
-                        % input files not found: skip this epoch
-                        Info(K).CounterMissing = Info(K).CounterMissing + 1;
+                    if Nstack >= Args.MaxNepoch
                         if Args.Verbose > 0
-                            cprintf('red','\n%d of %d input files not found (e.g., %s), skipping the epoch %d\n', ...
-                                    sum(Missing), numel(Missing), FilesIm(find(Missing,1)), Igroup);
+                            fprintf('Field %s: MaxNepoch=%d epochs accepted, the remaining %d groups are not tried\n', ...
+                                    Tag, Args.MaxNepoch, numel(GroupList) - Ilist);
                         end
-                    elseif BadWCS
-                        % bad WCS in one or several crops: skip this epoch
-                        Info(K).CounterBadWCS = Info(K).CounterBadWCS + 1;
-                        if Args.Verbose > 0
-                            cprintf('red','\nWCS is not correct in one or several crops, skipping the epoch %d\n',Igroup);
-                        end
-                    else
-                        Info(K).CounterGoodWCS = Info(K).CounterGoodWCS + 1;
-
-                        % 4.2 stitch the set of covering crops
-                        %                         telescope.obs.plotFOVfromQueryTable(TabEpoch,'Lines',L)
-                        StitchedImage = imProc.stack.stitchCrops(AI, ...
-                            'UpdateWCS',true,'UpdateZP',true, ...
-                            'AstrometricCat',AstrometricCat,'PhotCat',PhotCat, ...
-                            'PhotZPMethod',Args.PhotZPMethod,...
-                            'KeyZP',Args.KeyZP,...
-                            'PSFMethod',Args.PSFMethod,...
-                            'BitDict',BitDict);
-
-                        % Do not coadd a group whose astrometry failed: its WCS
-                        % was never refined, so it would be registered on a
-                        % wrong solution and silently degrade the reference.
-                        if isempty(StitchedImage.WCS) || ~StitchedImage.WCS.Success
-                            Info(K).CounterBadStitch = Info(K).CounterBadStitch + 1;
-                            if Args.Verbose > 0
-                                cprintf('red','\nAstrometry of the stitched image failed, skipping the epoch %d\n',Igroup);
-                            end
-                        else
-                            if isnan(julday(StitchedImage))
-                                StitchedImage.HeaderData = replaceVal(StitchedImage.HeaderData, 'JD', TabGrp.jd_start(1));
-                            end
-
-                            if Args.Verbose > 0
-                                fprintf(' done \n');
-                            end
-
-                            % add the image to the preallocated stack buffer
-                            Nstack = Nstack + 1;
-                            StackImages{Nstack} = StitchedImage;
-                            StackGroup(Nstack)  = Igroup;
-                            if ismember('fwhm', TabGrp.Properties.VariableNames)
-                                StackFWHM(Nstack) = median(double(TabGrp.fwhm), 'omitnan');
-                            end
-                        end
+                        break
                     end
-                end
-
-                if isinf(FWHMLimit) && Args.MaxEpochFWHM < Inf && Nstack > 0
-                    break   % the fallback below has found its epoch
-                end
-                if Nstack >= Args.MaxNepoch
-                    if Args.Verbose > 0
-                        fprintf('Field %s: MaxNepoch=%d epochs accepted, the remaining %d groups are not tried\n', ...
-                                Tag, Args.MaxNepoch, numel(GroupList) - Ilist);
+                    % no epoch passed MaxEpochFWHM: with MinEpochAction 'best', try the epochs it
+                    % rejected, from the sharpest, until one is accepted, so that a field with only
+                    % wide-PSF epochs still gets a single-epoch reference
+                    if Ilist == numel(GroupList) && Nstack == 0 && UseBestAction && ~isinf(FWHMLimit) && any(~isnan(RejFWHM))
+                        [~, Isort] = sort(RejFWHM);
+                        GroupList  = [GroupList, Isort(~isnan(RejFWHM(Isort)))]; %#ok<AGROW>
+                        FWHMLimit  = Inf;
+                        fprintf('Field %s: no epoch below MaxEpochFWHM=%g - trying the sharpest of the %d rejected ones\n', ...
+                                Tag, Args.MaxEpochFWHM, nnz(~isnan(RejFWHM)));   % printed regardless of Verbose
                     end
-                    break
-                end
-                % no epoch passed MaxEpochFWHM: with MinEpochAction 'best', try the epochs it
-                % rejected, from the sharpest, until one is accepted, so that a field with only
-                % wide-PSF epochs still gets a single-epoch reference
-                if Ilist == numel(GroupList) && Nstack == 0 && UseBestAction && ~isinf(FWHMLimit) && any(~isnan(RejFWHM))
-                    [~, Isort] = sort(RejFWHM);
-                    GroupList  = [GroupList, Isort(~isnan(RejFWHM(Isort)))]; %#ok<AGROW>
-                    FWHMLimit  = Inf;
-                    fprintf('Field %s: no epoch below MaxEpochFWHM=%g - trying the sharpest of the %d rejected ones\n', ...
-                            Tag, Args.MaxEpochFWHM, nnz(~isnan(RejFWHM)));   % printed regardless of Verbose
-                end
-            end % groups (epochs + telescopes)
+                end % groups (epochs + telescopes)
 
-            StackImages = [StackImages{1:Nstack}]; % trim to the actual number of accepted images
+                StackImages = [StackImages{1:Nstack}]; % trim to the actual number of accepted images
 
-            % do the stacking
-            Nepoch = numel(StackImages);
-            Info(K).Nepoch = Nepoch;
-            % too few epochs survived the quality/coverage/astrometry checks: robust stacking
-            % of a handful of values rejects good pixels and the reference would be shallow
-            % and noisy (issue #1404)
-            UseBest = Nepoch < MinEpoch && UseBestAction && Nepoch > 0;
-            if Nepoch < MinEpoch && ~UseBest
-                [Info(K), RefImage] = skipFewEpochs(Info(K), Tag, Nepoch, MinEpoch, Args.MinEpochAction, 'qualified');
-            else
-                FieldMethods = StackMethods;
-                BestArgs     = {};
-                if UseBest
-                    % the reference is the epoch with the smallest FWHM (the first one when
-                    % the FWHM is unknown), with no pixel rejection
-                    [~, Ibest] = min(StackFWHM(1:Nepoch));   % min ignores NaN; all NaN gives 1
-                    fprintf('Field %s: %d epoch(s) qualified, fewer than MinEpoch=%d - reference from the best epoch (FWHM %.2f)\n', ...
-                            Tag, Nepoch, MinEpoch, StackFWHM(Ibest));   % printed regardless of Verbose
-                    StackImages = StackImages(Ibest);
-                    AllGain     = AllGain(StackGroup(Ibest));
-                    AllNcoadd   = AllNcoadd(StackGroup(Ibest));
-                    Nepoch      = 1;
-                    Info(K).RefMode  = "best";
-                    Info(K).BestFWHM = StackFWHM(Ibest);
-                    FieldMethods = repmat("wrobust", 1, Nmethod);
-                    BestArgs     = {'RemoveMinMax',false, 'Niter',0};   % merged into coadd_WRobustArgs below
+                % do the stacking
+                Nepoch = numel(StackImages);
+                Info(K).Nepoch = Nepoch;
+                % too few epochs survived the quality/coverage/astrometry checks: robust stacking
+                % of a handful of values rejects good pixels and the reference would be shallow
+                % and noisy (issue #1404)
+                UseBest = Nepoch < MinEpoch && UseBestAction && Nepoch > 0;
+                if Nepoch < MinEpoch && ~UseBest
+                    [Info(K), RefImage] = skipFewEpochs(Info(K), Tag, Nepoch, MinEpoch, Args.MinEpochAction, 'qualified');
                 else
-                    Info(K).RefMode = "stack";
-                end
-                if Args.Verbose > 0
-                    cprintf('blue','Coadding %d groups \n',numel(StackImages));
-                end
-                
-                % 5. coadd the epochs from different groups of images (e.g., telescopes and cameras)
-                %    rotate, align, and cut the merged crops to the ref. coordinates
-                %    measure background, find sources, populate PSF
-                switch Args.GainFrom
-                    case 'gain'
-                        InputMeanGain = mean(AllGain,'all','omitnan');
-                    case 'ncoadd'
-                        InputMeanGain = mean(AllNcoadd,'all','omitnan');
-                    otherwise
-                        error('Unknown GainFrom option');
-                end
-
-                % the coverage bits of the epochs describe the input visit coadds:
-                % clear them, so that the coadd sets them from its own count of
-                % images per pixel instead of the OR of all inputs; HighRN and
-                % FlatHighStd would be set almost everywhere by the OR (issue #1463)
-                if ~isempty(Args.ClearInputBits)
-                    [~,~,ClearDec] = BitDict.name2bit(Args.ClearInputBits);
-                    for Iep = 1:Nepoch
-                        MaskEp = StackImages(Iep).MaskData.Data;
-                        StackImages(Iep).MaskData.Data = bitand(MaskEp, bitcmp(cast(ClearDec,'like',MaskEp)));
-                    end
-                end
-
-                RefOut = AstroImage.empty(1,0);
-                for Imeth = 1:Nmethod
-                    % every method but the last coadds a copy, so that the methods
-                    % can not affect each other through the stitched (handle) images
-                    if Imeth < Nmethod
-                        InputImages = StackImages.copy();
-                    else
-                        InputImages = StackImages;
-                    end
-
-                    % the reference-specific mask handling of the coadd function (issue #1495),
-                    % merged into the coadd_*Args the caller may give
-                    MethodArgs = [Args.StackMethodArgs(:).', Args.CoaddFunctionArgs(:).'];
-                    MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_WRobustArgs', [{'ClearMaskBits',Args.ClearCoaddBits}, BestArgs]);
-                    MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', {'ClearMaskBits',Args.ClearCoaddBits, ...
-                                                'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight});
-
-                    RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
-                                        'multiIterExtractorArgs',Args.multiIterExtractorArgs,...
-                                        'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
-                                        'FlagCR',Args.FlagCR,...
-                                        'SubBack',Args.SubBack,...
-                                        'SetBackTo0',false,...
-                                        'ReMeasureBack',true,...                                    
-                                        'Threshold',Args.Threshold,...
-                                        'AddBackNoise',true,...
-                                        'BS_BackMaxR',1501,...
-                                        'AddExtraBack',true,...
-                                        'AddExtraVar',true,...
-                                        'ZP','PT_ZP',...
-                                        'fitPhotCalibTransArgs',{'ExtraCalibArgs',{'MaxSN',1e9}},...  % open the calibrator upper S/N gate: on a deep stack every Gaia G=12-16 calibrator sits above the single-exposure default of 1000, so the fit finds 0 calibrators and fails (issue #1234)
-                                        'CleanSN',4,...
-                                        'StackMethod',char(FieldMethods(Imeth)), MethodArgs{:},...
-                                        'backVarArgs',Args.backVarArgs,...
-                                        'backVarIndivArgs',Args.backVarIndivArgs,...
-                                        'AddMaskSrcNoise',false,...
-                                        'AddLimMag',true,...
-                                        'LimMagArgs',{},...
-                                        'AddBackMag',true,...
-                                        'KeyZP','PT_ZP',...
-                                        'BackMagArgs',{});
-
-                    % 5a. flag the frame edges of the coadded/warped reference image
-                    EdgeFlag = imUtil.ccdsec.selectNearEdges(size(RefImage.Image), Args.EdgeDist);
-                    RefImage.MaskData = RefImage.MaskData.maskSet(EdgeFlag, 'NearEdge', 1);
-
-                    % 5b. the reference keywords, and the ID_REF keyword
-                    %     a reference is not made by one telescope, crop or visit: the
-                    %     telescope, crop and folder keywords get fixed values (those of the
-                    %     file name), so that the DB columns are filled (issues #1498, #1499)
-                    JD = RefImage.getStructKey('MIDJD').MIDJD;
-                    DateObs = datetime(JD, 'ConvertFrom','juliandate', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
-                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
-                        {'NODENUMB','MOUNTNUM','CAMNUM','FILTER','CCDID','CROPID','COUNTER','SUBDIR', ...
-                         'DIRYEAR','DIRMON','DIRDAY','LEVEL','PIPEVER'}, ...
-                        {0, 0, 0, 'clear', 1, 0, 0, '', 0, 0, 0, 'ref', PipeVer});
-                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
-                        {'DATE-OBS','NEPOCH','MAXEFWHM','MAXNEPOC','REFGRID'}, ...
-                        {char(DateObs), Nepoch, MaxEpochFWHMKey, MaxNepochKey, RefGridName}, ...
-                        'Comment',{'UTC of MIDJD','Number of stacked epochs','Epoch FWHM limit (0 - none)', ...
-                                   'Max. number of epochs (0 - none)','Reference grid'});
-                    % the grid identifiers, instead of those inherited from the input images (issue #1045),
-                    % and the HEALPix IDs of the grid centre (issue #1499)
-                    for Key = ["REFID","OBJECT","FIELDID","UPIX_PAR","UPIX_LOW","UPIX_HIG"]
-                        if ~SkyPointMode && any(strcmp(RefGrid.Properties.VariableNames, Key))
-                            Val = RefGrid.(Key)(Iref);
-                            if Key ~= "REFID"
-                                Val = char(string(Val));   % FIELDID a string, as in the proc images; UPIX a string, as written by addAirMass
-                            end
-                            RefImage.HeaderData = replaceVal(RefImage.HeaderData, char(Key), {Val});
-                        end
-                    end
+                    FieldMethods = StackMethods;
+                    BestArgs     = {};
                     if UseBest
-                        RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'COADDOP', 'best');
+                        % the reference is the epoch with the smallest FWHM (the first one when
+                        % the FWHM is unknown), with no pixel rejection
+                        [~, Ibest] = min(StackFWHM(1:Nepoch));   % min ignores NaN; all NaN gives 1
+                        fprintf('Field %s: %d epoch(s) qualified, fewer than MinEpoch=%d - reference from the best epoch (FWHM %.2f)\n', ...
+                                Tag, Nepoch, MinEpoch, StackFWHM(Ibest));   % printed regardless of Verbose
+                        StackImages = StackImages(Ibest);
+                        AllGain     = AllGain(StackGroup(Ibest));
+                        AllNcoadd   = AllNcoadd(StackGroup(Ibest));
+                        Nepoch      = 1;
+                        Info(K).RefMode  = "best";
+                        Info(K).BestFWHM = StackFWHM(Ibest);
+                        FieldMethods = repmat("wrobust", 1, Nmethod);
+                        BestArgs     = {'RemoveMinMax',false, 'Niter',0};   % merged into coadd_WRobustArgs below
+                    else
+                        Info(K).RefMode = "stack";
                     end
-                    % the image size: the FITS writer adds NAXIS1/NAXIS2 only to the file, while
-                    % the DB row is written from the header in memory (issue #1498)
-                    RefImage.HeaderData = replaceVal(RefImage.HeaderData, {'NAXIS1','NAXIS2'}, ...
-                        {size(RefImage.Image,2), size(RefImage.Image,1)});
-                    RefImage = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
-                
-                    % 6. save the new reference image and its catalog, mask, and PSF to the disk
-                    if Args.Write2Disk
-                        AF = AstroFileName;
-                        AF.ProjName = "LAST.01.00.00";
-                        AF.FieldID  = Tag;
-                        AF.JD       = JD;
-                        AF.julday2time;
-                        AF.Counter  = 0;
-                        AF.CCDID    = 1;
-                        AF.CropID   = 0;
-                        AF.Level    = "ref";
-
-                        % several methods: one subdirectory per method
-                        OutputDir = Args.OutputDir;
-                        if Nmethod > 1
-                            OutputDir = fullfile(Args.OutputDir, char(StackMethods(Imeth)));
-                        end
-
-                        % no SUBDIR from the file time: a reference has no visit folder;
-                        % the PSF file header holds PSF_NST (issue #1499); the Image is
-                        % written last, so that FILENAME of the header in memory, from which
-                        % the Write2DB row is made, is that of the Image, as for a reference
-                        % read from disk (discussion #1500)
-                        imProc.io.saveProductImage(RefImage, AF, 'Path',OutputDir, ...
-                            'OutProduct',["Mask","PSF","Cat","Image"], ...
-                            'WriteHeader',[false, true, true, true], ...
-                            'AddSubDir',false, ...
-                            'OverWrite',true,'SanifyPath',true);
-                    end
-                
-                    % 7. write the image metadata to the reference image table of the DB (use Args.OutputRefTable)
-                    %    write the reference image catalog to the reference image catalog table of the DB
-                    if Args.Write2DB 
-                        if SkyPointMode
-                            GridArgs = {'RefTable',[], 'RefTableName',''};   % not a grid position
-                        else
-                            GridArgs = {'RefTable',RefGrid};
-                        end
-                        try
-                            pipeline.last.insertDB.insertRefImages2DB(RefImage, 'RefSet',Args.RefSet, 'Spec',RefSpec, ...
-                                'TableName',Args.OutputRefTable, 'DbName',Args.DbName, 'DB',DBW, GridArgs{:});
-                        catch ME
-                            error('buildRefImages:Write2DB', 'Iref = %d: DB ingestion failed: %s', Iref, ME.message);
-                        end
-                    end
-            
                     if Args.Verbose > 0
-                        fprintf('Finished building a reference image for field %d (%s): %d epochs stacked in %.1f s\n',...
-                            Iref, FieldMethods(Imeth), RefImage.HeaderData.Key.NCOADD,toc(tstart));
+                        cprintf('blue','Coadding %d groups \n',numel(StackImages));
                     end
-                    RefOut(Imeth) = RefImage;
-                end % for Imeth = 1:Nmethod
-                RefImage = RefOut;
-            end % if isempty(StackImages)
-        end % for the particular reference grid position we have some coadds to build on        
+                
+                    % 5. coadd the epochs from different groups of images (e.g., telescopes and cameras)
+                    %    rotate, align, and cut the merged crops to the ref. coordinates
+                    %    measure background, find sources, populate PSF
+                    switch Args.GainFrom
+                        case 'gain'
+                            InputMeanGain = mean(AllGain,'all','omitnan');
+                        case 'ncoadd'
+                            InputMeanGain = mean(AllNcoadd,'all','omitnan');
+                        otherwise
+                            error('Unknown GainFrom option');
+                    end
+
+                    % the coverage bits of the epochs describe the input visit coadds:
+                    % clear them, so that the coadd sets them from its own count of
+                    % images per pixel instead of the OR of all inputs; HighRN and
+                    % FlatHighStd would be set almost everywhere by the OR (issue #1463)
+                    if ~isempty(Args.ClearInputBits)
+                        [~,~,ClearDec] = BitDict.name2bit(Args.ClearInputBits);
+                        for Iep = 1:Nepoch
+                            MaskEp = StackImages(Iep).MaskData.Data;
+                            StackImages(Iep).MaskData.Data = bitand(MaskEp, bitcmp(cast(ClearDec,'like',MaskEp)));
+                        end
+                    end
+
+                    RefOut = AstroImage.empty(1,0);
+                    for Imeth = 1:Nmethod
+                        % every method but the last coadds a copy, so that the methods
+                        % can not affect each other through the stitched (handle) images
+                        if Imeth < Nmethod
+                            InputImages = StackImages.copy();
+                        else
+                            InputImages = StackImages;
+                        end
+
+                        % the reference-specific mask handling of the coadd function (issue #1495),
+                        % merged into the coadd_*Args the caller may give
+                        MethodArgs = [Args.StackMethodArgs(:).', Args.CoaddFunctionArgs(:).'];
+                        MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_WRobustArgs', [{'ClearMaskBits',Args.ClearCoaddBits}, BestArgs]);
+                        MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', {'ClearMaskBits',Args.ClearCoaddBits, ...
+                                                    'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight});
+
+                        RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
+                                            'multiIterExtractorArgs',Args.multiIterExtractorArgs,...
+                                            'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
+                                            'FlagCR',Args.FlagCR,...
+                                            'SubBack',Args.SubBack,...
+                                            'SetBackTo0',false,...
+                                            'ReMeasureBack',true,...                                    
+                                            'Threshold',Args.Threshold,...
+                                            'AddBackNoise',true,...
+                                            'BS_BackMaxR',1501,...
+                                            'AddExtraBack',true,...
+                                            'AddExtraVar',true,...
+                                            'ZP','PT_ZP',...
+                                            'fitPhotCalibTransArgs',{'ExtraCalibArgs',{'MaxSN',1e9}},...  % open the calibrator upper S/N gate: on a deep stack every Gaia G=12-16 calibrator sits above the single-exposure default of 1000, so the fit finds 0 calibrators and fails (issue #1234)
+                                            'CleanSN',4,...
+                                            'StackMethod',char(FieldMethods(Imeth)), MethodArgs{:},...
+                                            'backVarArgs',Args.backVarArgs,...
+                                            'backVarIndivArgs',Args.backVarIndivArgs,...
+                                            'AddMaskSrcNoise',false,...
+                                            'AddLimMag',true,...
+                                            'LimMagArgs',{},...
+                                            'AddBackMag',true,...
+                                            'KeyZP','PT_ZP',...
+                                            'BackMagArgs',{});
+
+                        % 5a. flag the frame edges of the coadded/warped reference image
+                        EdgeFlag = imUtil.ccdsec.selectNearEdges(size(RefImage.Image), Args.EdgeDist);
+                        RefImage.MaskData = RefImage.MaskData.maskSet(EdgeFlag, 'NearEdge', 1);
+
+                        % 5b. the reference keywords, and the ID_REF keyword
+                        %     a reference is not made by one telescope, crop or visit: the
+                        %     telescope, crop and folder keywords get fixed values (those of the
+                        %     file name), so that the DB columns are filled (issues #1498, #1499)
+                        JD = RefImage.getStructKey('MIDJD').MIDJD;
+                        DateObs = datetime(JD, 'ConvertFrom','juliandate', 'Format','yyyy-MM-dd''T''HH:mm:ss.SSS');
+                        RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
+                            {'NODENUMB','MOUNTNUM','CAMNUM','FILTER','CCDID','CROPID','COUNTER','SUBDIR', ...
+                             'DIRYEAR','DIRMON','DIRDAY','LEVEL','PIPEVER'}, ...
+                            {0, 0, 0, 'clear', 1, 0, 0, '', 0, 0, 0, 'ref', PipeVer});
+                        RefImage.HeaderData = replaceVal(RefImage.HeaderData, ...
+                            {'DATE-OBS','NEPOCH','MAXEFWHM','MAXNEPOC','REFGRID'}, ...
+                            {char(DateObs), Nepoch, MaxEpochFWHMKey, MaxNepochKey, RefGridName}, ...
+                            'Comment',{'UTC of MIDJD','Number of stacked epochs','Epoch FWHM limit (0 - none)', ...
+                                       'Max. number of epochs (0 - none)','Reference grid'});
+                        % the grid identifiers, instead of those inherited from the input images (issue #1045),
+                        % and the HEALPix IDs of the grid centre (issue #1499)
+                        for Key = ["REFID","OBJECT","FIELDID","UPIX_PAR","UPIX_LOW","UPIX_HIG"]
+                            if ~SkyPointMode && any(strcmp(RefGrid.Properties.VariableNames, Key))
+                                Val = RefGrid.(Key)(Iref);
+                                if Key ~= "REFID"
+                                    Val = char(string(Val));   % FIELDID a string, as in the proc images; UPIX a string, as written by addAirMass
+                                end
+                                RefImage.HeaderData = replaceVal(RefImage.HeaderData, char(Key), {Val});
+                            end
+                        end
+                        if UseBest
+                            RefImage.HeaderData = replaceVal(RefImage.HeaderData, 'COADDOP', 'best');
+                        end
+                        % the image size: the FITS writer adds NAXIS1/NAXIS2 only to the file, while
+                        % the DB row is written from the header in memory (issue #1498)
+                        RefImage.HeaderData = replaceVal(RefImage.HeaderData, {'NAXIS1','NAXIS2'}, ...
+                            {size(RefImage.Image,2), size(RefImage.Image,1)});
+                        RefImage = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
+                
+                        % 6. save the new reference image and its catalog, mask, and PSF to the disk
+                        if Args.Write2Disk
+                            AF = AstroFileName;
+                            AF.ProjName = "LAST.01.00.00";
+                            AF.FieldID  = Tag;
+                            AF.JD       = JD;
+                            AF.julday2time;
+                            AF.Counter  = 0;
+                            AF.CCDID    = 1;
+                            AF.CropID   = 0;
+                            AF.Level    = "ref";
+
+                            % several methods: one subdirectory per method
+                            OutputDir = Args.OutputDir;
+                            if Nmethod > 1
+                                OutputDir = fullfile(Args.OutputDir, char(StackMethods(Imeth)));
+                            end
+
+                            % no SUBDIR from the file time: a reference has no visit folder;
+                            % the PSF file header holds PSF_NST (issue #1499); the Image is
+                            % written last, so that FILENAME of the header in memory, from which
+                            % the Write2DB row is made, is that of the Image, as for a reference
+                            % read from disk (discussion #1500)
+                            imProc.io.saveProductImage(RefImage, AF, 'Path',OutputDir, ...
+                                'OutProduct',["Mask","PSF","Cat","Image"], ...
+                                'WriteHeader',[false, true, true, true], ...
+                                'AddSubDir',false, ...
+                                'OverWrite',true,'SanifyPath',true);
+                        end
+                
+                        % 7. write the image metadata to the reference image table of the DB (use Args.OutputRefTable)
+                        %    write the reference image catalog to the reference image catalog table of the DB
+                        if Args.Write2DB 
+                            if SkyPointMode
+                                GridArgs = {'RefTable',[], 'RefTableName',''};   % not a grid position
+                            else
+                                GridArgs = {'RefTable',RefGrid};
+                            end
+                            try
+                                pipeline.last.insertDB.insertRefImages2DB(RefImage, 'RefSet',Args.RefSet, 'Spec',RefSpec, ...
+                                    'TableName',Args.OutputRefTable, 'DbName',Args.DbName, 'DB',DBW, GridArgs{:});
+                            catch ME
+                                error('buildRefImages:Write2DB', 'Iref = %d: DB ingestion failed: %s', Iref, ME.message);
+                            end
+                        end
+            
+                        if Args.Verbose > 0
+                            fprintf('Finished building a reference image for field %d (%s): %d epochs stacked in %.1f s\n',...
+                                Iref, FieldMethods(Imeth), RefImage.HeaderData.Key.NCOADD,toc(tstart));
+                        end
+                        RefOut(Imeth) = RefImage;
+                    end % for Imeth = 1:Nmethod
+                    RefImage = RefOut;
+                end % if isempty(StackImages)
+            end % for the particular reference grid position we have some coadds to build on        
+        catch ME
+            if Args.StopOnError || any(strcmp(ME.identifier, {'buildRefImages:Write2DB','buildRefImages:TooFewEpochs'}))
+                rethrow(ME)
+            end
+            Info(K).RefMode      = "failed";
+            Info(K).ErrorId      = string(ME.identifier);
+            Info(K).ErrorMessage = string(ME.message) + errWhere(ME);
+            RefImage = AstroImage;   % empty
+            fprintf('Field %s: failed - %s\n', Tag, Info(K).ErrorMessage);   % printed regardless of Verbose
+        end
         Result(K,1:Nmethod) = RefImage;   % a skipped field: the empty AstroImage in every column
     end % for Iref = RefID / reference image grid
 
@@ -1003,6 +1042,16 @@ function [Info, RefImage] = skipFewEpochs(Info, Tag, Nepoch, MinEpoch, Action, S
     Info.RefMode = "skipped";
     Info.Nepoch  = Nepoch;
     RefImage = AstroImage;   % empty
+end
+
+function Where = errWhere(ME)
+    % ' (in <function> at line <n>)' of the first stack frame of an error, '' if there is none
+    % Input  : - MException.
+    % Output : - text to append to the error message.
+    Where = "";
+    if ~isempty(ME.stack)
+        Where = sprintf(" (in %s at line %d)", ME.stack(1).name, ME.stack(1).line);
+    end
 end
 
 function [RefGrid, RefWCS, RefName] = buildSkyPointGrid(RA, Dec, RefName, Naxis1, Naxis2, PixScale)

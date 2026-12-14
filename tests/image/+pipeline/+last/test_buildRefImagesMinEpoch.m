@@ -44,20 +44,64 @@ function testInfoHasOneElementPerField(testCase)
     testCase.verifyEqual([Info.CounterBadWCS], [0 0]);
 end
 
+function testFailedFieldIsRecorded(testCase)
+    % an error in one field is recorded in Info, and the next field is still processed (issue #1556)
+    [Result, Info] = build(failFirstDB(3), 'MinEpochAction','skip', 'RA',[210 211], 'Dec',[54 54], 'RefName',["a","b"]);
+    testCase.verifySize(Result, [2 1]);
+    testCase.verifyTrue(isemptyImage(Result), 'A failed or skipped field must give an empty AstroImage.');
+    testCase.verifyEqual([Info.RefMode], ["failed","skipped"]);
+    testCase.verifyEqual(Info(1).ErrorId, "mock:dbDown");
+    testCase.verifyTrue(contains(Info(1).ErrorMessage, "DB is down"));
+    testCase.verifyEqual(Info(2).ErrorMessage, "");
+end
+
+function testStopOnErrorRethrows(testCase)
+    % with 'StopOnError' the error of the first field stops the run
+    testCase.verifyError(@() build(failFirstDB(3), 'MinEpochAction','skip', 'StopOnError',true, ...
+        'RA',[210 211], 'Dec',[54 54], 'RefName',["a","b"]), 'mock:dbDown');
+end
+
+function testNewInfoFieldsDefaults(testCase)
+    % the counters added by issue #1556 start from 0 in every field
+    [~, Info] = build(mockDB(3), 'MinEpochAction','skip');
+    testCase.verifyEqual(Info.CounterCoverage, 0);
+    testCase.verifyEqual(Info.CounterNoZP, 0);
+    testCase.verifyTrue(isnan(Info.BestCoverage));
+    testCase.verifyEqual(Info.ErrorId, "");
+end
+
 %% Helpers
 
 function [Result, Info] = build(DB, varargin)
     % one ad hoc field unless RA/Dec are given; nothing is written
-    Args = [{'DB',DB, 'RA',210.8, 'Dec',54.3, 'Write2Disk',false, 'Verbose',0}, varargin];
+    Args = [{'DB',DB, 'RA',210.8, 'Dec',54.3, 'Write2Disk',false, 'Verbose',0, 'BasePath',{tempdir}}, varargin];
     [Result, Info] = pipeline.last.reference.buildRefImages([], Args{:});
 end
 
 function DB = mockDB(Nepoch)
-    % a DB whose query returns 2 crops for each of Nepoch epochs of one telescope
+    % a DB whose query returns 2 crops for each of Nepoch epochs of one telescope, one night
+    % per epoch (the columns of the default 'GroupByFields', InputVersion 'v1')
     N = 2 * Nepoch;
-    T = table(ones(N,1), ones(N,1), 2460000 + repelem((1:Nepoch).', 2), 2.5 * ones(N,1), ...
-              'VariableNames', {'mountnum','camnum','jd_start','fwhm'});
+    Day = repelem((1:Nepoch).', 2);
+    T = table(ones(N,1), ones(N,1), 2026*ones(N,1), ones(N,1), Day, repmat("000000v1",N,1), ...
+              2460000 + Day, 2.5 * ones(N,1), ...
+              'VariableNames', {'mountnum','camnum','diryear','dirmon','dirday','subdir','jd_start','fwhm'});
     DB = struct('query', @(Q) T);
+end
+
+function DB = failFirstDB(Nepoch)
+    % as mockDB, but the first query throws mock:dbDown
+    Good  = mockDB(Nepoch);
+    Calls = containers.Map('n', 0);   % a handle, so that the count survives between calls
+    DB = struct('query', @(Q) failFirstQuery(Q, Good, Calls));
+end
+
+function T = failFirstQuery(Q, Good, Calls)
+    Calls('n') = Calls('n') + 1;
+    if Calls('n') == 1
+        error('mock:dbDown', 'DB is down');
+    end
+    T = Good.query(Q);
 end
 
 function Flag = isemptyImage(AI)
