@@ -36,8 +36,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'NsideLow'             - the healpix Nside of the image DB table (def. 2^8)
     %         'DB'                   - a DB object; auto-generated from the connection args below if not supplied (def. empty)
     %         'InputVersion'         - which visit coadds the reference is built from; it sets the defaults of
-    %                   'SearchTable', 'Fields', 'GroupByFields', 'BasePath' and 'QueryFilter' (those given
-    %                   explicitly are kept):
+    %                   'SearchTable', 'Fields', 'GroupByFields', 'BasePath', 'QueryFilter' and 'GainFrom'
+    %                   (those given explicitly are kept):
     %                   'v0' - the coadds of the old pipeline, table last.visit_images;
     %                   'v1' - the reprocessed coadds, table last1.image_visit. The file names are taken
     %                          from its 'filename' column, the epochs are grouped by the night and visit
@@ -164,6 +164,15 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'KeyPSFNstars'         - header keyword of the number of stars of the epoch PSF; older PSF
     %                   files have no header, so the count is restored from the image header on reading
     %                   (def. 'PSF_NST')
+    %         'GainFrom'             - source of the input gain of an epoch; the mean over the stacked epochs
+    %                   is passed to procCoadd as its 'Gain' (issue #1558):
+    %                   'gain'   - header keyword 'KeyGain': the effective gain of a v1 visit coadd;
+    %                   'ncoadd' - header keyword 'KeyNcoadd': the gain of an unweighted mean of
+    %                              unit-gain images (the v0 coadds have GAIN = 1).
+    %                   The value of an epoch is the harmonic mean over its crops, as the Poisson
+    %                   variance goes as 1/gain. (def. 'ncoadd' for v0, 'gain' for v1)
+    %         'KeyGain'              - header keyword of the gain (def. 'GAIN')
+    %         'KeyNcoadd'            - header keyword of the number of coadded images (def. 'NCOADD')
     %
     %          The reference header has, besides the keywords of procCoadd: the fixed
     %          NODENUMB, MOUNTNUM, CAMNUM, CROPID, COUNTER = 0, CCDID = 1, FILTER = 'clear',
@@ -216,7 +225,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.NsideLow          = 2^8; 
         
         Args.DB                = []; % a DB object (auto-generated, if not supplied)
-        Args.InputVersion      = 'v1';  % 'v0' | 'v1': sets the defaults of the 5 arguments below
+        Args.InputVersion      = 'v1';  % 'v0' | 'v1': sets the defaults of the 'by InputVersion' arguments
         Args.SearchTable       = [];    % [] - by InputVersion
         Args.Fields            = [];    % [] - by InputVersion: the table columns needed to check the overlaps + filtering + control
         Args.GroupByFields     = [];    % [] - by InputVersion: fields employed for grouping images to be stitched separately
@@ -240,7 +249,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.multiIterExtractorArgs = {};
         Args.FlagCR                 = true;
 
-        Args.GainFrom           = 'ncoadd';
+        Args.GainFrom           = [];   % [] - by InputVersion: 'ncoadd' for v0, 'gain' for v1 (issue #1558)
         Args.KeyGain            = 'GAIN';
         Args.KeyNcoadd          = 'NCOADD';
         Args.KeyPSFNstars       = 'PSF_NST';
@@ -365,7 +374,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
                 'GroupByFields',{{'mountnum','camnum','jd_start'}}, ...
                 'BasePath',{{'/mnt/euclid/last/data','/euclid/last/data'}}, ...
                 'QueryFilter',"fwhm < 4", ...   % [pix]
-                'MaxEpochFWHM',Inf);
+                'MaxEpochFWHM',Inf, ...
+                'GainFrom','ncoadd');           % GAIN = 1 in the v0 coadd headers
         case 'v1'
             Def = struct('SearchTable','last1.image_visit', ...
                 'Fields',"id_coadd, filename, upix_low, jd_start, midjd, exptime, fieldid, nodenumb, mountnum, camnum, cropid," + ...
@@ -374,7 +384,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
                 'GroupByFields',{{'mountnum','camnum','diryear','dirmon','dirday','subdir'}}, ...
                 'BasePath',{{'/bigdata3/projects/last/data','/bigdata2/projects/last/data','/bigdata/projects/last/data'}}, ...
                 'QueryFilter',"1", ...
-                'MaxEpochFWHM',5);   % [arcsec]
+                'MaxEpochFWHM',5, ...   % [arcsec]
+                'GainFrom','gain');     % GAIN is the effective gain of the weighted coadd
         otherwise
             error('buildRefImages:InputVersion', 'InputVersion must be ''v0'' or ''v1''');
     end
@@ -697,8 +708,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
                                 AI(Icrop).PSFData.Nstars = AI(Icrop).HeaderData.getVal(Args.KeyPSFNstars);
                             end
 
-                            AllGain(Igroup)   = AI(1).HeaderData.getVal(Args.KeyGain);
-                            AllNcoadd(Igroup) = AI(1).HeaderData.getVal(Args.KeyNcoadd);
+                            % the crops of an epoch may differ in NCOADD and GAIN (issue #1558)
+                            AllGain(Igroup)   = harmonicMean(arrayfun(@(x) x.HeaderData.getVal(Args.KeyGain), AI));
+                            AllNcoadd(Igroup) = harmonicMean(arrayfun(@(x) x.HeaderData.getVal(Args.KeyNcoadd), AI));
                             % for:
     %                         AI=pipeline.last.queryDB.loadProducts(TabGrp); % does not load anything ?
 
@@ -791,6 +803,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
                 end % groups (epochs + telescopes)
 
                 StackImages = [StackImages{1:Nstack}]; % trim to the actual number of accepted images
+                % the gains of the stacked epochs only, not of the rejected ones (issue #1558)
+                EpochGain   = AllGain(StackGroup(1:Nstack));
+                EpochNcoadd = AllNcoadd(StackGroup(1:Nstack));
 
                 % do the stacking
                 Nepoch = numel(StackImages);
@@ -811,8 +826,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         fprintf('Field %s: %d epoch(s) qualified, fewer than MinEpoch=%d - reference from the best epoch (FWHM %.2f)\n', ...
                                 Tag, Nepoch, MinEpoch, StackFWHM(Ibest));   % printed regardless of Verbose
                         StackImages = StackImages(Ibest);
-                        AllGain     = AllGain(StackGroup(Ibest));
-                        AllNcoadd   = AllNcoadd(StackGroup(Ibest));
+                        EpochGain   = EpochGain(Ibest);
+                        EpochNcoadd = EpochNcoadd(Ibest);
                         Nepoch      = 1;
                         Info(K).RefMode  = "best";
                         Info(K).BestFWHM = StackFWHM(Ibest);
@@ -828,11 +843,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
                     % 5. coadd the epochs from different groups of images (e.g., telescopes and cameras)
                     %    rotate, align, and cut the merged crops to the ref. coordinates
                     %    measure background, find sources, populate PSF
-                    switch Args.GainFrom
+                    switch lower(Args.GainFrom)
                         case 'gain'
-                            InputMeanGain = mean(AllGain,'all','omitnan');
+                            InputMeanGain = mean(EpochGain,'all','omitnan');
                         case 'ncoadd'
-                            InputMeanGain = mean(AllNcoadd,'all','omitnan');
+                            InputMeanGain = mean(EpochNcoadd,'all','omitnan');
                         otherwise
                             error('Unknown GainFrom option');
                     end
@@ -998,6 +1013,16 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Result(K,1:Nmethod) = RefImage;   % a skipped field: the empty AstroImage in every column
     end % for Iref = RefID / reference image grid
 
+end
+
+function Result = harmonicMean(Val)
+    % Harmonic mean of the finite positive values (NaN if there are none)
+    % Input  : - An array of values, e.g., the gains of the crops of an epoch.
+    % Output : - The harmonic mean, 1/mean(1/Val).
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    % Example: G = harmonicMean([20 20 12])
+    Val    = double(Val(isfinite(Val) & Val > 0));
+    Result = 1./mean(1./Val);   % NaN for an empty Val
 end
 
 function ArgList = mergeCoaddArgs(ArgList, Key, Extra)
