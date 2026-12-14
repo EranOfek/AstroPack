@@ -1,0 +1,178 @@
+---
+description: File header, author, dates, inline comments, file size and About credit
+alwaysApply: true
+---
+
+<!-- Generated from astro-infra/docs/standards/source-file-standard.md. Edit it there. -->
+
+**Scope:** this repository has several authors. The standard applies **only** to files whose top
+header names Chen Tishler as author, and to new files written for them. Do not change the headers,
+comments or layout of other people's files to match it.
+
+# Source file standard
+
+Applies to **all source code** written or edited, in any language (Python, Pascal `.pas` / `.lpr`,
+PowerShell, shell, batch, JavaScript, SQL, …). Code must be easy to read for people and for LLMs.
+
+## When to apply
+
+Apply this to **new files** and to **files you are already modifying** for another reason. Do **not** convert
+or reformat other existing files, and never do a bulk change across a repository, unless explicitly asked.
+In a file you modify, update its header and comment the code you touch; do not rewrite the rest, and do
+not split an existing large file unless asked.
+
+## 1. File header
+
+**Author**: Chen Tishler is always written `Chen Tishler <chen@tishler.dev>`, with the angle brackets and
+never with another email address. Use it on files written by or for him. A file written by someone else
+keeps that person as author, and existing credits (for example "original version by ...") stay.
+
+**Dates** in headers are always `yyyy-mm-dd`, in every language. Never `dd/mm/yyyy`.
+
+Every source file starts with a header (after a shebang or `@echo off`): Project, Filename, Author,
+Created, Modified, Description. Update **Modified** when you change the file. After the fields, add
+what the file is for, how to use it, and anything important to know before editing it.
+
+Python:
+
+```python
+# ***************************************************************************
+# Project     : ULTRASAT SOC
+# Filename    : debug/alert_listeners/lvc/debug_datastore.py
+# Author      : Chen Tishler <chen@tishler.dev>
+# Created     : 2026-05-18
+# Modified    : 2026-05-18
+# Description : Debug LvcListenerDatastore
+# ***************************************************************************
+
+"""
+How to run it, preconditions, notes.
+"""
+```
+
+C++ (`.cpp`, `.h`, `.hpp`), line 1:
+
+```cpp
+/**
+ * ***************************************************************************
+ * Project     : Object Match Service
+ * Filename    : cpp/src/backfill_sweep.cpp
+ * Author      : Chen Tishler <chen@tishler.dev>
+ * Created     : 2026-10-01
+ * Modified    : 2026-10-01
+ * Description : Finalize clustered backfill units in declination order
+ * ***************************************************************************
+ *
+ * How it works, data formats, invariants and anything a caller must know.
+ */
+```
+
+MATLAB (`.m`), above `function` / `classdef`; each function also keeps its own help comment with input,
+output and an example:
+
+```matlab
+%==========================================================================
+% Project     : ULTRASAT SOC
+% Filename    : ultrasat/+services/+slew_calc/calcSlewWrapper.m
+% Author      : Chen Tishler <chen@tishler.dev>
+% Created     : 2025-11-02
+% Modified    : 2026-02-10
+% Description : Wrapper for calcSlew, returns the slew time in a struct
+%==========================================================================
+
+function Result = calcSlewWrapper(ra1, dec1, ra2, dec2, TimeIso)
+    % Wrapper for calcSlew to calculate slew time between two targets.
+    % Input  : ra1, dec1, ra2, dec2 - degrees
+    %          TimeIso - optional ISO time string
+    % Output : Result - struct with .slew (sec) and .direct (logical)
+    % Example: Result = calcSlewWrapper(10.5, -20.0, 15.8, -22.1);
+```
+
+Shell (`.sh`), after the shebang:
+
+```bash
+#!/usr/bin/env bash
+# ***************************************************************************
+# Project     : ULTRASAT SOC
+# Filename    : scripts/fetch-cef.sh
+# Author      : Chen Tishler <chen@tishler.dev>
+# Created     : 2026-12-09
+# Modified    : 2026-12-14
+# Description : Download, verify and stage the CEF runtime
+# ***************************************************************************
+# Usage: sh fetch-cef.sh
+# ***************************************************************************
+```
+
+PowerShell (`.ps1`), before `param(...)`:
+
+```powershell
+# ***************************************************************************
+# Project     : ULTRASAT SOC
+# Filename    : scripts/publish-deploy.ps1
+# Author      : Chen Tishler <chen@tishler.dev>
+# Created     : 2026-12-10
+# Modified    : 2026-12-14
+# Description : Build the desktop apps and write the deployment folder
+# ***************************************************************************
+# Usage: publish-deploy.ps1 [-Repo <clone>] [-Out <folder>] [-SkipBuild]
+# ***************************************************************************
+```
+
+Batch (`.bat`, `.cmd`), after `@echo off`. Do not write percent signs inside `rem` lines:
+
+```bat
+@echo off
+rem ***************************************************************************
+rem Project     : ULTRASAT SOC
+rem Filename    : scripts/deploy.bat
+rem Author      : Chen Tishler <chen@tishler.dev>
+rem Created     : 2026-12-09
+rem Modified    : 2026-12-14
+rem Description : Stage a deployable SOC Viewer tree
+rem ***************************************************************************
+rem Usage: deploy.bat [target]
+rem ***************************************************************************
+```
+
+SQL (`.sql`) uses the same block with `--`.
+
+Pascal (`.pas`, `.lpr`), before `unit` / `program`; no curly braces inside the text:
+
+```pascal
+{***************************************************************************}
+{ Project      : SOC Browser                                                }
+{ Filename     : form_main.pas                                              }
+{ Author       : Chen Tishler <chen@tishler.dev>                            }
+{ Created      : 2023-01-01                                                 }
+{ Modified     : 2024-06-15                                                 }
+{ Description  : Main form unit for SOC Browser.                            }
+{***************************************************************************}
+{
+  What the unit defines, how it fits with other units.
+
+  Important notes:
+  - ...
+}
+{***************************************************************************}
+```
+
+## 2. Inline comments
+
+- A comment above every class, function and procedure (Python: a docstring).
+- A comment before each logical block inside a body, about every 4–10 lines of non-trivial code.
+- Say **why** and what stage this is; do not repeat the syntax.
+- Scripts too: a reader must be able to follow a script without knowing the tools in detail.
+
+## 3. File size
+
+- Keep a source file within **300–500 lines**; never more than 500.
+- When a file would grow past that, split it by responsibility into well named units / modules.
+
+## 4. About dialogs
+
+Every About dialog or page, desktop (Lazarus) and web (Django, or any other), shows the line:
+
+> Designed and developed by Chen Tishler <chen@tishler.dev>
+
+In HTML write `&lt;chen@tishler.dev&gt;`. Keep the text in one constant when several windows show it.

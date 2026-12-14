@@ -143,3 +143,14 @@ direct column read, no TAP). `fetchGaiaBPRP` and the `AuditCatName` arg thread w
 removed. There is no remaining second catsHTM match, TAP query, or `fetchGaiaBPRP` call.
 
 Tests: `tests/astro/catsHTM/test_add_remove_source.m`, `test_renameCat.m`.
+
+<!-- source-file-standard:begin -->
+## Source file standard
+
+Applies to new files and files you modify; do not bulk-convert existing files.
+
+Files naming Chen Tishler as author (and new files for them): top header, inline comments, at most 500 lines, header dates `yyyy-mm-dd`, author written
+`Chen Tishler <chen@tishler.dev>`, and About dialogs say
+"Designed and developed by Chen Tishler <chen@tishler.dev>".
+Full rule: [`.cursor/rules/source_file_standard.mdc`](.cursor/rules/source_file_standard.mdc)
+<!-- source-file-standard:end -->
