@@ -15,7 +15,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %   10. pipeline.last.transients.flagCandidates - measure, flag, meta data, calibrate.
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
     %    6. imProc.sub.makeInjectionList, injectSources - artificial
-    %       sources (optional, 'Injection').
+    %       sources (optional, 'Injection' 'realtime' or 'parallel').
     %   13. imProc.sub.evalInjection - the recovery of the
     %       artificial sources (optional).
     %   With several references per New ('RefMode','all'),
@@ -91,12 +91,14 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            'Injection' - Artificial sources injected into the New
     %                   images after the registration:
     %                   'none' - no injection.
-    %                   'inrun' - into the searched pairs; the injected
-    %                       candidates are removed from the candidate lists
-    %                       before TCL1/TCL2 are made.
-    %                   'copy' - into copies of the pairs, searched
-    %                       separately (blocks 7-10 run twice); TCL1/TCL2
-    %                       come from the pairs without injection.
+    %                   'realtime' - into the searched pairs themselves, so
+    %                       the sources go through the run with the real
+    %                       candidates; the injected candidates are removed
+    %                       from the candidate lists before TCL1/TCL2 are made.
+    %                   'parallel' - into copies of the pairs, searched
+    %                       separately (blocks 7-10 run a second time, on the
+    %                       copies); TCL1/TCL2 come from the pairs without
+    %                       injection, unchanged.
     %                   Default is 'none'.
     %            'InjectionList' - The table of the sources to inject (see
     %                   imProc.sub.makeInjectionList). If empty, made
@@ -137,7 +139,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            .PrepRef, .PrepNew, .MakePairs, .PairInfo, .Sub, .Find,
     %            .Match, .Flag, .TCL, .GaiaCatName, and with injection
     %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
-    %            .InjMatch, .InjFlag with 'copy').
+    %            .InjMatch, .InjFlag with 'parallel').
     %          - InjResult: the injected sources with their recovery (see
     %            imProc.sub.evalInjection); empty without injection.
     % Author : Dana Kovaleva (Dec 2026)
@@ -145,7 +147,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %          % as pipelineII:
     %          [AD, ADc, TCL1, TCL2, Status] = pipeline.last.pipes.pipelineIIm(VisitPath, 'NewZP','PH_ZP', 'RefZP','PH_ZP');
     %          % with 100 artificial sources per New, S/N 3 to 20
-    %          [~, ~, ~, ~, ~, Info, InjResult] = pipeline.last.pipes.pipelineIIm(VisitPath, 'Injection','inrun', ...
+    %          [~, ~, ~, ~, ~, Info, InjResult] = pipeline.last.pipes.pipelineIIm(VisitPath, 'Injection','realtime', ...
     %                  'makeInjectionListArgs',{'Nsrc',100, 'Brightness','snr', 'SNRRange',[3 20]});
 
     arguments
@@ -231,7 +233,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     Status.NCutouts        = 0;
     Info = struct();
     InjResult = table();
-    if ~any(strcmpi(Args.Injection, {'none','inrun','copy'}))
+    if ~any(strcmpi(Args.Injection, {'none','realtime','parallel'}))
         error('pipelineIIm:Injection', 'Unknown Injection %s', Args.Injection);
     end
     DoInject = ~strcmpi(Args.Injection, 'none');
@@ -387,9 +389,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
             InjCat = Args.InjectionList;
         end
         [ADinj, Info.Inject] = imProc.sub.injectSources(AD, InjCat, ...
-                                   'CreateNewObj',strcmpi(Args.Injection,'copy'), Args.injectSourcesArgs{:});
+                                   'CreateNewObj',strcmpi(Args.Injection,'parallel'), Args.injectSourcesArgs{:});
         InjRADec = [InjCat.RA InjCat.Dec];
-        if strcmpi(Args.Injection, 'inrun')
+        if strcmpi(Args.Injection, 'realtime')
             AD = ADinj;
             clear ADinj;
         end
@@ -398,7 +400,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     end
 
     % ----- 7-10. subtraction and candidates -----
-    if strcmpi(Args.Injection, 'copy')
+    if strcmpi(Args.Injection, 'parallel')
         % loaded once for the two searches (as in matchKnown)
         if isempty(Args.INPOP)
             Args.INPOP = celestial.INPOP;
@@ -408,7 +410,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
             Args.OrbEl = celestial.OrbitalEl.loadSolarSystem('merge');
         end
     end
-    if strcmpi(Args.Injection, 'inrun')
+    if strcmpi(Args.Injection, 'realtime')
         InjectedSrcs = [Args.InjectedSrcs; InjRADec];
     else
         InjectedSrcs = Args.InjectedSrcs;
@@ -420,7 +422,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
 
     % ----- 13. injection evaluation -----
     if DoInject
-        if strcmpi(Args.Injection, 'inrun')
+        if strcmpi(Args.Injection, 'realtime')
             InjCat = renumberInj(InjCat, Failed);
             [InjResult, AD, Info.InjEval] = imProc.sub.evalInjection(AD, InjCat, 'RemoveInjected',true, ...
                                                 'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
