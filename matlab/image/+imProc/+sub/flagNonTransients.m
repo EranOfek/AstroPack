@@ -31,6 +31,12 @@ function TranCat = flagNonTransients(Obj, Args)
                        for blended candidates.
                        Default is [0.1 2.5].
 
+                'Chi2dofLimitsLocality' - Lower and upper limits on
+                       N_ and R_PSF_CHI2DOF_LOCAL_MED, the median chi2/dof
+                       of New and Ref sources near the candidate relative
+                       to their image's median at the same S/N.
+                       Default is [0.1 1.5].
+
                 'flagSaturated' - Flag candidates saturated in both N and R.
                        Default is true.
 
@@ -1376,7 +1382,8 @@ function TranCat = flagNonTransients(Obj, Args)
 
             Passes_CHI2DOF_Global = N_Passes_CHI2DOF_Global & R_Passes_CHI2DOF_Global;
 
-            % ... and locally around the candidate.
+            % ... and locally: N and R sources around the candidate fit no
+            % worse than their image's own sources of the same S/N (#1189).
             N_CHI2DOF_Locality = CandCat.getCol('N_PSF_CHI2DOF_LOCAL_MED');
             R_CHI2DOF_Locality = CandCat.getCol('R_PSF_CHI2DOF_LOCAL_MED');
 

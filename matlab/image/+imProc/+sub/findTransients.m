@@ -324,6 +324,8 @@ function TranCat=findTransients(AD, Args)
 
             MAGPSF_New = MAGPSF_New(~NearEdge_New);
             CHI2DOF_New = CHI2DOF_New(~NearEdge_New);
+            SN_New = AD(Iobj).New.CatData.getCol('SN');
+            SN_New = SN_New(~NearEdge_New);
 
             MinMag_New = floor(min(MAGPSF_New));
             MaxMag_New = [];
@@ -374,6 +376,8 @@ function TranCat=findTransients(AD, Args)
 
             MAGPSF_Ref = MAGPSF_Ref(~NearEdge_Ref);
             CHI2DOF_Ref = CHI2DOF_Ref(~NearEdge_Ref);
+            SN_Ref = AD(Iobj).Ref.CatData.getCol('SN');
+            SN_Ref = SN_Ref(~NearEdge_Ref);
 
             MinMag_Ref = floor(min(MAGPSF_Ref));
             MaxMag_Ref = [];
@@ -427,14 +431,13 @@ function TranCat=findTransients(AD, Args)
             XCat_Ref = XCat_Ref(~NearEdge_Ref);
             YCat_Ref = YCat_Ref(~NearEdge_Ref);
                        
-            % Median chi2/dof of the catalogue sources around each
-            % candidate: the LocalChi2NumSrc nearest within LocalChi2Radius
-            % (all of them where fewer lie within it), NaN if fewer than
-            % LocalChi2MinSrc do (#1257).
+            % Local PSF misfit around each candidate: median chi2/dof of the
+            % LocalChi2NumSrc nearest sources within LocalChi2Radius, each
+            % relative to the image's median at its S/N (#1257, #1189).
             LocalMedianChi2_New = localMedianNearest(LocalMax(:,1), LocalMax(:,2), ...
-                XCat_New, YCat_New, CHI2DOF_New, Args.LocalChi2Radius, Args.LocalChi2MinSrc, Args.LocalChi2NumSrc);
+                XCat_New, YCat_New, CHI2DOF_New, Args.LocalChi2Radius, Args.LocalChi2MinSrc, Args.LocalChi2NumSrc, SN_New);
             LocalMedianChi2_Ref = localMedianNearest(LocalMax(:,1), LocalMax(:,2), ...
-                XCat_Ref, YCat_Ref, CHI2DOF_Ref, Args.LocalChi2Radius, Args.LocalChi2MinSrc, Args.LocalChi2NumSrc);
+                XCat_Ref, YCat_Ref, CHI2DOF_Ref, Args.LocalChi2Radius, Args.LocalChi2MinSrc, Args.LocalChi2NumSrc, SN_Ref);
 
             % Insert results into catalog.
             Data = cell2mat({ResultD.SNm, CHI2DOF, ...
@@ -627,18 +630,27 @@ function MinDists = minDistOppositeSign(X, Y, Score)
 end
 
 
-function Med = localMedianNearest(X, Y, Xs, Ys, Vals, Radius, MinSrc, NumSrc)
+function Med = localMedianNearest(X, Y, Xs, Ys, Vals, Radius, MinSrc, NumSrc, SNs)
     % Median of Vals over the NumSrc sources (Xs,Ys) nearest to each point
     % (X,Y), among those with distance < Radius. NaN where fewer than
     % MinSrc sources lie within Radius; where fewer than NumSrc do, all of
-    % them are used.
+    % them are used. Each value is first divided by the image's median Vals
+    % at the same S/N (30 equal-count log S/N bins), so the local value does
+    % not depend on how bright the neighbours are; NaN if fewer than NumSrc
+    % sources are usable (#1189).
     N   = numel(X);
     Med = NaN(N,1);
-    Fin = isfinite(Xs(:)) & isfinite(Ys(:));
-    Xs = Xs(Fin); Ys = Ys(Fin); Vals = Vals(:); Vals = Vals(Fin);
-    if N==0 || numel(Xs) < MinSrc
+    Vals = Vals(:); SNs = SNs(:);
+    Fin = isfinite(Xs(:)) & isfinite(Ys(:)) & isfinite(Vals) & Vals > 0 & isfinite(SNs) & SNs > 0;
+    Xs = Xs(Fin); Ys = Ys(Fin); Vals = Vals(Fin); LogSN = log10(SNs(Fin));
+    if N==0 || numel(Xs) < max(MinSrc, NumSrc)
         return
     end
+    [~, Ord] = sort(LogSN);
+    Bin = zeros(size(LogSN)); Bin(Ord) = ceil((1:numel(LogSN))' / numel(LogSN) * 30);
+    BinSN  = accumarray(Bin, LogSN, [30 1], @median);
+    BinVal = accumarray(Bin, Vals, [30 1], @median);
+    Vals = Vals ./ interp1(BinSN, BinVal, min(max(LogSN, BinSN(1)), BinSN(end)));
     K = min(NumSrc, numel(Xs));
     [Idx, Dist] = knnsearch([Xs Ys], [X(:) Y(:)], 'K',K);    % rows sorted by distance
     In  = Dist < Radius;
