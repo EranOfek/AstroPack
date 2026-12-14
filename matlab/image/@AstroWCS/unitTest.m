@@ -279,6 +279,26 @@ function Result = unitTest()
     AW = populateSucess(AW);
     assert(AW.Success, 'populateSucess: no success with 30 sources');
 
+    % buildSimpleWCS: the ref. point is the image centre and the image edges are
+    % at +/-N/2 pix from it in the tangent plane, as the corners of
+    % pipeline.last.reference.buildRefGrid (issue #1559)
+    N = 1716; PixScale = 1.25; RA0 = 123.4; Dec0 = 37.2;
+    for PA = [0 23]
+        AW = AstroWCS.buildSimpleWCS(RA0, Dec0, 'Naxis1',N, 'Naxis2',N, 'PixScale',PixScale, 'PA',PA./180.*pi);
+        [Xc, Yc] = AW.sky2xy(RA0, Dec0, 'InUnits','deg');
+        assert(all(abs([Xc Yc] - (N+1)/2) < 0.01), 'buildSimpleWCS: ref. point is not at the image centre');
+        % edges, in the order (+X,+Y), (+X,-Y), (-X,-Y), (-X,+Y)
+        [RA, Dec] = AW.xy2sky([N; N; 0; 0] + 0.5, [N; 0; 0; N] + 0.5, 'OutUnits','deg');
+        [Xi, Eta] = celestial.proj.pr_gnomonic(RA./180.*pi, Dec./180.*pi, 1, [RA0 Dec0]./180.*pi);
+        Xi  = Xi.*180./pi.*3600./PixScale;    % [pix]
+        Eta = Eta.*180./pi.*3600./PixScale;   % [pix]
+        CornX = [1; 1; -1; -1].*N/2;
+        CornY = [1; -1; -1; 1].*N/2;
+        assert(all(abs(Xi  - (cosd(PA).*CornX - sind(PA).*CornY)) < 0.01) && ...
+               all(abs(Eta - (sind(PA).*CornX + cosd(PA).*CornY)) < 0.01), ...
+               'buildSimpleWCS: image edges are not at +/-N/2 pix from the ref. point');
+    end
+
     cd(PWD);                
     io.msgStyle(LogLevel.Test, '@passed', 'AstroWCS test passed');
     Result = true;            

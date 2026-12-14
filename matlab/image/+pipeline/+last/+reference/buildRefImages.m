@@ -1012,6 +1012,8 @@ function [RefGrid, RefWCS, RefName] = buildSkyPointGrid(RA, Dec, RefName, Naxis1
     %          - output filename tag(s) matching RA/Dec. If empty, defaults to sequential "1","2",...
     %          - Naxis1, Naxis2, PixScale, as in buildRefImages.
     % Output : - RefGrid table with columns RA, Dec, RA1..RA4, Dec1..Dec4 (image center and corners).
+    %            The corners are at the image edges (pixels 0.5 and Naxis+0.5), in the order
+    %            of buildRefGrid: (+X,+Y), (+X,-Y), (-X,-Y), (-X,+Y) from the centre (issue #1559).
     %          - array of North-oriented AstroWCS objects, one per point.
     %          - resolved RefName string array.
     % Author : A.M. Krassilchtchikov (2026 Jul)
@@ -1036,10 +1038,11 @@ function [RefGrid, RefWCS, RefName] = buildSkyPointGrid(RA, Dec, RefName, Naxis1
     for Ipt = 1:Npt
         % North-oriented WCS (no PA given)
         RefWCS(Ipt) = AstroWCS.buildSimpleWCS(RA(Ipt), Dec(Ipt), 'Naxis1',Naxis1, 'Naxis2',Naxis2, 'PixScale',PixScale);
-        Corners = RefWCS(Ipt).cooImage([1 Naxis1 1 Naxis2]).Corners;
-        RefGrid.RA1(Ipt)  = Corners(1,1); RefGrid.Dec1(Ipt) = Corners(1,2);
-        RefGrid.RA2(Ipt)  = Corners(2,1); RefGrid.Dec2(Ipt) = Corners(2,2);
-        RefGrid.RA3(Ipt)  = Corners(3,1); RefGrid.Dec3(Ipt) = Corners(3,2);
-        RefGrid.RA4(Ipt)  = Corners(4,1); RefGrid.Dec4(Ipt) = Corners(4,2);
+        % corners at the image edges, in the order of buildRefGrid
+        [CornRA, CornDec] = RefWCS(Ipt).xy2sky([Naxis1; Naxis1; 0; 0] + 0.5, [Naxis2; 0; 0; Naxis2] + 0.5, 'OutUnits','deg');
+        RefGrid.RA1(Ipt)  = CornRA(1); RefGrid.Dec1(Ipt) = CornDec(1);
+        RefGrid.RA2(Ipt)  = CornRA(2); RefGrid.Dec2(Ipt) = CornDec(2);
+        RefGrid.RA3(Ipt)  = CornRA(3); RefGrid.Dec3(Ipt) = CornDec(3);
+        RefGrid.RA4(Ipt)  = CornRA(4); RefGrid.Dec4(Ipt) = CornDec(4);
     end
 end

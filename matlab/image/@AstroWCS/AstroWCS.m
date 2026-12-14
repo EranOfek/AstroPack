@@ -2780,13 +2780,16 @@ classdef AstroWCS < Component
             
         function WCS = buildSimpleWCS(RA0, Dec0, Args) 
         % builds a simple WCS from the ref. pixel sky position, pixel size, axes lengths, and rotation angle
+        %     The reference pixel is the image centre in the FITS convention,
+        %     CRPIX = (Naxis+1)/2, so the image edges (pixels 0.5 and Naxis+0.5)
+        %     are at +/-Naxis/2 pix from the ref. point (issue #1559).
         % Input  : - RA  [deg] of the ref. pont
         %          - Dec [deg] of the ref. point 
         %          * ...,key,val,... 
         %          'PA' - [rad] position angle 
         %          'PixScale' - [arcsec] pixel size
-        %          'Naxis1'   - number of pixels in X direction
-        %          'Naxis2'   - number of pixels in Y direction
+        %          'Naxis1'   - number of pixels in X direction. Default is 1716.
+        %          'Naxis2'   - number of pixels in Y direction. Default is 1716.
         %          'ProjType' - projection type (def. TPV)
         %          'CTYPE'    - coo type (def. TPV)
         % Output : - a simple WCS of the given size, position, and pixel scale
@@ -2797,8 +2800,8 @@ classdef AstroWCS < Component
                 Dec0
                 Args.PA       = [];   % rad
                 Args.PixScale = 1.25; % arcsec
-                Args.Naxis1   = 1726; % pix 
-                Args.Naxis2   = 1726; % pix 
+                Args.Naxis1   = 1716; % pix 
+                Args.Naxis2   = 1716; % pix 
                 Args.ProjType = 'TPV'; 
                 Args.CTYPE    = {'RA---TPV', 'DEC--TPV'};
             end
@@ -2815,8 +2818,8 @@ classdef AstroWCS < Component
             WCS.CD(2,2)   = PixScaleDeg;
             WCS.CRVAL(1)  = RA0;
             WCS.CRVAL(2)  = Dec0;
-            WCS.CRPIX(1)  = Args.Naxis1/2;
-            WCS.CRPIX(2)  = Args.Naxis2/2;
+            WCS.CRPIX(1)  = (Args.Naxis1+1)/2;   % image centre (FITS convention)
+            WCS.CRPIX(2)  = (Args.Naxis2+1)/2;
             WCS.AlphaP    = RA0;
             WCS.DeltaP    = Dec0;
             WCS.PhiP      = 180;        
