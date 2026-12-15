@@ -3,7 +3,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     For the insertion of archived visits into the database, and to correct
     %     their files. It makes the epoch catalogs and the epoch image headers of a
     %     visit what the corrected pipeline would give:
-    %     - Aperture correction (issues #1535, #1552; lv1.0.0..lv1.4.0-6):
+    %     - Aperture correction (issues #1535, #1552; lv1.0.0..lv1.4.0-6, and lv1.4.1):
     %       MAG_APER_1/2/4 and MAG_PSF get the coadd's surface
     %       d(x,y) = APC0 + APCX*xn + APCY*yn + APCXY*xn*yn with the constant fitted
     %       on the epoch, as PhotCalibTrans.epochAperCorrConst does: on the
@@ -13,7 +13,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %       had applied one constant per crop, which is recovered from the catalog,
     %       MAG_<x> - MAG_APER_3 + 2.5*log10(FLUX_<x>/FLUX_APER_3); from lv1.3.0
     %       ("surface") the surface with the coadd's constant.
-    %     - Relative zero point of the epoch (issue #1561; lv1.0.0..lv1.4.0-19):
+    %     - Relative zero point of the epoch (issue #1561; lv1.0.0..lv1.4.0-19, and lv1.4.1):
     %       DeltaZP (median of MAG_epoch - MAG_ref) was added instead of subtracted.
     %       All the calibrated magnitudes and AB_ZP change by -2*DeltaZP, the Norm
     %       PT_1_V1 by a factor 10^(-0.8*DeltaZP).
@@ -101,7 +101,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
 
     % which epochs are affected, from the data as the pipeline wrote them
     Ver = arrayfun(@(H) verValue(keyValue(H, 'PIPEVER'), Par.VerWeight), Head(:));
-    In  = @(Range) Ver >= Range(1,:)*Par.VerWeight & Ver <= Range(2,:)*Par.VerWeight;
+    In  = @(Range) any(Ver >= (Range(1:2:end,:)*Par.VerWeight).' & Ver <= (Range(2:2:end,:)*Par.VerWeight).', 2);
     IsScalar  = In(Par.VerScalar);
     IsSurface = In(Par.VerSurface);
     WrongSign = In(Par.VerWrongSign);
@@ -169,11 +169,15 @@ end
 % internal functions
 
 function Par = parameters
-    % Affected versions [major minor patch commits-after-the-tag], and the values of the
-    % pipeline's aperture correction (imProc.calib.fitPhotCalibTrans AperCorr* arguments)
+    % Affected versions [major minor patch commits-after-the-tag], one pair of rows (first; last)
+    % per range, and the values of the pipeline's aperture correction (imProc.calib.fitPhotCalibTrans
+    % AperCorr* arguments). lv1.4.1 is a release branch (lv1.4.0 + transient-search fixes) without
+    % the photometry fixes of main, so it is affected although it ranks above lv1.4.0-19.
     Par.VerScalar     = [1 0 0 0; 1 2 7 44];               % one constant of the aperture correction per crop
-    Par.VerSurface    = [1 3 0 0; 1 4 0 6];                % the coadd's surface and constant
-    Par.VerWrongSign  = [1 0 0 0; 1 4 0 19];               % DeltaZP added instead of subtracted
+    Par.VerSurface    = [1 3 0 0; 1 4 0 6; ...             % the coadd's surface and constant
+                         1 4 1 0; 1 4 1 999];
+    Par.VerWrongSign  = [1 0 0 0; 1 4 0 19; ...            % DeltaZP added instead of subtracted
+                         1 4 1 0; 1 4 1 999];
     Par.VerWeight     = [1e9; 1e6; 1e3; 1];
     Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]
     Par.OldSuffix     = '.photcorr_old';                   % the old catalog file, while the files are replaced

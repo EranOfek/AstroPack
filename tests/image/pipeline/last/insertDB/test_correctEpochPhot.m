@@ -13,10 +13,11 @@ end
 %% In memory
 
 function testEveryVersionGivesTheSame(TestCase)
-    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP only.
-    Vers  = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc"];
-    Aper  = [true true false false];
-    Wrong = [true true true false];
+    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP only, and the
+    % lv1.4.1 release branch (lv1.4.0 + transient-search fixes: surface and wrong sign).
+    Vers  = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc", "HEAD:lv1.4.1"];
+    Aper  = [true true false false true];
+    Wrong = [true true true false true];
     for Iv = 1:numel(Vers)
         D = localVisit(Vers(Iv));
         [Cat, Head, Info] = localRun(D);
