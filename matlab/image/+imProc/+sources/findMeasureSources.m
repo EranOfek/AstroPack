@@ -72,6 +72,12 @@ function [Result,Streaks] = findMeasureSources(Obj, Args)
     %            'ReCalcBack' - A logical indicating if to recalculate
     %                   background, even if it is already exist in the
     %                   AstroImage. Default is false.
+    %            'MeasureBackIm' - A background image used only to measure
+    %                   the detected sources (see
+    %                   imUtil.sources.find_measure_sources). The same image
+    %                   is used for all the elements of the input.
+    %                   If empty, use the background used for the detection.
+    %                   Default is [].
     %            'MomPar' - A cell array of additional parameters to pass to
     %                   the imUtil.image.moment2 function.
     %                   Default is {}.
@@ -182,6 +188,7 @@ function [Result,Streaks] = findMeasureSources(Obj, Args)
         Args.JD                            = [];
         
         Args.ReCalcBack logical            = false;
+        Args.MeasureBackIm                 = [];
         Args.BackPar cell                  = {};
 
         Args.AperRadius                    = [2 4 6];
@@ -266,6 +273,7 @@ function [Result,Streaks] = findMeasureSources(Obj, Args)
         % call the source finder and measurments
         if Args.ReFind || ~isempty(Result(Iobj).(Args.CatProp).Catalog)
             [Result(Iobj).(Args.CatProp),~,~,~,Streaks] = imUtil.sources.find_measure_sources(Result(Iobj).(Args.ImageProp).(Args.ImagePropIn), ...
+                                                        'MeasureBackIm',Args.MeasureBackIm,...
                                                         'OutType','AstroCatalog',...
                                                         'BackIm',Result(Iobj).(Args.BackProp).(Args.BackPropIn),...
                                                         'VarIm',Result(Iobj).(Args.VarProp).(Args.VarPropIn),...

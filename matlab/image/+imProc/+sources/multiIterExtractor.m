@@ -117,6 +117,18 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %            'AperPhotMethod' - Implementation used for aperture
     %                   photometry inside findMeasureSources:
     %                   'simple' | 'interp'. Default is 'interp'.
+    %            'PhotBackNoMoat' - If true, the sources found in iterations
+    %                   >1 are measured (moments, apertures, PSF fit) with
+    %                   the Back without the models of the earlier
+    %                   iterations. These models are subtracted from the
+    %                   Image and also added to Back, so (Image-Back) has a
+    %                   negative hole around every source already found.
+    %                   The hole suppresses detections on the subtraction
+    %                   residuals, and detection always uses it. If the
+    %                   measurement uses it too (false), sources next to a
+    %                   brighter one get negative FLUX_APER and a too low
+    %                   FLUX_PSF (issue #1553).
+    %                   Default is false.
     %            'MomPar' - Extra key/val cell forwarded to the moments
     %                   step of findMeasureSources (in addition to the
     %                   per-iteration MomRadius value). Default is {}.
@@ -457,6 +469,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                                               % Args.Annulus (legacy single-annulus behavior).
         Args.MomentsMethod             = 'mex';  %'legacy'|'mex'
         Args.AperPhotMethod            = 'interp';  % 'simple'|'interp'
+        Args.PhotBackNoMoat(1,1) logical = false;  % measure iterations >1 on Back without the models of the earlier iterations (issue #1553)
         Args.momentsArgs cell          = {}; % pass-through to imUtil.sources.moments (MomentsMethod='mex'): e.g. 'SigmaWidth','MaxRadiusM2','HalfSize','TruncateSigma'. Default {} = moments.m defaults (tuned for LAST ~2px FWHM). For an oversampled PSF (e.g. PAST) scale SigmaWidth/MaxRadiusM2/HalfSize to the PSF size, else the weighted centroid and 2nd moments truncate the PSF.
         Args.MomPar                    = {};
         Args.MomRadius                 = [4];  % [pix] for each iteration % recommended MomRadius = 1.7 * FWHM ~ 3.8 (for LAST!) - used in MomentsMethod='legacy'
@@ -875,6 +888,17 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                 else
                     SearchStreaks = false;
                 end
+                % Back for the measurement of the new sources: without the
+                % models of the earlier iterations, which are already
+                % subtracted from the image (issue #1553). Empty - use Back.
+                UsePhotBack = Args.PhotBackNoMoat && Iiter>1;
+                if UsePhotBack
+                    BackDet  = AI.BackData.Image;
+                    BackPhot = BackDet - sum(SourceImage(:,:,1:Iiter-1),3);
+                else
+                    BackPhot = [];
+                end
+
                 % find sources (without background recalculation) with the empirical PSF or with a set of Gaussians                     
                 % in each case the sources identified as CRs are removed from the catalog
                 % NB: 1. If 'Psf' is provided, this parameter overrides the PsfFun input argument
@@ -902,7 +926,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                         
                     end
     
-                    [AI,Streaks] = imProc.sources.findMeasureSources(AI,'Threshold', Args.Threshold(Iiter),'ReCalcBack',false,...
+                    [AI,Streaks] = imProc.sources.findMeasureSources(AI,'MeasureBackIm',BackPhot,'Threshold', Args.Threshold(Iiter),'ReCalcBack',false,...
                                                               'RemoveEdgeDist',Args.RemoveEdgeDist,...
                                                               'MomPar',{'MomRadius',Args.MomRadius(Iiter)},...
                                                               'AperRadius',Args.AperRadius,...
@@ -930,7 +954,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                     end
                     %clear PSFTemplate
                 else
-                    [AI,Streaks] = imProc.sources.findMeasureSources(AI,'Threshold', Args.Threshold(Iiter),'ReCalcBack',false,...
+                    [AI,Streaks] = imProc.sources.findMeasureSources(AI,'MeasureBackIm',BackPhot,'Threshold', Args.Threshold(Iiter),'ReCalcBack',false,...
                                                               'RemoveEdgeDist',Args.RemoveEdgeDist,...
                                                               'MomPar',{'MomRadius',Args.MomRadius(Iiter)},...
                                                               'AperRadius',Args.AperRadius,...
@@ -998,6 +1022,9 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                 end
                 
                 % PSF photometry
+                if UsePhotBack
+                    AI.BackData.Image = BackPhot;
+                end
                 %[Iobj Nobj]
                 [AI, Res] = imProc.sources.psfFitPhot(AI,'ColSN',ColSN,...
                                                          'Gain',Gain,...
@@ -1009,6 +1036,10 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                                                          'PsfPhotMethod',Args.PsfPhotMethod,...
                                                          'ShiftMethod',Args.ShiftMethod,...
                                                          Args.psfFitPhotArgs{:});  % produces PSFs shifted to RoundX, RoundY, so there is no need to Recenter
+                if UsePhotBack
+                    % the next detection uses the Back with all the models
+                    AI.BackData.Image = BackDet;
+                end
 
                 % Guard against PSF-fit divergence before it is baked into
                 % this iteration's subtraction model and corrupts the image

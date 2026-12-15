@@ -54,6 +54,12 @@ function [Cat, ColCellOut, Res, FiltImage, Streaks]=find_measure_sources(Image, 
     %                   be calculated using the imUtil.background.background
     %                   function.
     %                   Default is [].
+    %            'MeasureBackIm' - A background image used only after the
+    %                   detection, to measure the sources: moments,
+    %                   apertures, FLUX_XYPEAK, and BACK_IM. The detection
+    %                   and its S/N use BackIm.
+    %                   If empty, use the detection background.
+    %                   Default is [].
     %            'VarIm' - A variance image. If provided, will overrid the
     %                   Var field in the input.
     %                   If empty, and variance is not provided, then it will
@@ -142,6 +148,7 @@ function [Cat, ColCellOut, Res, FiltImage, Streaks]=find_measure_sources(Image, 
         Args.ForcedList                    = [];
         Args.OnlyForced(1,1) logical       = false;
         Args.BackIm                        = [];
+        Args.MeasureBackIm                 = [];
         Args.VarIm                         = [];
         Args.BackPar cell                  = {};
         Args.AperRadius                    = [2 4 6];
@@ -214,6 +221,12 @@ function [Cat, ColCellOut, Res, FiltImage, Streaks]=find_measure_sources(Image, 
                                             'VarField',Args.VarField,...
                                             'SearchStreaks',Args.SearchStreaks,...
                                             'detectStreaksLSDArgs',Args.detectStreaksLSDArgs);
+
+    % measurement background, if different from the detection background
+    if ~isempty(Args.MeasureBackIm)
+        Back        = Args.MeasureBackIm;
+        Src.BACK_IM = imUtil.image.getValPos(Back, Src.XPEAK, Src.YPEAK);
+    end
     
     % Number of templates
     Ntemplate = size(Template,3);
