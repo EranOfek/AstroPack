@@ -1,8 +1,12 @@
 function [UpixLow, Raster0] = pixCoversPolygon(Polygon, Args)
-    % Find the healpix pixels covering a sky polygon at search and DB resolutions.
-    %     Rasterizes the polygon at the raster resolution and returns the central
-    %     pixel together with its neighbors (as UNIQ ids) at the low (DB)
-    %     resolution, used to query images that may overlap the polygon footprint.
+    % Find the healpix pixels in which the centres of the images overlapping a sky polygon may lie.
+    %     Returns all the pixels (as UNIQ ids) at the DB resolution that touch a
+    %     cone around the polygon centre, used to query images that may overlap
+    %     the polygon footprint. The cone radius is the distance to the farthest
+    %     polygon vertex, plus half the diagonal of the searched images, plus a
+    %     margin, so that an image overlapping only a corner of the polygon is
+    %     found at any declination (issue #1557).
+    %     Also rasterizes the polygon at the raster resolution.
     % Input  : - A polygon as an [N x 2] matrix of [RA, Dec] vertices [deg].
     %          * ...,key,val,...
     %            'RA0' - Central RA of the polygon [deg]. If empty (or Dec0 is
@@ -13,11 +17,15 @@ function [UpixLow, Raster0] = pixCoversPolygon(Polygon, Args)
     %                   Default is [].
     %            'RasterResolution' - Polygon rasterization resolution [arcsec].
     %                   Default is 3.
-    %            'NsideSearch' - Nside at which the central pixel and its
-    %                   neighbors are found. Default is 2^7.
-    %            'NsideLow' - Low (DB image table) Nside to which the search
-    %                   pixels are translated. Default is 2^8.
-    % Output : - Column vector of the central and neighbor pixels UNIQ ids at NsideLow.
+    %            'CropSize' - Size of the (square) images to be found [pix].
+    %                   Default is 1716.
+    %            'PixScale' - Pixel scale of these images [arcsec/pix].
+    %                   Default is 1.25.
+    %            'Margin' - Margin added to the cone radius [deg].
+    %                   Default is 0.05.
+    %            'NsideLow' - Nside of the output pixels (that of the DB image
+    %                   table). Default is 2^8.
+    % Output : - Column vector of the UNIQ ids of the pixels at NsideLow.
     %          - Rasterized healpix coverage of the polygon (pixel indices).
     % Author : A.M. Krassilchtchikov (2026 Jun)
     % Example: [UpixLow, Raster0] = celestial.healpix.pixCoversPolygon(P0, 'RA0',RA, 'Dec0',Dec);
@@ -27,7 +35,9 @@ function [UpixLow, Raster0] = pixCoversPolygon(Polygon, Args)
         Args.RA0              = [];
         Args.Dec0             = [];
         Args.RasterResolution = 3;     % arcsec
-        Args.NsideSearch      = 2^7;
+        Args.CropSize         = 1716;  % pix
+        Args.PixScale         = 1.25;  % arcsec/pix
+        Args.Margin           = 0.05;  % deg
         Args.NsideLow         = 2^8;
     end
 
@@ -45,16 +55,12 @@ function [UpixLow, Raster0] = pixCoversPolygon(Polygon, Args)
     % rasterize the polygon and find the healpix coverage
     [Raster0, ~] = celestial.healpix.mex.rasterize_polygon(Polygon, Args.RasterResolution,'arcsec');
 
-    % find the center and neighbors at the search resolution
-    UpixCenter = celestial.healpix.ang2pix(Args.NsideSearch, RA0/RAD, Dec0/RAD);
-    UpixNeighb = celestial.healpix.mex.neighbors_nested(Args.NsideSearch, UpixCenter);
+    % the farthest centre of an image which still overlaps the polygon
+    Rpoly  = max(celestial.coo.sphere_dist_fast(RA0/RAD, Dec0/RAD, Polygon(:,1)/RAD, Polygon(:,2)/RAD))*RAD;  % [deg]
+    Rcrop  = Args.CropSize*Args.PixScale/3600/sqrt(2);                                                        % [deg]
+    Radius = Rpoly + Rcrop + Args.Margin;
 
-    % translate the center and the neighbors to NsideLow (as in the image table of the DB)
-    UpixCenterLow = celestial.healpix.increasePixelResolution(UpixCenter, Args.NsideSearch, Args.NsideLow);
-    UpixNeighbLow = celestial.healpix.increasePixelResolution(UpixNeighb, Args.NsideSearch, Args.NsideLow);
-
-    % convert to UNIQ and merge into a single list
-    UpixCenterLow = celestial.healpix.pix2uniqueId(Args.NsideLow, UpixCenterLow);
-    UpixNeighbLow = celestial.healpix.pix2uniqueId(Args.NsideLow, UpixNeighbLow);
-    UpixLow       = [UpixCenterLow(:); UpixNeighbLow(:)];
+    % all the pixels that touch the cone, as UNIQ ids
+    UpixLow = celestial.healpix.mex.coneSearch(Args.NsideLow, RA0, Dec0, Radius, 'inclusive');
+    UpixLow = celestial.healpix.pix2uniqueId(Args.NsideLow, UpixLow(:));
 end

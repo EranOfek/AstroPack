@@ -101,6 +101,34 @@ function Result = unitTest()
     end
 
 
+    %% celestial.healpix.pixCoversPolygon: every overlapping crop is found (#1557)
+    % simulated 1726 pix crops at random positions and rotations around an
+    % area: mid-Dec, high Dec near RA=0, two areas with a missing neighbour
+    % (Nside 2^6 pixels with 7 neighbours), and near both poles. The old search
+    % in a 3x3 block of Nside 2^6 pixels misses crops in all but the first area.
+    Stream  = RandStream('mt19937ar', 'Seed',1557);
+    HalfRef = 1716.*1.25./3600./sqrt(2);   % centre to corner [deg]
+    HalfCr  = 1726.*1.25./3600./sqrt(2);
+    Ncrop   = 3000;
+    AreaCoo = [202.45 47.38; 358.06 70.47; 0.82 42.13; 179.18 -42.13; 116.26 88.97; 63.74 -88.97];
+    for Iarea = 1:size(AreaCoo,1)
+        RA0  = AreaCoo(Iarea,1);
+        Dec0 = AreaCoo(Iarea,2);
+        [LatP, LonP] = reckon(Dec0, RA0, HalfRef, (45:90:315).');
+        Upix = celestial.healpix.pixCoversPolygon([mod(LonP,360), LatP], 'RA0',RA0, 'Dec0',Dec0);
+
+        [LatC, LonC] = reckon(Dec0, RA0, 0.5+0.36.*rand(Stream,1,Ncrop), 360.*rand(Stream,1,Ncrop));
+        Rot = 360.*rand(Stream,1,Ncrop);
+        [LatV, LonV] = reckon(repmat(LatC,4,1), repmat(LonC,4,1), HalfCr, (45:90:315).' + Rot);
+        Overlap = celestial.polygon.isSpherePolyIntersect(mod(LonP,360), LatP, mod(LonV,360), LatV);
+        UpixC   = celestial.healpix.pix2uniqueId(2^8, celestial.healpix.ang2pix(2^8, mod(LonC,360)./RAD, LatC./RAD));
+        Missed  = Overlap(:) & ~ismember(double(UpixC(:)), double(Upix));
+        if ~any(Overlap) || any(Missed)
+            error('Problem with celestial.healpix.pixCoversPolygon: %d of %d overlapping crops missed at RA %.2f Dec %.2f', ...
+                  sum(Missed), sum(Overlap), RA0, Dec0);
+        end
+    end
+
     %% nestedNeighbors(NSide, Pix)
     % NSide = 8;
     % Pix   = (0:1:767);

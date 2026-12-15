@@ -30,9 +30,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   Default (if 'RA' is given but 'RefName' is not) is a sequential "1","2",... (def. empty)
     %         'Naxis1'               - the pixel size of a reference image, X axis (def. 1716)
     %         'Naxis2'               - the pixel size of a reference image, Y axis (def. 1716)
-    %         'NsideSearch'          - the healpix Nside at which overlapping regions are searched: the pixel of the
-    %                   reference centre and its 8 neighbours. It must be coarse enough to reach the centres of
-    %                   the crops that overlap only a corner of the reference, up to ~0.85 deg away (def. 2^6)
+    %         'CropSize'             - the pixel size of the input crops. The crops are searched in a cone around the
+    %                   reference centre, of the radius: distance to the reference corners + half the diagonal
+    %                   of a crop + 0.05 deg, see celestial.healpix.pixCoversPolygon (issue #1557) (def. 1716)
     %         'NsideLow'             - the healpix Nside of the image DB table (def. 2^8)
     %         'DB'                   - a DB object; auto-generated from the connection args below if not supplied (def. empty)
     %         'InputVersion'         - which visit coadds the reference is built from; it sets the defaults of
@@ -69,6 +69,10 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   very deep fields. Inf for no limit (def. Inf)
     %         'RasterResolution'     - polygon rasterization step, in arcsec (def. 3)
     %         'MinCoverage'          - minimum fractional coverage of the reference field required to accept a group (def. 0.999)
+    %         'FullCoverage'         - the epochs which pass the cuts with a coverage from 'MinCoverage' to below this
+    %                   value are used, but counted in Info.CounterNearFull: most accepted epochs cover the
+    %                   reference completely, so many such epochs may mean that crops are missing
+    %                   (issue #1557) (def. 0.99999)
     %         'CoverageAlgo'         - algorithm used to check whether the crops of a group cover the reference field:
     %                   'raster' - rasterize the reference polygon and the union of the overlapping crops,
     %                          and compare the two rasters (def.).
@@ -190,7 +194,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %            per stack method (an empty AstroImage for a skipped field)
     %          - Info structure array, one element per field, with the counters CounterFWHM (epochs
     %            above 'MaxEpochFWHM'), CounterMissing (epochs with an input file - Image, Mask, PSF
-    %            or Cat - not found), CounterCoverage (epochs below 'MinCoverage'), CounterNoZP
+    %            or Cat - not found), CounterCoverage (epochs below 'MinCoverage'), CounterNearFull
+    %            (epochs that pass the cuts with a coverage below 'FullCoverage'), CounterNoZP
     %            (stitched epochs without a PT_ZP), CounterBadWCS, CounterGoodWCS,
     %            CounterBadStitch, NimagesFootprint, and
     %            BestCoverage - the highest coverage of the field reached by an epoch (NaN if none
@@ -221,7 +226,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.Naxis1            = 1716;  % the pixel size of a reference image
         Args.Naxis2            = 1716;  % NOTE that it was reduced to 1716 from 1726, while the grid was built for 1726 x 1726    
 
-        Args.NsideSearch       = 2^6; % a 3x3 block of 2^7 pixels missed the crops overlapping a corner of the reference
+        Args.CropSize          = 1716;  % [pix] the size of the input crops, sets the radius of their search (issue #1557)
         Args.NsideLow          = 2^8; 
         
         Args.DB                = []; % a DB object (auto-generated, if not supplied)
@@ -236,6 +241,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                        
         Args.RasterResolution   = 3;     % arcsec
         Args.MinCoverage        = 0.999; % 0.995; % allowed inaccuracy in the required reference field coverage
+        Args.FullCoverage       = 0.99999; % accepted epochs below this coverage are counted in Info.CounterNearFull
         Args.CoverageAlgo       = 'raster'; % 'raster' | 'area', see checkPolygonCoverage
                                
         %Args.backVarArgs        = {'Method',@imUtil.background.modeVar_Hist, 'Block',[128 128], 'MethodArgs',{{'Range',[-50 50]}}}
@@ -420,6 +426,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
     Info = struct('CounterFWHM',num2cell(zeros(1,Nref)), ...      % groups above MaxEpochFWHM
                   'CounterMissing',0, ...   % groups skipped because input files are missing
                   'CounterCoverage',0, ...  % groups below MinCoverage
+                  'CounterNearFull',0, ...  % groups used with a coverage from MinCoverage to FullCoverage
                   'CounterNoZP',0, ...      % stitched groups without a zero point
                   'CounterBadWCS',0, 'CounterGoodWCS',0, ...
                   'CounterBadStitch',0, ...   % groups dropped because the stitched image astrometry failed
@@ -479,12 +486,12 @@ function [Result,Info] = buildRefImages(RefID, Args)
             P0 = [RefGrid.RA1(Iref), RefGrid.Dec1(Iref); RefGrid.RA2(Iref), RefGrid.Dec2(Iref); ...
                   RefGrid.RA3(Iref), RefGrid.Dec3(Iref); RefGrid.RA4(Iref), RefGrid.Dec4(Iref)]; 
             [UpixLow, Raster0] = celestial.healpix.pixCoversPolygon(P0, 'RA0',RefGrid.RA(Iref), 'Dec0',RefGrid.Dec(Iref), ...
-                'RasterResolution',Args.RasterResolution, 'NsideSearch',Args.NsideSearch, 'NsideLow',Args.NsideLow);
+                'RasterResolution',Args.RasterResolution, 'CropSize',Args.CropSize, 'PixScale',Args.PixScale, 'NsideLow',Args.NsideLow);
         
             % 1. find the overlapping coadd proc or single-epoch proc images (determined by Args.SearchTable)
             Q = sprintf("select distinct %s from %s where",Args.Fields, Args.SearchTable);
-            PixList = strjoin("toString(" + string(UpixLow(:)).' + ")", ", ");
-            W = sprintf(" toString(upix_low) IN (%s)", PixList);
+            PixList = strjoin(string(UpixLow(:)).', ", ");
+            W = sprintf(" upix_low IN (%s)", PixList);
         
             % add image quality filter
             if ~isempty(Args.QueryFilter)
@@ -635,6 +642,13 @@ function [Result,Info] = buildRefImages(RefID, Args)
                             fprintf('FWHM %.2f is above MaxEpochFWHM, epoch %d is skipped\n', EpochFWHM, Igroup);
                         end
                     else
+                        if CoverageAll < Args.FullCoverage
+                            % used, but not complete: a crop may be missing (issue #1557)
+                            Info(K).CounterNearFull = Info(K).CounterNearFull + 1;
+                            if Args.Verbose > 1
+                                fprintf('Near-complete coverage of %.5f, epoch %d is used\n', CoverageAll, Igroup);
+                            end
+                        end
                         % 4.1 retrieve the crop images
                         if Args.Verbose > 0
                             fprintf('Group %d: %d images filtered, dowloading and stitching...',Igroup,Nim);
