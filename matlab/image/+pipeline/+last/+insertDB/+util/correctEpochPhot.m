@@ -20,12 +20,19 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     - Zero point in the header (issue #1562; versions before its fix): PT_ZP of
     %       the epoch was the coadd's. PT_ZP, and BACKMAG which follows from it,
     %       change by -DeltaZP.
+    %     - Epochs of a crop without photometric calibration (issue #1563; no coadd, or no
+    %       calibrators found for it; versions before its fix): their
+    %       magnitudes came from the starting parameters of the transmission model, which
+    %       were never fitted. They are recognized by a finite PT_1_V1 with blank PT_DOF
+    %       and PT_ZP. MAG_*, MAGERR_* and AB_ZP become NaN, and the model parameters
+    %       (PT_<i>_V*, PT_<i>_F*, PT_P_*), PT_FNORM, BACKMAG, LIMMAG and LIMMAGER blank.
     %     LIMMAG and LIMMAGER of the epoch follow MAG_PSF, as in the pipeline
     %     (imProc.calib.limmag). Fluxes, errors and all other values do not change.
     %     DeltaZP needs no fit: the pipeline multiplied the coadd's Norm by
     %     10^(+-0.4*DeltaZP), so it follows from PT_1_V1 of the epoch and of the coadd.
     %     A visit is corrected once: in a corrected visit the epochs have their own
-    %     PT_ZP, so a visit with any PT_ZP different from the coadd's is left as it is.
+    %     PT_ZP, so a visit with any PT_ZP different from the coadd's is left as it is,
+    %     except for the epochs without calibration.
     %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
     %     are left as they are.
     % Input  : - Visit directory, with the *_sci_proc_Cat_1.mat and
@@ -54,8 +61,8 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %          - AstroHeader array of their corrected image headers.
     %          - Structure: .Status ("corrected", "corrected before" or "not affected"),
     %            .Rewritten (names of the replaced files), and per epoch catalog:
-    %            .DeltaZP [mag] (NaN if not known), .AperCorr, .EpochZP, .HeadZP (true
-    %            where this correction was made), .AperShift (Ncat x 4: epoch constant
+    %            .DeltaZP [mag] (NaN if not known), .AperCorr, .EpochZP, .HeadZP,
+    %            .NoCalib (true where this correction was made), .AperShift (Ncat x 4: epoch constant
     %            minus the coadd's for A1, A2, A4, PS [mag]).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(VisitDir);   % in memory only
@@ -98,20 +105,27 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     IsScalar  = In(Par.VerScalar);
     IsSurface = In(Par.VerSurface);
     WrongSign = In(Par.VerWrongSign);
-    [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, VisitDir);
     EpochZP = arrayfun(@(H) numValue(keyValue(H, 'PT_ZP')), Head(:));
+    DoBlank = Ver >= Par.VerScalar(1,:)*Par.VerWeight & noCalib(Head, EpochZP);
+    IsScalar(DoBlank)  = false;
+    IsSurface(DoBlank) = false;
+    [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, DoBlank, VisitDir);
 
     Ncat = numel(Head);
     Info = struct('Status',"not affected", 'Rewritten',strings(1,0), 'DeltaZP',DeltaZP, 'AperCorr',false(Ncat,1), ...
-                  'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'AperShift',nan(Ncat, numel(Par.Tags)));
+                  'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'NoCalib',DoBlank, 'AperShift',nan(Ncat, numel(Par.Tags)));
     DoHead = isfinite(DeltaZP) & isfinite(EpochZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight;
     DoZP   = isfinite(DeltaZP) & WrongSign;
     DoAper = IsScalar | IsSurface;
     if any(abs(EpochZP - CoaddZP) > Par.TolZP)
         Info.Status = "corrected before";
-    elseif any(DoHead | DoZP | DoAper)
+        DoHead(:) = false;
+        DoZP(:)   = false;
+        DoAper(:) = false;
+    end
+    if any(DoHead | DoZP | DoAper | DoBlank)
         % the catalogs may not be read yet
-        if isempty(Cat) && (any(DoAper) || (Args.Rewrite && any(DoZP)))
+        if isempty(Cat) && (any(DoAper) || (Args.Rewrite && any(DoZP | DoBlank)))
             [Cat, Head] = readEpochs(VisitDir);
         end
         if any(DoAper)
@@ -119,6 +133,12 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
                 [CoaddCat, CoaddHead] = readCoadds(VisitDir, Par);
             end
             [Info.AperCorr, Info.AperShift] = correctAperture(Cat, Head, CoaddCat, CoaddHead, IsScalar, IsSurface, Par);
+        end
+        for Ih = find(DoBlank)'
+            blankHeader(Head(Ih), Par);
+            if ~isempty(Cat)
+                blankMagnitudes(Cat(Ih), Par);
+            end
         end
         for Ih = find(DoZP)'
             shiftKey(Head(Ih), 'LIMMAG', -2.*DeltaZP(Ih));
@@ -137,10 +157,10 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
         end
         Info.EpochZP = DoZP;
         Info.HeadZP  = DoHead;
-        if any(Info.AperCorr | DoZP | DoHead)
+        if any(Info.AperCorr | DoZP | DoHead | DoBlank)
             Info.Status = "corrected";
             if Args.Rewrite
-                Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(Info.AperCorr | DoZP), Args.RemoteUser, Par);
+                Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(Info.AperCorr | DoZP | DoBlank), Args.RemoteUser, Par);
             end
         end
     end
@@ -166,6 +186,8 @@ function Par = parameters
     Par.RefMag        = "MAG_APER_3";
     Par.RefFlux       = "FLUX_APER_3";
     Par.ZPCol         = "AB_ZP";
+    Par.BlankCols     = '^(MAG|MAGERR)_(APER_\d+|PSF)$|^AB_ZP$';             % of epochs without calibration
+    Par.BlankKeys     = '^PT_(\d+|P)_[VF]\d+$|^PT_P_N[XY][12]$|^(PT_FNORM|BACKMAG|LIMMAG|LIMMAGER)$';
     Par.SelCols       = ["RA", "Dec", "SN", "PSF_CHI2DOF", "FLAGS"];
     Par.MinStars      = 10;
     Par.MatchRadius   = 2;                                 % [arcsec]
@@ -213,13 +235,40 @@ function N = verValue(Val, Weight)
     end
 end
 
-function [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, VisitDir)
+function Flag = noCalib(Head, EpochZP)
+    % Epochs whose Norm is the starting value of a model that was not fitted: there is a
+    % Norm, but no number of degrees of freedom and no zero point
+    Norm = arrayfun(@(H) numValue(keyValue(H, 'PT_1_V1')), Head(:));
+    DOF  = arrayfun(@(H) numValue(keyValue(H, 'PT_DOF')),  Head(:));
+    Flag = isfinite(Norm) & ~isfinite(DOF) & ~isfinite(EpochZP);
+end
+
+function blankHeader(Head, Par)
+    % Blank the calibration keywords of an epoch without calibration
+    Data  = Head.Data;
+    Names = Data(:,1);
+    Names(~cellfun('isclass', Names, 'char')) = {''};
+    Data(~cellfun(@isempty, regexp(Names, Par.BlankKeys, 'once')), 2) = {NaN};
+    Head.Data = Data;
+end
+
+function blankMagnitudes(Cat, Par)
+    % NaN in the calibrated magnitudes, their errors and AB_ZP of a catalog
+    Cols = find(~cellfun(@isempty, regexp(cellstr(Cat.ColNames), Par.BlankCols, 'once')));
+    if ~isempty(Cols) && ~isempty(Cat.Catalog)
+        Cat.Catalog = setColumns(Cat.Catalog, Cols, nan(size(Cat.Catalog, 1), numel(Cols)));
+    end
+end
+
+function [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, NoCalib, VisitDir)
     % DeltaZP of every epoch from its Norm and that of the coadd of its crop, and the coadd's PT_ZP.
+    % NaN for the epochs without calibration (NoCalib), which may have no coadd.
     % Error if the coadd of a calibrated epoch is missing: the epoch could be corrected only in part.
     Val     = @(H, Key) reshape(arrayfun(@(X) numValue(keyValue(X, Key)), H), [], 1);
     Ratio   = nan(numel(Head), 1);
     CoaddZP = nan(numel(Head), 1);
     NormE   = Val(Head, 'PT_1_V1');
+    NormE(NoCalib) = NaN;
     Has     = false(numel(Head), 1);
     if ~isempty(CoaddHead)
         [Has, Loc]   = ismember(Val(Head, 'CROPID'), Val(CoaddHead, 'CROPID'));

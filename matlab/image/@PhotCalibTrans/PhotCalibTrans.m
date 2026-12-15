@@ -43,8 +43,8 @@ classdef PhotCalibTrans < Component
      PC = PhotCalibTrans();
      PC = PC.calibrate(AI);  % metadata read from AI.HeaderData
 
-     % Check calibration success — non-empty TransModel means fit completed
-     if ~isempty(PC.TransModel)
+     % Check calibration success (TransModel exists even when no fit was done)
+     if PC.CalFound
          fprintf('Calibration successful! RMS = %.4f mag\n', PC.TransModel.RMS);
      end
 
@@ -322,7 +322,8 @@ classdef PhotCalibTrans < Component
         % evaluatePhotZP; written to the header as keyword PT_ZP.
         PhotZP  = NaN
 
-        % (Success flag removed — callers check ~isempty(TransModel) instead.)
+        % (No success flag - use CalFound. TransModel is built before the
+        % calibrators are selected, so it is not empty after a failed calibration.)
 
         % Fit results by stage (stored after calibration for diagnostics)
         FitResults = []         % Struct array from CompositeFun.fitPar() with per-stage results:
@@ -7929,14 +7930,16 @@ classdef PhotCalibTrans < Component
             for Ic = 1:Ncrop
                 PC_c = Obj(Ic);
 
-                % Guard: crops with no calibration (empty TransModel) — for
-                % example when selectCalibrators failed because the catalog
-                % was missing RA/Dec or per-source X,Y were null. Log a
-                % warning, NaN-fill each epoch's MAG/ZP columns, write NaN
-                % PT_* keys to the header, and skip the rest of this crop.
-                if isempty(PC_c.TransModel)
+                % Guard: crops with no calibration - no coadd, or a coadd
+                % for which no calibrators were found (no catalog, no
+                % RA/Dec, no reference stars). Their TransModel is present
+                % but holds the starting parameters, never fitted, so it
+                % must not be evaluated. Log a warning, NaN-fill each
+                % epoch's MAG/ZP columns, write NaN PT_* keys to the header,
+                % and skip the rest of this crop (issue #1563).
+                if isempty(PC_c.TransModel) || ~PC_c.CalFound
                     PC_c.msgLog(LogLevel.Warning, sprintf( ...
-                        'applyPhotCalibShifts: crop %d has no calibration (empty TransModel) - writing NaN to MAG/ZP columns', Ic));
+                        'applyPhotCalibShifts: crop %d has no calibration - writing NaN to MAG/ZP columns', Ic));
                     NormPerEpoch(:, Ic) = NaN;
                     for Ie = 1:Nepoch
                         AIie = EpochAIs(Ie, Ic);
@@ -7981,10 +7984,22 @@ classdef PhotCalibTrans < Component
                                 EpochAIs(Ie, Ic) = CatObj;
                             end
                         end
-                        % Header NaN-fill: photCalibTransToHeader is robust
-                        % to empty TransModel and writes scalar PT_* as NaN.
+                        % Header: the keyword set of a calibrated epoch with
+                        % blank (NaN) values, as fitPhotCalibTrans writes it
+                        % for the coadd of such a crop. The values and fit
+                        % flags of the unfitted model are blanked too.
                         if Args.UpdateHeader && isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)
-                            EpochAIs(Ie, Ic).HeaderData = PC_c.photCalibTransToHeader(AIie.HeaderData);
+                            H = PC_c.photCalibTransToHeader(AIie.HeaderData);
+                            AperCols = {};
+                            if ~isempty(CatObj)
+                                AperCols = regexp(CatObj.ColNames, '^FLUX_(APER_\d+|PSF)$', 'match', 'once');
+                                AperCols = AperCols(~cellfun(@isempty, AperCols) & ...
+                                                    ~strcmp(AperCols, 'FLUX_APER_3'));   % reference aperture: no correction
+                            end
+                            H     = PhotCalibTrans.blankCalibKeys(H, AperCols);
+                            IsPar = ~cellfun(@isempty, regexp(H.Data(:,1), '^PT_(\d+|P)_[VF]\d+$', 'once'));
+                            H.Data(IsPar, 2) = {NaN};
+                            EpochAIs(Ie, Ic).HeaderData = H;
                         end
                     end
                     continue;

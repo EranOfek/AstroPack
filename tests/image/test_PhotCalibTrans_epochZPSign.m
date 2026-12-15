@@ -74,7 +74,8 @@ function PC = localFittedPC()
     T.ParNY = [858.5 857.5];
     T.ParX  = 0.002 * (1:numel(T.ParX));
     T.ParY  = zeros(size(T.ParX));
-    PC.PhotZP = PC.evaluatePhotZP();
+    PC.CalFound = true;
+    PC = PC.evaluatePhotZP();
     % Aperture corrections: APER_1 and PSF with a surface; the scalar
     % median differs from the center value APC0.
     PC.AperCorrColNames   = {'MAG_AB_APER_1', 'MAG_AB_PSF'};

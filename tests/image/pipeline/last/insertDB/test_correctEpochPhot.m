@@ -1,5 +1,5 @@
 function tests = test_correctEpochPhot
-    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562).
+    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563).
     %
     % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, an
     % epoch offset of it, and a DeltaZP per epoch catalog, all known. It is written
@@ -74,6 +74,47 @@ function testNotCalibratedAndUnknownVersion(TestCase)
     verifyEqual(TestCase, {Head(1:2).Data}, OldH);
 end
 
+function testCropWithoutCalibration(TestCase)
+    % Crop 2 has no calibration: no coadd, or a coadd with blank calibration keywords.
+    % Its epochs, written from the unfitted model, become blank; crop 1 is corrected.
+    for NoCoadd = [true false]
+        [D, Bad] = localNoCalib("main:lv1.4.0-6-gabc", NoCoadd);
+        [Cat, Head, Info] = localRun(D);
+        verifyEqual(TestCase, Info.Status, "corrected");
+        verifyEqual(TestCase, Info.NoCalib, Bad(:));
+        verifyEqual(TestCase, Info.EpochZP, ~Bad(:));
+        localVerifyBlank(TestCase, Cat(Bad), Head(Bad), D);
+        localVerify(TestCase, Cat(~Bad), Head(~Bad), localSubset(D, ~Bad));
+        % the second time nothing is left to do
+        D.Cat = Cat;  D.Head = Head;
+        [~, ~, Info] = localRun(D);
+        verifyFalse(TestCase, any([Info.NoCalib; Info.AperCorr; Info.EpochZP; Info.HeadZP]));
+    end
+end
+
+function testCropWithoutCalibrationAfterOtherCorrections(TestCase)
+    % The calibrated crop was corrected before; the epochs of the other are still blanked.
+    [D, Bad] = localNoCalib("main:lv1.4.0-17-gabc", false);
+    Sub = localSubset(D, ~Bad);
+    localRun(Sub);                                         % handles: changes the epochs in D
+    [Cat, Head, Info] = localRun(D);
+    verifyEqual(TestCase, Info.Status, "corrected");
+    verifyEqual(TestCase, [Info.NoCalib, Info.EpochZP, Info.HeadZP], [Bad(:), false(6,2)]);
+    localVerifyBlank(TestCase, Cat(Bad), Head(Bad), D);
+    localVerify(TestCase, Cat(~Bad), Head(~Bad), Sub);
+end
+
+function testRelativeZPUnknownIsNotBlanked(TestCase)
+    % A calibrated crop whose epoch has no DeltaZP: PT_ZP is blank but PT_DOF is not.
+    D = localVisit("main:lv1.4.0-22-gabc");
+    D.Head(1).replaceVal('PT_ZP', NaN);
+    D.Head(1).Data(end+1,:) = {'PT_DOF', 17, ''};
+    Old = D.Head(1).Data;
+    [~, Head, Info] = localRun(D);
+    verifyFalse(TestCase, any(Info.NoCalib));
+    verifyEqual(TestCase, Head(1).Data, Old);
+end
+
 function testMissingCoaddIsAnError(TestCase)
     % Without the coadd of a calibrated epoch the correction would be partial.
     D = localVisit("main:lv1.4.0-17-gabc");
@@ -98,6 +139,19 @@ function testRewrite(TestCase)
         [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',true, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
         verifyEmpty(TestCase, Info.Rewritten);
     end
+end
+
+function testRewriteCropWithoutCalibration(TestCase)
+    % The blanked epochs are written to both files, also when only headers are given.
+    [D, Bad] = localNoCalib("main:lv1.4.0-17-gabc", true);
+    Dir = localWrite(TestCase, D, "object");
+    [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    [Cat, Head] = pipeline.last.load.loadEpochCatMat(Dir);
+    Cat  = reshape(Cat.',  1, []);
+    Head = reshape(Head.', 1, []);
+    localVerifyBlank(TestCase, Cat(Bad), Head(Bad), D);
+    localVerify(TestCase, Cat(~Bad), Head(~Bad), localSubset(D, ~Bad));
 end
 
 function testWithoutRewriteFilesStay(TestCase)
@@ -135,6 +189,45 @@ end
 function [Cat, Head, Info] = localRun(D)
     [Cat, Head, Info] = pipeline.last.insertDB.util.correctEpochPhot('', 'Cat',D.Cat, 'Head',D.Head, ...
         'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+end
+
+function [D, Bad] = localNoCalib(Ver, NoCoadd)
+    % A visit whose crop 2 has no calibration. Its epoch headers have the Norm of the
+    % unfitted model and blank PT_ZP and PT_DOF; its coadd is missing or not calibrated.
+    D   = localVisit(Ver);
+    Bad = logical([0 1 0 1 0 1]);
+    for Ic = find(Bad)
+        D.Head(Ic).replaceVal({'PT_ZP','BACKMAG'}, {NaN, NaN});
+        D.Head(Ic).Data = [D.Head(Ic).Data; {'PT_DOF',NaN,''; 'PT_FNORM',0.5,''; 'PT_2_V1',30,''; 'PT_2_F1',0,''; 'PT_P_V1',0,''; 'EXPTIME',20,''}];
+    end
+    for Ic = find(~Bad)
+        D.Head(Ic).Data(end+1,:) = {'PT_DOF', 17, ''};
+    end
+    if NoCoadd
+        D.CoaddCat = D.CoaddCat(1);  D.CoaddHead = D.CoaddHead(1);
+    else
+        D.CoaddHead(2).replaceVal({'PT_1_V1','PT_ZP'}, {NaN, NaN});
+    end
+end
+
+function S = localSubset(D, Use)
+    % The epoch catalogs Use of a visit
+    S = D;
+    S.Cat = D.Cat(Use);  S.Head = D.Head(Use);  S.Cat0 = D.Cat0(Use);
+    S.DZP = D.DZP(Use);  S.Norm0 = D.Norm0(Use);  S.Lim = D.Lim(Use,:);
+end
+
+function localVerifyBlank(TestCase, Cat, Head, D)
+    Blank = {'MAG_APER_1','MAG_APER_2','MAG_APER_3','MAG_APER_4','MAG_PSF','MAGERR_PSF','AB_ZP'};
+    for Ic = 1:numel(Cat)
+        verifyTrue(TestCase, all(isnan(Cat(Ic).getCol(Blank)), 'all'));
+        Other = find(~ismember(Cat(Ic).ColNames, Blank));
+        verifyEqual(TestCase, Cat(Ic).Catalog(:,Other), D.Cat0{2}(:,Other), 'Other columns changed.');
+        for Key = {'PT_1_V1','PT_2_V1','PT_2_F1','PT_P_V1','PT_FNORM','PT_ZP','BACKMAG','LIMMAG','LIMMAGER'}
+            verifyTrue(TestCase, isnan(Head(Ic).getVal(Key{1})), Key{1});
+        end
+        verifyEqual(TestCase, Head(Ic).getVal('EXPTIME'), 20);
+    end
 end
 
 function localVerifyFiles(TestCase, Dir, D)

@@ -148,7 +148,10 @@ function PC = localFittedPC()
     T.ParNY = [858.5 857.5];
     T.ParX  = 0.002 * (1:numel(T.ParX));
     T.ParY  = zeros(size(T.ParX));
-    PC.PhotZP = PC.evaluatePhotZP();
+    % As after a fit; the number of calibrators goes to PT_NCALI.
+    PC.CalFound   = true;
+    PC.FitResults = struct('NCalUsed', 25);
+    PC = PC.evaluatePhotZP();
     % Aperture corrections: APER_1 and PSF with a surface; the scalar
     % median differs from the center value APC0.
     PC.AperCorrColNames   = {'MAG_AB_APER_1', 'MAG_AB_PSF'};
