@@ -1,6 +1,6 @@
 function tests = test_PhotCalibTrans_epochZPSign
-    % Unit tests for the sign of the relative epoch zero point in
-    % PhotCalibTrans.applyPhotCalibShifts. DeltaZP has the zp_meddiff
+    % Unit tests for the relative epoch zero point in
+    % PhotCalibTrans.applyPhotCalibShifts (issues #1561, #1562). DeltaZP has the zp_meddiff
     % convention: the median over the stars of MAG_epoch - MAG_ref, positive
     % when the epoch is fainter. Applying it must remove the epoch-to-epoch
     % change, so the same stars get the same magnitudes in every epoch.
@@ -57,6 +57,39 @@ function testNormPerEpoch(TestCase)
     verifyEqual(TestCase, N(2)/N(1), 10^(-0.4*DZ), 'RelTol', 1e-12, ...
         'The fainter epoch must have the lower Norm.');
     verifyEqual(TestCase, sqrt(N(1)*N(2)), TestCase.TestData.NormFit, 'RelTol', 1e-12);
+end
+
+function testHeaderZeroPointPerEpoch(TestCase)
+    % PT_ZP of an epoch is its own (issue #1562): the coadd's minus DeltaZP, the
+    % zero point of its magnitudes; BACKMAG follows it. An epoch without
+    % DeltaZP has NaN magnitudes and a NaN PT_ZP.
+    DZ = TestCase.TestData.DZ;
+    PC = localFittedPC();
+    AI = AstroImage([3 1]);
+    Scale = [1, 10^(-0.4*DZ), 1];
+    for Ie = 1:3
+        AI(Ie).CatData    = localExposureCat(Scale(Ie));
+        AI(Ie).HeaderData = AstroHeader();
+        AI(Ie).HeaderData.Data = {'EXPTIME', 20, ''; 'MEDBCK', 200, ''; 'PIXSCALE', 1.25, ''; 'PT_ZP', 99, ''};
+    end
+    [Out, ~, DeltaZP] = PC.applyPhotCalibShifts(AI, 'DeltaZP', [0; DZ; NaN], 'Verbose', false);
+    ZP = arrayfun(@(A) A.HeaderData.getVal('PT_ZP'), Out);
+    verifyEqual(TestCase, ZP(1:2), PC.PhotZP - DeltaZP(1:2), 'AbsTol', 1e-12, 'PT_ZP is not the zero point of the epoch.');
+    verifyTrue(TestCase, isnan(ZP(3)) && all(isnan(Out(3).CatData.getCol('MAG_AB_APER_3'))));
+    verifyEqual(TestCase, sum(strcmp(Out(1).HeaderData.Data(:,1), 'PT_ZP')), 1);
+
+    % a coadd without a zero point (not calibrated) gives none to its epochs
+    PC.PhotZP = NaN;
+    AI = AstroImage([1 1]);
+    AI.CatData    = localExposureCat(1);
+    AI.HeaderData = AstroHeader();
+    AI.HeaderData.Data = {'EXPTIME', 20, ''};
+    NoZP = PC.applyPhotCalibShifts(AI, 'DeltaZP', 0, 'Verbose', false);
+    verifyTrue(TestCase, isnan(NoZP.HeaderData.getVal('PT_ZP')));
+
+    Out  = imProc.calib.backmag(Out, 'KeyZP', 'PT_ZP');
+    Back = arrayfun(@(A) A.HeaderData.getVal('BACKMAG'), Out);
+    verifyEqual(TestCase, Back(1:2), ZP(1:2) - 2.5*log10(200/1.25^2), 'AbsTol', 1e-12);
 end
 
 %% Local functions

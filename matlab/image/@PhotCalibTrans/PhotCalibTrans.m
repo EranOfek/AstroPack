@@ -7748,7 +7748,10 @@ classdef PhotCalibTrans < Component
             %            'EpochAperCorrMatchRadius' - Radius [arcsec] for
             %                        matching the epoch stars to the coadd's.
             %                        Default is 2.
-            %            'UpdateHeader' - Write PT_* to epoch headers. Default is true.
+            %            'UpdateHeader' - Write PT_* to epoch headers: the coadd's
+            %                        values, except PT_1_V1 (Norm) and PT_ZP, which
+            %                        are the epoch's own (shifted by its DeltaZP).
+            %                        Default is true.
             %            'MagSystem' - Magnitude system. Default is 'AB'.
             %            'Verbose'   - Print progress. Default is true.
             %            'PropagateBackMag' - Compute & write BACKMAG to each
@@ -8019,6 +8022,7 @@ classdef PhotCalibTrans < Component
                     PC_c.photCalibTransToHeader(TemplateHeader);
                     TemplateKeys = TemplateHeader.Data;
                     NormRowIdx = find(strcmp(TemplateKeys(:, 1), 'PT_1_V1'), 1, 'last');
+                    ZPRowIdx   = find(strcmp(TemplateKeys(:, 1), 'PT_ZP'), 1, 'last');
                 end
 
                 % Expensive scalar ZP_base (transmission integral) once per crop
@@ -8180,6 +8184,12 @@ classdef PhotCalibTrans < Component
                         if ~isempty(NormRowIdx)
                             EpochTemplate{NormRowIdx, 2} = NormNew;
                         end
+                        % PT_ZP = the epoch's own zero point (issue #1562): the
+                        % coadd's PhotZP (1 count in the full exposure) shifted by
+                        % -dZP. NaN if the coadd has none or dZP is not known.
+                        if ~isempty(ZPRowIdx)
+                            EpochTemplate{ZPRowIdx, 2} = PC_c.PhotZP - dZP + 2.5*log10(ExpTime_epoch / ExpTime_coadd);
+                        end
                         % APC0_<tag> = the epoch's own constant term
                         for Iap = find(isfinite(ConstShift))
                             KeyC0 = PhotCalibTrans.fluxCol2AperCorrKeys(PC_c.AperCorrColNames{Iap}).C0;
@@ -8237,14 +8247,6 @@ classdef PhotCalibTrans < Component
                         end
 
                         if Args.UpdateHeader && ~isempty(AIie.HeaderData)
-                            % Per-epoch photometric ZP (PT_ZP): mag of a 1-count
-                            % full-exposure source at the epoch's shifted ZP.
-                            PhotZP_ep = NaN;
-                            if isfinite(ZP_epoch_scalar) && isfinite(ExpTime_epoch) && ExpTime_epoch > 0
-                                PhotZP_ep = ZP_epoch_scalar + 2.5*log10(ExpTime_epoch);
-                            end
-                            EpochAIs(Ie, Ic).HeaderData = ...
-                                EpochAIs(Ie, Ic).HeaderData.replaceVal('PT_ZP', PhotZP_ep);
                             EpochAIs(Ie, Ic).HeaderData = ...
                                 EpochAIs(Ie, Ic).HeaderData.replaceVal('BACKMAG', BackMag_ep);
                         end
