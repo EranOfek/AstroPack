@@ -1,0 +1,256 @@
+function tests = test_correctEpochPhot
+    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562).
+    %
+    % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, an
+    % epoch offset of it, and a DeltaZP per epoch catalog, all known. It is written
+    % as each pipeline version wrote it, together with the values expected after the
+    % correction, which are the same for all the versions.
+    % Author : D. Kovaleva (Dec 2026)
+    % Example: runtests('tests/image/pipeline/last/insertDB/test_correctEpochPhot.m')
+    tests = functiontests(localfunctions);
+end
+
+%% In memory
+
+function testEveryVersionGivesTheSame(TestCase)
+    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP only.
+    Vers  = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc"];
+    Aper  = [true true false false];
+    Wrong = [true true true false];
+    for Iv = 1:numel(Vers)
+        D = localVisit(Vers(Iv));
+        [Cat, Head, Info] = localRun(D);
+        localVerify(TestCase, Cat, Head, D);
+        verifyEqual(TestCase, Info.Status, "corrected");
+        verifyEqual(TestCase, Info.DeltaZP, D.DZP(:), 'AbsTol', 1e-12);
+        verifyEqual(TestCase, [Info.AperCorr, Info.EpochZP, Info.HeadZP], repmat([Aper(Iv), Wrong(Iv), true], 6, 1));
+        if Aper(Iv)
+            verifyEqual(TestCase, Info.AperShift, repmat(D.Off, 6, 1), 'AbsTol', 1e-9);
+        end
+    end
+end
+
+function testTwiceIsOnce(TestCase)
+    % A corrected visit is recognized by the PT_ZP of its epochs.
+    D = localVisit(":lv1.2.4");
+    [D.Cat, D.Head] = localRun(D);
+    Old = {D.Cat.Catalog};  OldH = {D.Head.Data};
+    [Cat, Head, Info] = localRun(D);
+    verifyEqual(TestCase, Info.Status, "corrected before");
+    verifyFalse(TestCase, any([Info.AperCorr; Info.EpochZP; Info.HeadZP]));
+    verifyEqual(TestCase, {Cat.Catalog}, Old);
+    verifyEqual(TestCase, {Head.Data}, OldH);
+end
+
+function testTooFewStarsKeepTheCoaddConstant(TestCase)
+    % Fewer than 10 stars in the selection: the surface with the coadd's constant.
+    D = localVisit(":lv1.2.4", 8);
+    [Cat, Head, Info] = localRun(D);
+    verifyEqual(TestCase, Info.AperShift, zeros(6, 4));
+    verifyEqual(TestCase, Cat(1).getCol('MAG_PSF'), D.Cat0{1}(:,14) - D.Off(4), 'AbsTol', 1e-9);
+    verifyEqual(TestCase, Head(1).getVal('APC0_PS'), D.C0(4));
+end
+
+function testUnrelatedStarsAreNotMatched(TestCase)
+    % Bright epoch sources without a coadd star within 2 arcsec do not enter the fit.
+    D = localVisit("main:lv1.4.0-6-gabc");
+    C = D.Cat(1).Catalog;
+    Extra = C(1:30,:);  Extra(:,4) = Extra(:,4) + 10/3600;  Extra(:,[6 7 8 9]) = 2*Extra(:,[6 7 8 9]);
+    D.Cat(1).Catalog = [C; Extra];
+    [~, ~, Info] = localRun(D);
+    verifyEqual(TestCase, Info.AperShift(1,:), D.Off, 'AbsTol', 1e-9);
+end
+
+function testNotCalibratedAndUnknownVersion(TestCase)
+    % An epoch without a Norm or without a readable version is left as it is.
+    D = localVisit("main:lv1.4.0-17-gabc");
+    D.Head(1).replaceVal('PT_1_V1', NaN);
+    D.Head(1).replaceVal('PT_ZP', NaN);
+    D.Head(2).replaceVal('PIPEVER', 'unknown');
+    Old = {D.Cat(1:2).Catalog};  OldH = {D.Head(1:2).Data};
+    [Cat, Head, Info] = localRun(D);
+    verifyEqual(TestCase, Info.EpochZP, [false; false; true; true; true; true]);
+    verifyEqual(TestCase, {Cat(1:2).Catalog}, Old);
+    verifyEqual(TestCase, {Head(1:2).Data}, OldH);
+end
+
+function testMissingCoaddIsAnError(TestCase)
+    % Without the coadd of a calibrated epoch the correction would be partial.
+    D = localVisit("main:lv1.4.0-17-gabc");
+    D.CoaddCat = D.CoaddCat(1);  D.CoaddHead = D.CoaddHead(1);
+    verifyError(TestCase, @() localRun(D), 'correctEpochPhot:noCoadd');
+end
+
+%% Files
+
+function testRewrite(TestCase)
+    % Both forms of the MAT files are kept; a second run does not write.
+    for Form = ["object", "plain"]
+        D   = localVisit("main:lv1.4.0-6-gabc");
+        Dir = localWrite(TestCase, D, Form);
+        [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',true, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+        verifyEqual(TestCase, numel(Info.Rewritten), 2);
+        localVerifyFiles(TestCase, Dir, D);
+        W = whos('-file', fullfile(Dir, 'LAST_sci_proc_Cat_1.mat'));
+        verifyEqual(TestCase, strcmp(W.class, 'struct'), Form == "plain");
+        verifyEqual(TestCase, sort(string({dir(fullfile(Dir, 'LAST*')).name})), ...
+                    ["LAST_sci_proc_Cat_1.mat", "LAST_sci_proc_Head_1.mat"], 'Left-over files.');
+        [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',true, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+        verifyEmpty(TestCase, Info.Rewritten);
+    end
+end
+
+function testWithoutRewriteFilesStay(TestCase)
+    D   = localVisit("main:lv1.4.0-17-gabc");
+    Dir = localWrite(TestCase, D, "object");
+    Old = localBytes(Dir);
+    [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead);
+    localVerify(TestCase, Cat, Head, D);
+    verifyEqual(TestCase, localBytes(Dir), Old);
+end
+
+function testHeadersAlone(TestCase)
+    % As the header ingest calls it: the catalogs are read only if needed, and
+    % with Rewrite both files are corrected.
+    D   = localVisit("main:lv1.4.0-17-gabc");
+    Dir = localWrite(TestCase, D, "object");
+    [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+    [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead);
+    verifyEmpty(TestCase, Cat);
+    localVerify(TestCase, [], Head, D);
+    [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    localVerifyFiles(TestCase, Dir, D);
+end
+
+function testInterruptedRewriteIsAnError(TestCase)
+    D   = localVisit("main:lv1.4.0-17-gabc");
+    Dir = localWrite(TestCase, D, "object");
+    copyfile(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat'), fullfile(Dir, 'LAST_sci_proc_Cat_1.mat.photcorr_old'));
+    verifyError(TestCase, @() pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead), 'correctEpochPhot:interrupted');
+end
+
+%% Local helpers
+
+function [Cat, Head, Info] = localRun(D)
+    [Cat, Head, Info] = pipeline.last.insertDB.util.correctEpochPhot('', 'Cat',D.Cat, 'Head',D.Head, ...
+        'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+end
+
+function localVerifyFiles(TestCase, Dir, D)
+    [Cat, Head] = pipeline.last.load.loadEpochCatMat(Dir);
+    verifySize(TestCase, Cat, [3 2]);
+    localVerify(TestCase, reshape(Cat.', 1, []), reshape(Head.', 1, []), D);
+end
+
+function localVerify(TestCase, Cat, Head, D)
+    % Catalogs (if given) and headers are what the corrected pipeline gives
+    for Ic = 1:numel(D.Cat0)
+        if ~isempty(Cat)
+            verifyEqual(TestCase, Cat(Ic).Catalog, D.Cat0{Ic}, 'AbsTol', 1e-9);
+        end
+        Z   = D.DZP(Ic);
+        Val = cellfun(@(K) Head(Ic).getVal(K), {'PT_ZP','BACKMAG','LIMMAG','LIMMAGER','APC0_A1','APC0_A2','APC0_A4','APC0_PS'});
+        verifyEqual(TestCase, Val, [25 - Z, 20 - Z, D.Lim(Ic,:), D.C0 + D.Off], 'AbsTol', 1e-9);
+        verifyEqual(TestCase, Head(Ic).getVal('PT_1_V1'), D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
+    end
+end
+
+function Dir = localWrite(TestCase, D, Form)
+    % The two MAT files of a visit, in the form of PipelineDemon.saveEpochCatMat
+    Dir  = TestCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+    ProcCat  = reshape(D.Cat,  2, 3).';
+    ProcHead = reshape(D.Head, 2, 3).';
+    if Form == "plain"
+        ProcCat  = reshape(struct('Catalog',{ProcCat.Catalog}, 'ColNames',{ProcCat.ColNames}, 'ColUnits',{ProcCat.ColUnits}), 3, 2);
+        ProcHead = reshape({ProcHead.Data}, 3, 2);
+    end
+    save(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat'),  'ProcCat',  '-v7');
+    save(fullfile(Dir, 'LAST_sci_proc_Head_1.mat'), 'ProcHead', '-v7');
+end
+
+function B = localBytes(Dir)
+    % Content of the two files
+    B = {fileread(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat')), fileread(fullfile(Dir, 'LAST_sci_proc_Head_1.mat'))};
+end
+
+function D = localVisit(Ver, Nbright)
+    % 3 epochs x 2 crops, ordered by epoch, then crop, as written by version Ver, with
+    % Nbright stars in the S/N range of the aperture correction
+    if nargin < 2
+        Nbright = 60;
+    end
+    Num      = str2double(regexp(Ver, '\d+', 'match'));
+    Nafter   = 0;
+    if contains(Ver, "-")
+        Nafter = Num(4);
+    end
+    IsScalar = Num(2) < 3;                                  % one constant per crop
+    HasOff   = Num(2) == 4 && Nafter >= 7;                  % the epoch constant of the surface
+    Sign     = 1 - 2*(Num(2) == 4 && Nafter >= 20);         % +1: DeltaZP added
+
+    rng(1561);
+    Nstar   = 100;  Sc = 1.25/3600;  Norm = [0.50 0.45];
+    D.DZP   = reshape([0.030 -0.012; 0.004 0.150; -0.034 -0.138].', 1, []);
+    D.Norm0 = repmat(Norm, 1, 3);
+    D.C0    = [-0.25 -0.08 0.04 0.18];                      % A1 A2 A4 PS
+    D.Off   = [-0.012 -0.004 0.003 0.009];
+    Slope   = [0.05 0.02 -0.01 0.03; 0.01 -0.01 0.02 -0.02; 0 0.005 0 0.01];   % APCX, APCY, APCXY
+    Applied = [0.02 0.01 -0.01 -0.03];
+    for Icrop = 1:2
+        X  = 1 + 1715*rand(Nstar,1);   Y  = 1 + 1715*rand(Nstar,1);
+        xn = (X - 858.5)/857.5;        yn = (Y - 858.5)/857.5;
+        Surf{Icrop} = D.C0 + [xn, yn, xn.*yn]*Slope; %#ok<AGROW>
+        SN{Icrop}   = [40 + 400*rand(Nbright,1); 6 + 20*rand(Nstar - Nbright,1)]; %#ok<AGROW>
+        Pos{Icrop}  = [X, Y, 100 + (X - 858.5)*Sc/cosd(30), 30 + (Y - 858.5)*Sc, 10.^(3 + 1.5*rand(Nstar,1))]; %#ok<AGROW>
+        D.CoaddCat(Icrop)  = localCat(Pos{Icrop}, Surf{Icrop}, zeros(1,4), SN{Icrop}, 25);
+        D.CoaddHead(Icrop) = localHead({'CROPID',Icrop; 'PT_1_V1',Norm(Icrop); 'PT_ZP',25; 'SNCHI2',0.012});
+    end
+    for Ic = 1:6
+        Icrop = 2 - mod(Ic, 2);  Iep = ceil(Ic/2);  Z = D.DZP(Ic);
+        Need  = Surf{Icrop} + D.Off;                        % the correction the epoch needs
+        Right = localCat(Pos{Icrop}, Need, Need, SN{Icrop}, 25 - Z);
+        Given = Surf{Icrop} + HasOff*D.Off;
+        if IsScalar
+            Given = Applied;
+        end
+        D.Cat0{Ic}  = Right.Catalog;
+        D.Lim(Ic,:) = localLimMag(Right);
+        D.Cat(Ic)   = localCat(Pos{Icrop}, Need, Given, SN{Icrop}, 25 + Sign*Z);
+        Lim  = localLimMag(D.Cat(Ic));
+        Name = sprintf('LAST.01.01.01_20260118.1949%02d.000_clear_0001_%03d_001_%03d_sci_proc_Image_1.fits', 10+Iep, Iep, Icrop);
+        Keys = {'CROPID',Icrop; 'FILENAME',Name; 'PIPEVER',char(Ver); 'PT_1_V1',Norm(Icrop)*10^(Sign*0.4*Z); ...
+                'PT_ZP',25; 'BACKMAG',20; 'LIMMAG',Lim(1); 'LIMMAGER',Lim(2); 'CCDSEC','[1 1716 1 1716]'};
+        Tags = {'A1','A2','A4','PS'};
+        for It = 1:4
+            Keys = [Keys; {['APC0_' Tags{It}], D.C0(It) + HasOff*D.Off(It); ['APCX_' Tags{It}], Slope(1,It); ...
+                           ['APCY_' Tags{It}], Slope(2,It); ['APCXY_' Tags{It}], Slope(3,It)}]; %#ok<AGROW>
+        end
+        D.Head(Ic) = localHead(Keys);
+    end
+end
+
+function Cat = localCat(Pos, Need, Given, SN, ZP)
+    % Catalog of stars whose apertures need the correction Need and were given Given
+    F3  = Pos(:,5);
+    Fx  = F3 .* 10.^(0.4*Need);
+    Z   = zeros(size(F3));
+    Mag = ZP - 2.5*log10([Fx, F3]) + [Given + zeros(size(Need)), Z];
+    Cat = AstroCatalog({[Pos, Fx, SN, Mag, Z, Z+1, Z+0.01, Z+ZP]}, 'ColNames', ...
+        {'X','Y','RA','Dec','FLUX_APER_3','FLUX_APER_1','FLUX_APER_2','FLUX_APER_4','FLUX_PSF','SN', ...
+         'MAG_APER_1','MAG_APER_2','MAG_APER_4','MAG_PSF','MAG_APER_3','FLAGS','PSF_CHI2DOF','MAGERR_PSF','AB_ZP'});
+end
+
+function Lim = localLimMag(Cat)
+    % [LIMMAG LIMMAGER] as the pipeline computes them
+    AI = AstroImage;
+    AI.CatData = Cat;
+    [~, R] = imProc.calib.limmag(AI);
+    Lim = [R.LimMag, R.LimMagErr];
+end
+
+function H = localHead(Keys)
+    Keys(:,3) = {''};
+    H = AstroHeader();
+    H.Data = Keys;
+end

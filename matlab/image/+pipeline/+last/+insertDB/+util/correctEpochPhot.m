@@ -1,0 +1,722 @@
+function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
+    % Correct the epoch photometry of a LAST visit written by an older pipeline version
+    %     For the insertion of archived visits into the database, and to correct
+    %     their files. It makes the epoch catalogs and the epoch image headers of a
+    %     visit what the corrected pipeline would give:
+    %     - Aperture correction (issues #1535, #1552; lv1.0.0..lv1.4.0-6):
+    %       MAG_APER_1/2/4 and MAG_PSF get the coadd's surface
+    %       d(x,y) = APC0 + APCX*xn + APCY*yn + APCXY*xn*yn with the constant fitted
+    %       on the epoch, as PhotCalibTrans.epochAperCorrConst does: on the
+    %       aperture-correction stars of the coadd of the same CROPID. The constant
+    %       goes to APC0_<tag> of the epoch header. With fewer than 10 matched stars
+    %       the coadd's constant is kept. Up to lv1.2.7-44 ("scalar") the pipeline
+    %       had applied one constant per crop, which is recovered from the catalog,
+    %       MAG_<x> - MAG_APER_3 + 2.5*log10(FLUX_<x>/FLUX_APER_3); from lv1.3.0
+    %       ("surface") the surface with the coadd's constant.
+    %     - Relative zero point of the epoch (issue #1561; lv1.0.0..lv1.4.0-19):
+    %       DeltaZP (median of MAG_epoch - MAG_ref) was added instead of subtracted.
+    %       All the calibrated magnitudes and AB_ZP change by -2*DeltaZP, the Norm
+    %       PT_1_V1 by a factor 10^(-0.8*DeltaZP).
+    %     - Zero point in the header (issue #1562; versions before its fix): PT_ZP of
+    %       the epoch was the coadd's. PT_ZP, and BACKMAG which follows from it,
+    %       change by -DeltaZP.
+    %     LIMMAG and LIMMAGER of the epoch follow MAG_PSF, as in the pipeline
+    %     (imProc.calib.limmag). Fluxes, errors and all other values do not change.
+    %     DeltaZP needs no fit: the pipeline multiplied the coadd's Norm by
+    %     10^(+-0.4*DeltaZP), so it follows from PT_1_V1 of the epoch and of the coadd.
+    %     A visit is corrected once: in a corrected visit the epochs have their own
+    %     PT_ZP, so a visit with any PT_ZP different from the coadd's is left as it is.
+    %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
+    %     are left as they are.
+    % Input  : - Visit directory, with the *_sci_proc_Cat_1.mat and
+    %            *_sci_proc_Head_1.mat files of the epochs and the coadd_Cat FITS files.
+    %          * ...,key,val,...
+    %            'Rewrite'   - If true, the corrected data replace the two epoch MAT files.
+    %                          The new files are read back and compared before that; if
+    %                          the replacement fails, the old files are put back.
+    %                          Default is false.
+    %            'RemoteUser' - User with write permission to VisitDir (the files are
+    %                          replaced with su - RemoteUser). If empty, write directly.
+    %                          Default is ''.
+    %            Data of the visit that were already read, to not read them again:
+    %            'Head'      - AstroHeader array of all the epoch image headers, ordered by
+    %                          epoch, then crop. Default is [].
+    %            'Cat'       - AstroCatalog array of the epoch catalogs, same order; only
+    %                          together with 'Head'. If 'Head' is given alone, the catalogs
+    %                          are read only if they are needed, and Cat may be returned
+    %                          empty. Default is [].
+    %            'CoaddHead' - AstroHeader array of the coadd image headers. Default is [].
+    %            'CoaddCat'  - AstroCatalog array of the coadd catalogs, same order as
+    %                          'CoaddHead'. Default is [].
+    % Output : - AstroCatalog array (1 x Ncat, ordered by epoch, then crop) of the
+    %            corrected epoch catalogs. AstroCatalog and AstroHeader are handle
+    %            classes: the objects given in 'Cat' and 'Head' change too.
+    %          - AstroHeader array of their corrected image headers.
+    %          - Structure: .Status ("corrected", "corrected before" or "not affected"),
+    %            .Rewritten (names of the replaced files), and per epoch catalog:
+    %            .DeltaZP [mag] (NaN if not known), .AperCorr, .EpochZP, .HeadZP (true
+    %            where this correction was made), .AperShift (Ncat x 4: epoch constant
+    %            minus the coadd's for A1, A2, A4, PS [mag]).
+    % Author : D. Kovaleva (Dec 2026)
+    % Example: [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(VisitDir);   % in memory only
+    %          pipeline.last.insertDB.util.correctEpochPhot(VisitDir, 'Rewrite',true);  % also the files
+
+    arguments
+        VisitDir
+        Args.Rewrite logical = false;
+        Args.RemoteUser      = '';
+        Args.Head            = [];
+        Args.Cat             = [];
+        Args.CoaddHead       = [];
+        Args.CoaddCat        = [];
+    end
+
+    Par      = parameters;
+    VisitDir = char(VisitDir);
+    if ~isempty(Args.Cat) && numel(Args.Cat) ~= numel(Args.Head)
+        error('correctEpochPhot:input', 'Cat needs Head with the same number of elements');
+    end
+    if ~isempty(dir(fullfile(VisitDir, ['*', Par.OldSuffix])))
+        error('correctEpochPhot:interrupted', ['A rewrite of %s was interrupted: its epoch catalogs and headers may not match. ', ...
+              'Rename the *%s file back to its name without this suffix, and run again'], VisitDir, Par.OldSuffix);
+    end
+
+    Cat  = reshape(Args.Cat,  1, []);
+    Head = reshape(Args.Head, 1, []);
+    if isempty(Head)
+        [Cat, Head] = readEpochs(VisitDir);
+    end
+    CoaddHead = Args.CoaddHead;
+    CoaddCat  = Args.CoaddCat;
+    if isempty(CoaddHead)
+        [CoaddCat, CoaddHead] = readCoadds(VisitDir, Par);
+    end
+
+    % which epochs are affected, from the data as the pipeline wrote them
+    Ver = arrayfun(@(H) verValue(keyValue(H, 'PIPEVER'), Par.VerWeight), Head(:));
+    In  = @(Range) Ver >= Range(1,:)*Par.VerWeight & Ver <= Range(2,:)*Par.VerWeight;
+    IsScalar  = In(Par.VerScalar);
+    IsSurface = In(Par.VerSurface);
+    WrongSign = In(Par.VerWrongSign);
+    [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, VisitDir);
+    EpochZP = arrayfun(@(H) numValue(keyValue(H, 'PT_ZP')), Head(:));
+
+    Ncat = numel(Head);
+    Info = struct('Status',"not affected", 'Rewritten',strings(1,0), 'DeltaZP',DeltaZP, 'AperCorr',false(Ncat,1), ...
+                  'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'AperShift',nan(Ncat, numel(Par.Tags)));
+    DoHead = isfinite(DeltaZP) & isfinite(EpochZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight;
+    DoZP   = isfinite(DeltaZP) & WrongSign;
+    DoAper = IsScalar | IsSurface;
+    if any(abs(EpochZP - CoaddZP) > Par.TolZP)
+        Info.Status = "corrected before";
+    elseif any(DoHead | DoZP | DoAper)
+        % the catalogs may not be read yet
+        if isempty(Cat) && (any(DoAper) || (Args.Rewrite && any(DoZP)))
+            [Cat, Head] = readEpochs(VisitDir);
+        end
+        if any(DoAper)
+            if isempty(CoaddCat)
+                [CoaddCat, CoaddHead] = readCoadds(VisitDir, Par);
+            end
+            [Info.AperCorr, Info.AperShift] = correctAperture(Cat, Head, CoaddCat, CoaddHead, IsScalar, IsSurface, Par);
+        end
+        for Ih = find(DoZP)'
+            shiftKey(Head(Ih), 'LIMMAG', -2.*DeltaZP(Ih));
+            setKey(Head(Ih), 'PT_1_V1', numValue(keyValue(Head(Ih), 'PT_1_V1')) .* 10.^(-0.8.*DeltaZP(Ih)));
+            if ~isempty(Cat)
+                shiftMagnitudes(Cat(Ih), -2.*DeltaZP(Ih), Par);
+            end
+        end
+        for Ih = find(DoHead)'
+            shiftKey(Head(Ih), 'PT_ZP',   -DeltaZP(Ih));
+            shiftKey(Head(Ih), 'BACKMAG', -DeltaZP(Ih));
+        end
+        if any(Info.AperCorr)
+            % MAG_PSF did not change by a constant: fit the limiting magnitude again
+            refitLimMag(Cat(Info.AperCorr), Head(Info.AperCorr));
+        end
+        Info.EpochZP = DoZP;
+        Info.HeadZP  = DoHead;
+        if any(Info.AperCorr | DoZP | DoHead)
+            Info.Status = "corrected";
+            if Args.Rewrite
+                Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(Info.AperCorr | DoZP), Args.RemoteUser, Par);
+            end
+        end
+    end
+end
+
+% internal functions
+
+function Par = parameters
+    % Affected versions [major minor patch commits-after-the-tag], and the values of the
+    % pipeline's aperture correction (imProc.calib.fitPhotCalibTrans AperCorr* arguments)
+    Par.VerScalar     = [1 0 0 0; 1 2 7 44];               % one constant of the aperture correction per crop
+    Par.VerSurface    = [1 3 0 0; 1 4 0 6];                % the coadd's surface and constant
+    Par.VerWrongSign  = [1 0 0 0; 1 4 0 19];               % DeltaZP added instead of subtracted
+    Par.VerWeight     = [1e9; 1e6; 1e3; 1];
+    Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]
+    Par.OldSuffix     = '.photcorr_old';                   % the old catalog file, while the files are replaced
+    Par.CoaddTemplate = 'LAST*coadd_Cat_1.fits';
+    Par.CoaddHDU      = 3;
+
+    Par.Tags          = ["A1", "A2", "A4", "PS"];
+    Par.MagCols       = ["MAG_APER_1", "MAG_APER_2", "MAG_APER_4", "MAG_PSF"];
+    Par.FluxCols      = ["FLUX_APER_1", "FLUX_APER_2", "FLUX_APER_4", "FLUX_PSF"];
+    Par.RefMag        = "MAG_APER_3";
+    Par.RefFlux       = "FLUX_APER_3";
+    Par.ZPCol         = "AB_ZP";
+    Par.SelCols       = ["RA", "Dec", "SN", "PSF_CHI2DOF", "FLAGS"];
+    Par.MinStars      = 10;
+    Par.MatchRadius   = 2;                                 % [arcsec]
+    Par.MinSN         = 30;
+    Par.MaxSN         = 1000;
+    Par.MaxCorrChi2   = 3;                                 % of chi2/(1+(SN*floor/1.086)^2)
+    Par.SysFloorRange = [0.01 0.03];                       % floor = SNCHI2 of the coadd, in this range [mag]
+    Par.BadFlags      = {'Saturated','NaN','Negative','NearEdge'};
+    Par.BitDictName   = 'BitMask.Image.Default';
+    Par.SigmaClip     = [3 3];
+    Par.MaxIter       = 3;
+end
+
+function [Cat, Head] = readEpochs(VisitDir)
+    % The epoch catalogs and headers of a visit, ordered by epoch, then crop
+    [Cat, Head] = pipeline.last.load.loadEpochCatMat(VisitDir, 'Read',"both");
+    Cat  = reshape(Cat.',  1, []);
+    Head = reshape(Head.', 1, []);
+end
+
+function [Cat, Head] = readCoadds(VisitDir, Par)
+    % The coadd catalogs of a visit and their image headers (empty if there are none)
+    List = dir(fullfile(VisitDir, Par.CoaddTemplate));
+    Cat  = [];
+    Head = [];
+    if ~isempty(List)
+        Files = fullfile(VisitDir, {List.name});
+        Cat   = AstroCatalog(Files);
+        Head  = AstroHeader(Files, Par.CoaddHDU);
+    end
+end
+
+function N = verValue(Val, Weight)
+    % PIPEVER ('<branch>:lv1.2.4' or '<branch>:lv1.4.0-6-g46e16f2b5') -> one comparable number, NaN if not readable
+    N = NaN;
+    if ischar(Val) || isstring(Val)
+        Tok = regexp(char(Val), 'v(\d+)\.(\d+)\.(\d+)(-\d+-g)?', 'tokens', 'once');
+        if ~isempty(Tok)
+            Num = [str2double(Tok(1:3)), 0];
+            if numel(Tok) > 3 && ~isempty(Tok{4})
+                Num(4) = str2double(Tok{4}(2:end-2));    % '-6-g' -> 6
+            end
+            N = Num * Weight;
+        end
+    end
+end
+
+function [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, VisitDir)
+    % DeltaZP of every epoch from its Norm and that of the coadd of its crop, and the coadd's PT_ZP.
+    % Error if the coadd of a calibrated epoch is missing: the epoch could be corrected only in part.
+    Val     = @(H, Key) reshape(arrayfun(@(X) numValue(keyValue(X, Key)), H), [], 1);
+    Ratio   = nan(numel(Head), 1);
+    CoaddZP = nan(numel(Head), 1);
+    NormE   = Val(Head, 'PT_1_V1');
+    Has     = false(numel(Head), 1);
+    if ~isempty(CoaddHead)
+        [Has, Loc]   = ismember(Val(Head, 'CROPID'), Val(CoaddHead, 'CROPID'));
+        NormC        = Val(CoaddHead, 'PT_1_V1');
+        ZPC          = Val(CoaddHead, 'PT_ZP');
+        Ratio(Has)   = NormE(Has) ./ NormC(Loc(Has));
+        CoaddZP(Has) = ZPC(Loc(Has));
+    end
+    if any(isfinite(NormE) & ~Has)
+        error('correctEpochPhot:noCoadd', 'No coadd of %d calibrated epoch catalogs in "%s"', sum(isfinite(NormE) & ~Has), VisitDir);
+    end
+    Ratio(~(Ratio > 0 & isfinite(Ratio))) = NaN;           % not calibrated
+    Sign    = 2 .* WrongSign - 1;                          % Norm ~ 10^(+0.4*DeltaZP) with the wrong sign
+    DeltaZP = Sign .* 2.5 .* log10(Ratio);
+end
+
+function shiftMagnitudes(Cat, Shift, Par)
+    % Add Shift to the calibrated magnitudes and to AB_ZP
+    Cols = find(ismember(string(Cat.ColNames), [Par.MagCols, Par.RefMag, Par.ZPCol]));
+    if ~isempty(Cols) && ~isempty(Cat.Catalog)
+        Cat.Catalog = setColumns(Cat.Catalog, Cols, columns(Cat.Catalog, Cols) + Shift);
+    end
+end
+
+function refitLimMag(Cat, Head)
+    % LIMMAG and LIMMAGER of epochs, as the pipeline computes them from the catalogs
+    AI = AstroImage(size(Cat));
+    for Ia = 1:numel(AI)
+        AI(Ia).CatData    = Cat(Ia);
+        AI(Ia).HeaderData = Head(Ia);
+    end
+    imProc.calib.limmag(AI);                               % writes into the header objects
+end
+
+function [Done, ShiftOut] = correctAperture(Cat, Head, CoaddCat, CoaddHead, IsScalar, IsSurface, Par)
+    % Aperture correction of the epoch catalogs and APC0_<tag> of their headers (#1535, #1552).
+    % All the catalogs are stacked and treated in one vectorized pass. Done: the
+    % catalogs that were corrected; ShiftOut: epoch constant minus the coadd's.
+    Ncat = numel(Cat);
+    Ntag = numel(Par.Tags);
+    Done     = false(Ncat, 1);
+    ShiftOut = nan(Ncat, Ntag);
+
+    % stack the needed columns of all the catalogs that have them: one row per source
+    Nc     = 4;                                            % columns before the magnitudes
+    Needed = ["X", "Y", Par.RefMag, Par.RefFlux, Par.MagCols, Par.FluxCols, Par.SelCols];
+    Ind  = zeros(Ncat, numel(Needed));
+    Nrow = zeros(Ncat, 1);
+    Part = cell(Ncat, 1);
+    PrevNames = NaN;                                       % no catalog has these column names
+    for Ic = find(IsScalar | IsSurface)'
+        if ~isequal(Cat(Ic).ColNames, PrevNames)          % the catalogs of a visit usually share their columns
+            PrevNames = Cat(Ic).ColNames;
+            [Found, Loc] = ismember(Needed, string(PrevNames));
+        end
+        if all(Found)
+            Ind(Ic,:) = Loc;
+            Nrow(Ic)  = size(Cat(Ic).Catalog, 1);
+            Part{Ic}  = double(columns(Cat(Ic).Catalog, Loc));
+        end
+    end
+    HasCols = all(Ind > 0, 2);
+    if ~any(Nrow > 0)
+        return
+    end
+    A  = vertcat(Part{:});
+    G  = repelem((1:Ncat)', Nrow);                         % catalog of every row
+    X  = A(:,1);  Y = A(:,2);  M3 = A(:,3);  F3 = A(:,4);
+
+    % header values of every catalog: CCDSEC and the 4 coefficients of every tag
+    Sec  = nan(Ncat, 4);
+    Coef = nan(Ncat, 4, Ntag);
+    Keys = ["APC0_"; "APCX_"; "APCY_"; "APCXY_"];
+    KeyNames = [reshape(Keys(:) + Par.Tags, 1, []), "CCDSEC"];   % APC0_A1 APCX_A1 ... APCXY_PS CCDSEC
+    KeyCell = cellstr(KeyNames);
+    LocC0 = zeros(Ncat, Ntag);                             % row of APC0_<tag> in every header
+    for Ic = find(Nrow > 0)'
+        % exact keyword names straight from the header cells (getVal's synonym search is slow)
+        Names = Head(Ic).Data(:,1);
+        Names(~cellfun('isclass', Names, 'char')) = {''};
+        [Found, Loc] = ismember(KeyCell, Names);
+        Val = nan(1, numel(KeyNames) - 1);
+        for Ik = find(Found(1:end-1))
+            Val(Ik) = numValue(Head(Ic).Data{Loc(Ik), 2});
+        end
+        Coef(Ic, :, :) = reshape(Val, 1, 4, Ntag);
+        LocC0(Ic, :)  = Loc(1:4:end-1);
+        if Found(end)
+            Sec(Ic, :) = secValue(Head(Ic).Data{Loc(end), 2});
+        end
+    end
+    % normalized positions, as PhotCalibTrans.evalAperPos / imUtil.calib.fitPositionalDiff
+    Xn = (X - 0.5 .* (Sec(G,2) + Sec(G,1))) ./ (0.5 .* (Sec(G,2) - Sec(G,1)));
+    Yn = (Y - 0.5 .* (Sec(G,4) + Sec(G,3))) ./ (0.5 .* (Sec(G,4) - Sec(G,3)));
+    D  = zeros(numel(G), Ntag);                            % the header surface of every row and tag
+    for It = 1:Ntag
+        P = Coef(:,:,It);
+        D(:,It) = P(G,1) + P(G,2).*Xn + P(G,3).*Yn + P(G,4).*Xn.*Yn;
+    end
+
+    % epoch constants: Shift = epoch constant - coadd constant (0 = keep the coadd's)
+    Shift = zeros(Ncat, Ntag);
+    if ~isempty(CoaddCat)
+        Shift = epochShifts(A, G, D, Coef, Nrow, Needed, Head, CoaddCat, CoaddHead, Par);
+    end
+    DoTag = false(Ncat, Ntag);                             % the corrected catalogs and tags
+    for It = 1:Ntag
+        P  = Coef(:,:,It);
+        HasSurf = all(isfinite(P), 2) & all(isfinite(Sec), 2);
+        Mx = A(:, Nc + It);
+        Fx = A(:, Nc + Ntag + It);
+        % "scalar": the applied constant, the same in every row of a catalog
+        R   = Mx - M3 + 2.5 .* log10(Fx ./ F3);
+        Use = IsScalar(G) & Fx > 0 & F3 > 0 & isfinite(R);
+        Iu  = find(Use);
+        [Gf, If] = unique(G(Iu), 'first');                % first finite row of every catalog (rows are grouped by catalog)
+        Applied = nan(Ncat, 1);
+        Applied(Gf) = R(Iu(If));
+        Do = HasCols & HasSurf & ((IsScalar & isfinite(Applied)) | IsSurface);
+        DoTag(:, It) = Do;
+        Rows = Do(G) & IsScalar(G);
+        A(Rows, Nc + It) = Mx(Rows) - Applied(G(Rows)) + D(Rows, It) + Shift(G(Rows), It);
+        Rows = Do(G) & IsSurface(G);
+        A(Rows, Nc + It) = Mx(Rows) + Shift(G(Rows), It);
+    end
+
+    % write the corrected magnitude columns and the epoch constants back, catalog by catalog
+    Done = any(DoTag, 2);
+    ShiftOut(DoTag) = Shift(DoTag);
+    Last = cumsum(Nrow);
+    for Ic = find(Done)'
+        Its  = find(DoTag(Ic, :));
+        Rows = Last(Ic) - Nrow(Ic) + (1:Nrow(Ic));
+        Cat(Ic).Catalog = setColumns(Cat(Ic).Catalog, Ind(Ic, Nc + Its), A(Rows, Nc + Its));
+        Its  = Its(Shift(Ic, Its) ~= 0);
+        if ~isempty(Its)
+            Data = Head(Ic).Data;
+            Data(LocC0(Ic, Its), 2) = num2cell(reshape(Coef(Ic, 1, Its), 1, []) + Shift(Ic, Its));
+            Head(Ic).Data = Data;
+        end
+    end
+end
+
+function Shift = epochShifts(A, G, D, Coef, Nrow, Needed, Head, CoaddCat, CoaddHead, Par)
+    % Epoch constant minus the coadd's, per catalog and tag (0 where not fitted),
+    % as PhotCalibTrans.epochAperCorrConst. All the epochs of the visit at once:
+    % the match is a sorted-key search (no N_coadd x N_epoch distance matrices)
+    % and the clipped means are computed for all epochs and tags together.
+    Ncat   = numel(Nrow);
+    Ntag   = numel(Par.Tags);
+    Nc     = 4;
+    Shift  = zeros(Ncat, Ntag);
+    Nstars = zeros(Ncat, 1);
+    Col    = @(Name) find(Needed == string(Name), 1);
+    BadMask = badMask(Par);
+
+    % the coadd catalogs: the aperture-correction stars of every crop
+    Ncoadd  = min(numel(CoaddCat), numel(CoaddHead));
+    CropC   = nan(Ncoadd, 1);
+    Floor   = nan(Ncoadd, 1);
+    CosD    = nan(Ncoadd, 1);
+    Star    = cell(Ncoadd, 1);                             % [RA Dec] of the selected stars
+    for Ik = 1:Ncoadd
+        CropC(Ik) = numValue(keyValue(CoaddHead(Ik), 'CROPID'));
+        Floor(Ik) = min(max(numValue(keyValue(CoaddHead(Ik), 'SNCHI2')), Par.SysFloorRange(1)), Par.SysFloorRange(2));
+        if isnan(Floor(Ik))
+            Floor(Ik) = Par.SysFloorRange(1);
+        end
+        Star{Ik} = zeros(0, 2);
+        [Found, Loc] = ismember(Par.SelCols, string(CoaddCat(Ik).ColNames));
+        if all(Found) && ~isempty(CoaddCat(Ik).Catalog)
+            V   = double(columns(CoaddCat(Ik).Catalog, Loc));
+            Sel = starMask(V(:,3), V(:,4), V(:,5), Floor(Ik), BadMask, Par);
+            Star{Ik} = V(Sel, 1:2);
+            CosD(Ik) = cosd(median(V(Sel, 2)));
+        end
+    end
+    Nsel = cellfun(@(S) size(S, 1), Star);
+
+    % the coadd of every epoch (same CROPID)
+    Icoadd = zeros(Ncat, 1);
+    for Ic = find(Nrow > 0)'
+        Ik = find(CropC == numValue(keyValue(Head(Ic), 'CROPID')), 1);
+        if ~isempty(Ik)
+            Icoadd(Ic) = Ik;
+        end
+    end
+
+    % the epoch sources passing the same selection (with the floor of their coadd)
+    HasCoadd = Icoadd(G) > 0;
+    FloorRow = nan(numel(G), 1);
+    FloorRow(HasCoadd) = Floor(Icoadd(G(HasCoadd)));
+    RA  = A(:, Col("RA"));
+    Dec = A(:, Col("Dec"));
+    Sel = HasCoadd & isfinite(RA) & isfinite(Dec) & ...
+          starMask(A(:, Col("SN")), A(:, Col("PSF_CHI2DOF")), A(:, Col("FLAGS")), FloorRow, BadMask, Par);
+    % an epoch with fewer selected sources, or a coadd with fewer stars, than MinStars is not fitted
+    NselEp = accumarray(G(Sel), 1, [Ncat 1]);
+    Ok     = Icoadd > 0 & NselEp >= Par.MinStars;
+    Ok(Ok) = Nsel(Icoadd(Ok)) >= Par.MinStars;
+    Rows   = find(Sel & Ok(G));
+    if isempty(Rows)
+        return
+    end
+
+    % match: for every coadd star, the nearest selected source of every epoch of its
+    % crop, kept within MatchRadius. Candidates come from a search on the key
+    % crop*1000 + Dec (sorted), within +-MatchRadius in Dec.
+    R    = Par.MatchRadius / 3600;
+    Ks   = repelem((1:Ncoadd)', Nsel);
+    S    = vertcat(Star{:});
+    [KeyS, Is] = sort(Ks .* 1000 + S(:,2));
+    Ks   = Ks(Is);  S = S(Is, :);
+    Ke   = Icoadd(G(Rows));
+    KeyE = Ke .* 1000 + Dec(Rows);
+    Band = R .* (1 + 1e-6);
+    Lo   = countLE(KeyS, KeyE - Band) + 1;               % first candidate
+    Hi   = countLE(KeyS, KeyE + Band);                   % last candidate
+    Ncand = max(Hi - Lo + 1, 0);
+    Ie   = repelem((1:numel(Rows))', Ncand);              % index into Rows
+    Js   = repelem(Lo, Ncand) + (1:sum(Ncand))' - repelem(cumsum(Ncand) - Ncand, Ncand) - 1;  % index into S
+    Dra  = mod(RA(Rows(Ie)) - S(Js,1) + 180, 360) - 180;
+    D2   = (Dra .* CosD(Ks(Js))).^2 + (Dec(Rows(Ie)) - S(Js,2)).^2;
+    In   = D2 <= R^2 & Ks(Js) == Ke(Ie);
+    % nearest per (coadd star, epoch): the smallest distance, then the first row (as min)
+    P    = sortrows([Js(In), G(Rows(Ie(In))), D2(In), Rows(Ie(In))]);
+    First = [true; any(diff(P(:, 1:2), 1, 1) ~= 0, 2)];
+    Use  = unique(P(First, 4));
+    Nstars(:) = accumarray(G(Use), 1, [Ncat 1]);
+    Nstars(~Ok) = 0;
+    Use  = Use(Nstars(G(Use)) >= Par.MinStars);
+    if isempty(Use)
+        return
+    end
+
+    % the correction each matched star needs, minus the surface without its constant,
+    % averaged with the clipping of the coadd fit, per epoch and tag
+    Gu  = repmat(G(Use), Ntag, 1);
+    Tu  = repelem((1:Ntag)', numel(Use));
+    Ratio = A(Use, Nc + Ntag + (1:Ntag)) ./ A(Use, 4);
+    Ratio(~(Ratio > 0)) = NaN;
+    V   = 2.5 .* log10(Ratio) - (D(Use, :) - reshape(Coef(G(Use), 1, :), numel(Use), Ntag));
+    V   = V(:);
+    Grp = sub2ind([Ncat Ntag], Gu, Tu);
+    Fin = isfinite(V);
+    Nfin = accumarray(Grp(Fin), 1, [Ncat*Ntag 1]);
+    C0  = reshape(Coef(:, 1, :), Ncat, Ntag);
+    Fit = Nfin(:) >= Par.MinStars & isfinite(C0(:));
+    K   = Fin & Fit(Grp);
+    M   = groupClippedMean(Grp(K), V(K), Ncat*Ntag, Par.SigmaClip, Par.MaxIter);
+    Shift(Fit) = M(Fit) - C0(Fit);
+end
+
+function N = countLE(Sorted, X)
+    % Number of elements of the sorted vector Sorted that are <= X, for every X
+    % (one merge sort; equal values of Sorted are allowed)
+    Ns = numel(Sorted);
+    [~, O] = sortrows([Sorted(:) zeros(Ns, 1); X(:) ones(numel(X), 1)]);   % at a tie Sorted comes first
+    IsS = O <= Ns;
+    C   = cumsum(IsS);
+    N   = zeros(numel(X), 1);
+    N(O(~IsS) - Ns) = C(~IsS);
+end
+
+function M = groupClippedMean(Grp, V, Ng, SigmaClip, MaxIter)
+    % Constant fitted by imUtil.calib.fitPositionalDiff (Model {1}, unit errors) for
+    % every group: the mean, clipped around the median of the residuals by
+    % 1.4826*MAD (std if the MAD is 0), MaxIter means at most; a group stops when
+    % the clipping changes nothing or would leave no value.
+    M      = nan(Ng, 1);
+    Use    = true(size(V));
+    Active = true(Ng, 1);
+    for Iter = 1:MaxIter
+        U = Use & Active(Grp);
+        Mi = accumarray(Grp(U), V(U), [Ng 1]) ./ accumarray(Grp(U), 1, [Ng 1]);
+        M(Active) = Mi(Active);
+        if Iter < MaxIter && any(Active)
+            Res = V - M(Grp);
+            Med = groupMedian(Grp(U), Res(U), Ng);
+            Sig = 1.4826 .* groupMedian(Grp(U), abs(Res(U) - Med(Grp(U))), Ng);
+            NoSig = ~(Sig > 0);
+            if any(NoSig)
+                Std = groupStd(Grp(U), Res(U), Ng);
+                Sig(NoSig) = Std(NoSig);
+            end
+            New = U & Res >= Med(Grp) - SigmaClip(1).*Sig(Grp) & Res <= Med(Grp) + SigmaClip(2).*Sig(Grp);
+            Nnew    = accumarray(Grp(New), 1, [Ng 1]);
+            Changed = accumarray(Grp(New ~= U & Active(Grp)), 1, [Ng 1]) > 0;
+            Active  = Active & Sig > 0 & Nnew > 0 & Changed;
+            Use(Active(Grp)) = New(Active(Grp));
+        else
+            Active(:) = false;
+        end
+    end
+end
+
+function Med = groupMedian(Grp, X, Ng)
+    % Median of X in every group (NaN for an empty group)
+    Med = nan(Ng, 1);
+    if isempty(X)
+        return
+    end
+    [~, O] = sortrows([Grp(:) X(:)]);
+    Xs  = X(O);
+    N   = accumarray(Grp(:), 1, [Ng 1]);
+    Off = cumsum(N) - N;
+    Has = N > 0;
+    I1  = Off(Has) + floor((N(Has) + 1) ./ 2);
+    I2  = Off(Has) + floor(N(Has) ./ 2) + 1;
+    Med(Has) = 0.5 .* (Xs(I1) + Xs(min(I2, Off(Has) + N(Has))));
+    Odd = Has & mod(N, 2) == 1;
+    Med(Odd) = Xs(Off(Odd) + (N(Odd) + 1) ./ 2);
+end
+
+function Std = groupStd(Grp, X, Ng)
+    % Standard deviation (N-1) of X in every group
+    N   = accumarray(Grp(:), 1, [Ng 1]);
+    Mu  = accumarray(Grp(:), X(:), [Ng 1]) ./ N;
+    Std = sqrt(accumarray(Grp(:), (X(:) - Mu(Grp(:))).^2, [Ng 1]) ./ (N - 1));
+end
+
+function Mask = starMask(SN, Chi2, Flags, Floor, BadMask, Par)
+    % The aperture-correction selection of PhotCalibTrans.aperCorrStarMask
+    Flags(isnan(Flags)) = 0;
+    Mask = SN > Par.MinSN & SN < Par.MaxSN & ...
+           Chi2 ./ (1 + (SN .* Floor ./ 1.086).^2) < Par.MaxCorrChi2 & ...
+           bitand(uint32(Flags), BadMask) == 0;
+end
+
+function BadMask = badMask(Par)
+    % Bit mask of the bad flags
+    BD      = BitDictionary(Par.BitDictName);
+    BadInd  = double(BD.name2bit(Par.BadFlags));
+    BadMask = uint32(sum(2.^BadInd(isfinite(BadInd))));
+end
+
+function Files = rewriteFiles(VisitDir, Cat, Head, DoCat, RemoteUser, Par)
+    % Replace the epoch MAT files of a visit by the corrected data; returns the names of the files.
+    % The new files are written to a local directory, read back and compared, copied
+    % next to the old ones, and only then take their names. The old catalog file is
+    % kept under another name until both files are in place.
+    Ncrop = numel(unique(arrayfun(@(H) numValue(keyValue(H, 'CROPID')), Head)));
+    if mod(numel(Head), Ncrop) ~= 0
+        error('correctEpochPhot:grid', 'The epoch catalogs of %s do not form an epoch x crop grid', VisitDir);
+    end
+    Grid = @(A) reshape(A, Ncrop, []).';                   % epoch x crop, as in the files
+
+    Tmp = tempname;
+    mkdir(Tmp);
+    Clean = onCleanup(@() rmdir(Tmp, 's'));
+
+    Files = oneFile(VisitDir, '*_sci_proc_Head_1.mat');
+    saveLike(fullfile(Tmp, 'Head.mat'), Files, 'ProcHead', Grid(Head));
+    New   = string(fullfile(Tmp, 'Head.mat'));
+    if DoCat
+        Files(2) = oneFile(VisitDir, '*_sci_proc_Cat_1.mat');
+        saveLike(fullfile(Tmp, 'Cat.mat'), Files(2), 'ProcCat', Grid(Cat));
+        New(2)   = fullfile(Tmp, 'Cat.mat');
+    end
+
+    Copy = strings(1, numel(Files));
+    for If = 1:numel(Files)
+        Copy(If) = sprintf('cp ''%s'' ''%s.photcorr_new'' && cmp -s ''%s'' ''%s.photcorr_new''', New(If), Files(If), New(If), Files(If));
+    end
+    runShell(sprintf('{ %s; } || { rm -f %s; exit 1; }', strjoin(Copy, ' && '), strjoin(compose("'%s.photcorr_new'", Files(:)), ' ')), RemoteUser);
+    Move = compose("mv -f '%s.photcorr_new' '%s'", Files(:), Files(:));
+    if DoCat
+        Old = Files(2) + Par.OldSuffix;
+        Cmd = sprintf('{ ln ''%s'' ''%s'' && %s && %s || { mv -f ''%s'' ''%s''; exit 1; }; } && rm -f ''%s''', ...
+                      Files(2), Old, Move(2), Move(1), Old, Files(2), Old);
+    else
+        Cmd = Move(1);
+    end
+    runShell(Cmd, RemoteUser);
+end
+
+function File = oneFile(VisitDir, Template)
+    % Full name of the single file that matches a template
+    List = dir(fullfile(VisitDir, Template));
+    if ~isscalar(List)
+        error('correctEpochPhot:file', 'Found %d files %s in %s', numel(List), Template, VisitDir);
+    end
+    File = string(fullfile(List.folder, List.name));
+end
+
+function saveLike(File, OldFile, VarName, Obj)
+    % Save catalogs or headers as variable VarName, in the form they have in OldFile, and check the file
+    Old = whos('-file', OldFile, VarName);
+    S.(VarName) = Obj;
+    if strcmp(VarName, 'ProcCat') && strcmp(Old.class, 'struct')
+        S.(VarName) = reshape(struct('Catalog',{Obj.Catalog}, 'ColNames',{Obj.ColNames}, 'ColUnits',{Obj.ColUnits}), size(Obj));
+    elseif strcmp(VarName, 'ProcHead') && strcmp(Old.class, 'cell')
+        S.(VarName) = reshape({Obj.Data}, size(Obj));
+    end
+    save(File, '-struct', 'S', '-v7');
+
+    WarnState = warning('off', 'MATLAB:load:classNotFound');
+    Restore   = onCleanup(@() warning(WarnState));
+    Back = load(File, VarName);
+    Same = isequal(size(Back.(VarName)), size(Obj));
+    if Same
+        for Io = 1:numel(Obj)
+            Same = Same && isequaln(content(Back.(VarName), Io), content(S.(VarName), Io));
+        end
+    end
+    if ~Same
+        error('correctEpochPhot:verify', 'The new file for %s does not read back as written; the old file is not changed', OldFile);
+    end
+end
+
+function C = content(A, I)
+    % Data of one element of a ProcCat or ProcHead variable, in any of its forms
+    if iscell(A)
+        C = A(I);
+    elseif isa(A, 'AstroHeader')
+        C = {A(I).Data};
+    else
+        C = {A(I).Catalog, A(I).ColNames};
+    end
+end
+
+function runShell(Cmd, RemoteUser)
+    % Run a shell command, as RemoteUser if given; error if it fails
+    if ~isempty(char(RemoteUser))
+        Cmd = sprintf('su - %s -c "%s"', RemoteUser, Cmd);
+    end
+    [Status, Out] = system(char(Cmd));
+    if Status ~= 0
+        error('correctEpochPhot:write', 'Replacing the epoch files failed, the old files are kept: %s', strtrim(Out));
+    end
+end
+
+function V = columns(Data, Ind)
+    % Columns of a numeric or table catalog, as a numeric matrix
+    if istable(Data)
+        V = table2array(Data(:, Ind));
+    else
+        V = Data(:, Ind);
+    end
+end
+
+function Data = setColumns(Data, Ind, V)
+    % Replace columns of a numeric or table catalog, keeping their classes
+    if istable(Data)
+        for K = 1:numel(Ind)
+            Data{:, Ind(K)} = cast(V(:, K), 'like', Data{:, Ind(K)});
+        end
+    else
+        Data(:, Ind) = cast(V, 'like', Data);
+    end
+end
+
+function Val = keyValue(H, Key)
+    % Raw value of a header keyword, by its exact name ([] if missing)
+    I = find(strcmp(H.Data(:,1), Key), 1);
+    if isempty(I)
+        Val = [];
+    else
+        Val = H.Data{I,2};
+    end
+end
+
+function setKey(H, Key, Val)
+    % Replace the value of an existing header keyword
+    I = find(strcmp(H.Data(:,1), Key), 1);
+    if ~isempty(I)
+        H.Data{I,2} = Val;
+    end
+end
+
+function shiftKey(H, Key, Shift)
+    % Add Shift to the value of a header keyword, if it has a finite one
+    Val = numValue(keyValue(H, Key));
+    if isfinite(Val)
+        setKey(H, Key, Val + Shift);
+    end
+end
+
+function V = numValue(Val)
+    % Header value -> double (NaN if blank or not a number)
+    V = NaN;
+    if (isnumeric(Val) || islogical(Val)) && ~isempty(Val)
+        V = double(Val(1));
+    elseif ischar(Val) || (isstring(Val) && isscalar(Val))
+        V = str2double(Val);
+    end
+end
+
+function Sec = secValue(Val)
+    % CCDSEC header value ('[x1:x2,y1:y2]', '[x1 x2 y1 y2]' or numeric) -> [x1 x2 y1 y2], NaN if not readable
+    Sec = nan(1, 4);
+    if isnumeric(Val)
+        V = double(Val(:).');
+    else
+        V = str2double(regexp(char(Val), '[-+]?\d+\.?\d*', 'match'));
+    end
+    if numel(V) >= 4
+        Sec = V(1:4);
+    end
+end
