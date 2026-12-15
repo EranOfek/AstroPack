@@ -29,6 +29,7 @@ classdef AstroTracklet < Base
         Dec  % Dec, populated given astrometry, from X,Y, by AstroImage.addSkyCOO
         SliceFlux  % slice integrated flux
         Mag % converted to mag once speed and FWHM are determined
+        Tbounds % minimun and maximum time for the slice
         TransverseSigma % sigma of the slice gaussian fit
         Hmean  % sagitta of the maximum, per slice
         Acceptable=false(0,0)  % true if the slice fit is deemed reliable

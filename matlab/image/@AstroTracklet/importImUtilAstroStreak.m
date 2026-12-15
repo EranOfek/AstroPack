@@ -52,6 +52,11 @@ function A=importImUtilAstroStreak(~,imUtilA)
             A(k).TransverseSigma = imUtilA(i).Curve(j).TransverseSigma;
             A(k).Hmean = imUtilA(i).Curve(j).Hmean;
             A(k).Acceptable = imUtilA(i).Curve(j).Acceptable;
+            % set time bounds as broad as the exposure window of the image,
+            %  to start with. If later on extent, speed and direction are
+            %  computed, they will be updated
+            A(k).Tbounds=[imUtil.image.rollingShutterTime(A(k).JD(1),A(k).Y+A(k).Yoffset);...
+                imUtil.image.rollingShutterTime(A(k).JD(2),A(k).Y+A(k).Yoffset)];
         end
     end
 end
