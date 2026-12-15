@@ -8023,6 +8023,7 @@ classdef PhotCalibTrans < Component
                     TemplateKeys = TemplateHeader.Data;
                     NormRowIdx = find(strcmp(TemplateKeys(:, 1), 'PT_1_V1'), 1, 'last');
                     ZPRowIdx   = find(strcmp(TemplateKeys(:, 1), 'PT_ZP'), 1, 'last');
+                    FNormRowIdx = find(strcmp(TemplateKeys(:, 1), 'PT_FNORM'), 1, 'last');
                 end
 
                 % Expensive scalar ZP_base (transmission integral) once per crop
@@ -8050,10 +8051,10 @@ classdef PhotCalibTrans < Component
 
                 for Ie = 1:Nepoch
                     dZP = DeltaZP(Ie, Ic);
-                    NormNew = NormOrig;
-                    if isfinite(dZP)
-                        NormNew = NormOrig * 10^(-dZP / 2.5);   % a fainter epoch (dZP > 0) has a lower transmission
-                    end
+                    % A fainter epoch (dZP > 0) has a lower transmission. An
+                    % epoch without dZP is not calibrated: its Norm is NaN
+                    % (issue #1565).
+                    NormNew = NormOrig * 10^(-dZP / 2.5);
                     NormPerEpoch(Ie, Ic) = NormNew;
 
                     AIie = EpochAIs(Ie, Ic);
@@ -8133,7 +8134,9 @@ classdef PhotCalibTrans < Component
                                     % (dF/F per LAST source extractor).
                                     MagErr = nan(Nrows, 1);
                                     ValidFlux = Flux_col > 0 & isfinite(Flux_col) & isfinite(FluxErr);
-                                    MagErr(ValidFlux) = 1.086 .* FluxErr(ValidFlux);
+                                    if isfinite(dZP)   % no error without a magnitude
+                                        MagErr(ValidFlux) = 1.086 .* FluxErr(ValidFlux);
+                                    end
                                     CatObj = CatObj.insertCol(MagErr, Inf, MagErrCol, {}, 'OmitValidation', true);
                                 elseif strcmp(FluxColNames{I}, 'FLUX_PSF')
                                     SnIdx = find(strcmp(AllColNames, 'SN'), 1);
@@ -8142,7 +8145,9 @@ classdef PhotCalibTrans < Component
                                         SN = CatObj.Catalog(:, SnIdx);
                                         MagErr = nan(Nrows, 1);
                                         ValidSN = isfinite(SN) & SN > 0;
-                                        MagErr(ValidSN) = 1.086 ./ SN(ValidSN);
+                                        if isfinite(dZP)
+                                            MagErr(ValidSN) = 1.086 ./ SN(ValidSN);
+                                        end
                                         CatObj = CatObj.insertCol(MagErr, Inf, MagErrCol, {}, 'OmitValidation', true);
                                     end
                                 end
@@ -8183,6 +8188,10 @@ classdef PhotCalibTrans < Component
                         EpochTemplate = TemplateKeys;
                         if ~isempty(NormRowIdx)
                             EpochTemplate{NormRowIdx, 2} = NormNew;
+                        end
+                        % PT_FNORM = Norm / collecting area, so it follows the epoch's Norm (issue #1565)
+                        if ~isempty(FNormRowIdx)
+                            EpochTemplate{FNormRowIdx, 2} = TemplateKeys{FNormRowIdx, 2} * NormNew / NormOrig;
                         end
                         % PT_ZP = the epoch's own zero point (issue #1562): the
                         % coadd's PhotZP (1 count in the full exposure) shifted by

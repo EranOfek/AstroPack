@@ -1,6 +1,6 @@
 function tests = test_PhotCalibTrans_epochZPSign
     % Unit tests for the relative epoch zero point in
-    % PhotCalibTrans.applyPhotCalibShifts (issues #1561, #1562). DeltaZP has the zp_meddiff
+    % PhotCalibTrans.applyPhotCalibShifts (issues #1561, #1562, #1565). DeltaZP has the zp_meddiff
     % convention: the median over the stars of MAG_epoch - MAG_ref, positive
     % when the epoch is fainter. Applying it must remove the epoch-to-epoch
     % change, so the same stars get the same magnitudes in every epoch.
@@ -92,7 +92,50 @@ function testHeaderZeroPointPerEpoch(TestCase)
     verifyEqual(TestCase, Back(1:2), ZP(1:2) - 2.5*log10(200/1.25^2), 'AbsTol', 1e-12);
 end
 
+function testEpochWithoutDeltaZP(TestCase)
+    % An epoch without DeltaZP is not calibrated: no magnitudes, no
+    % magnitude errors, no Norm or throughput. The other epochs are not affected.
+    DZ = TestCase.TestData.DZ;
+    PC = localFittedPC();
+    AI = localEpochs([1, 10^(-0.4*DZ), 1]);
+    [Out, Norm] = PC.applyPhotCalibShifts(AI, 'DeltaZP', [0; DZ; NaN], 'Verbose', false);
+    ErrCols = {'MAGERR_AB_APER_1', 'MAGERR_AB_APER_3', 'MAGERR_AB_PSF'};
+    MagCols = {'MAG_AB_APER_1', 'MAG_AB_APER_3', 'MAG_AB_PSF', 'AB_ZP'};
+    Bad     = Out(3).CatData.getCol([MagCols, ErrCols]);
+    verifyTrue(TestCase, all(isnan(Bad(:))), 'The epoch without DeltaZP has calibrated columns.');
+    for Key = {'PT_1_V1', 'PT_FNORM', 'PT_ZP'}
+        Val = arrayfun(@(A) A.HeaderData.getVal(Key{1}), Out);
+        verifyEqual(TestCase, isfinite(Val(:)), [true; true; false], Key{1});
+    end
+    verifyEqual(TestCase, isfinite(Norm), [true; true; false]);
+    Good = Out(2).CatData.getCol(ErrCols);
+    verifyEqual(TestCase, Good, 0.01086*ones(size(Good)), 'AbsTol', 1e-12);
+    verifyEqual(TestCase, Out(3).CatData.ColNames, Out(1).CatData.ColNames);
+    verifyEqual(TestCase, Out(3).HeaderData.Data(:,1), Out(1).HeaderData.Data(:,1));
+end
+
+function testThroughputFollowsNorm(TestCase)
+    % PT_FNORM is Norm / collecting area in each epoch, as in the coadd.
+    DZ  = TestCase.TestData.DZ;
+    PC  = localFittedPC();
+    Out = PC.applyPhotCalibShifts(localEpochs([1, 10^(-0.4*DZ)]), 'DeltaZP', [0; DZ], 'Verbose', false);
+    Norm  = arrayfun(@(A) A.HeaderData.getVal('PT_1_V1'),  Out);
+    FNorm = arrayfun(@(A) A.HeaderData.getVal('PT_FNORM'), Out);
+    verifyEqual(TestCase, FNorm, Norm / PhotCalibTrans.CollectingAreaLAST, 'RelTol', 1e-12);
+    verifyEqual(TestCase, FNorm(2)/FNorm(1), 10^(-0.4*DZ), 'RelTol', 1e-12);
+end
+
 %% Local functions
+
+function AI = localEpochs(Scale)
+    % Epoch images (catalog and header) of the same stars, fluxes multiplied by Scale.
+    AI = AstroImage([numel(Scale) 1]);
+    for Ie = 1:numel(Scale)
+        AI(Ie).CatData    = localExposureCat(Scale(Ie));
+        AI(Ie).HeaderData = AstroHeader();
+        AI(Ie).HeaderData.Data = {'EXPTIME', 20, ''};
+    end
+end
 
 function PC = localFittedPC()
     % A calibration with the structure calibrate builds (DefaultLASTFunList,
