@@ -189,6 +189,7 @@ function [Result] = insertArchiveKnownAsteroids2DB(RootDir, Args)
                 R.Time.ReadCoadd = toc(T0);
                 T0 = tic;
                 TA = catalog2columns(Cat, Spec);
+                TA = pipeline.last.insertDB.util.wrapRaUpix(TA);   % for old visits, issue #1564
                 TA.id_coadd = IDC(Ind);
                 TA.jd       = JDC(Ind);
                 TA.ingestion_time_jd(:) = posixtime(datetime('now', 'TimeZone','UTC'))./86400 + 2440587.5;

@@ -255,6 +255,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
             if NeedVisit
                 T0 = tic;
                 TV = pipeline.last.insertDB.util.headers2columns(HC, SpecVisit);
+                TV = pipeline.last.insertDB.util.wrapRaUpix(TV);   % for old visits, issue #1564
                 TV.ingestion_time_jd(:) = JDnow;
                 R.Time.ConvertVisit = toc(T0);
                 R.Nvisit = numel(HC);
@@ -277,6 +278,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
                 end
                 T0 = tic;
                 TP = pipeline.last.insertDB.util.headers2columns(HP, SpecProc);
+                TP = pipeline.last.insertDB.util.wrapRaUpix(TP);
                 TP.ingestion_time_jd(:) = JDnow;
                 TP.id_coadd = matchCoaddID(HP, HC);
                 R.Time.ConvertProc = toc(T0);

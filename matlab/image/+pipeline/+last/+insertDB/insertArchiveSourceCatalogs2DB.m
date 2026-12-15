@@ -750,6 +750,7 @@ function [T, Missing] = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, 
     Used    = Nrow > 0;
     Missing = struct('Columns',reshape(Spec.Keyword(IsCat(Nabsent > 0)), [], 1), 'Ncat',Nabsent(Nabsent > 0), ...
                      'NoId',sum(ID(Used) == 0), 'NoJd',sum(isnan(JD(Used))));
+    T = pipeline.last.insertDB.util.wrapRaUpix(T);   % for old visits, issue #1564
     if isfield(T, IdCol)
         T.(IdCol) = repelem(ID, Nrow);
     end
