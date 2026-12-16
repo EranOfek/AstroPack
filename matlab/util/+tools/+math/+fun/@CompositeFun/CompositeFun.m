@@ -2917,8 +2917,9 @@ classdef CompositeFun < handle
                 %   'wmean'  - weighted mean of the base residuals (least
                 %              squares; the historical behaviour)
                 %   'median' - unweighted median, robust to a bad calibrator
-                %              and needing no clipping; used by the Norm-only
-                %              fallback when the pool is below MinCalibrators.
+                %              and needing no clipping; optional in the
+                %              Norm-only fallback (FallbackNormEstimator of
+                %              PhotCalibTrans.calibrate).
                 Args.NormEstimator char {mustBeMember(Args.NormEstimator, {'wmean','median'})} = 'wmean'
                 Args.OptimOptions = []
                 Args.OptimizationSequence = []  % Multi-stage optimization sequence
@@ -4139,7 +4140,7 @@ classdef CompositeFun < handle
                                 % Analytical solution for the pure scale parameter.
                                 % 'wmean' (default) is the weighted mean, the
                                 % least-squares answer. 'median' is the robust
-                                % one, used by the Norm-only fallback: when the
+                                % one, optional in the Norm-only fallback: when the
                                 % calibrator pool is too small to clip, a median
                                 % tolerates a bad star where a mean does not,
                                 % and for a one-parameter scale it needs no

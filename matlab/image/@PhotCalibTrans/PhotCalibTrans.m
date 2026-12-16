@@ -159,7 +159,7 @@ classdef PhotCalibTrans < Component
                                 %   After calibration:  .Funs.Par (fitted parameters), .RMS (fit RMS [mag]), .Chi2 (chi-squared), .DOF (degrees of freedom)
 
         % Fewest calibrators whose scatter is still a measurement. At or below
-        % this the Norm-only zero point (their median) reproduces them exactly,
+        % this the Norm-only zero point reproduces them exactly,
         % the RMS comes out at machine epsilon or 0, and PT_RMS is left blank
         % instead of claiming a perfect fit (issue #1381).
         MinCalForRMS = 3
@@ -858,6 +858,9 @@ classdef PhotCalibTrans < Component
                 % restoring the previous behaviour. One argument governs both
                 % roles, so the two can never disagree.
                 Args.MinCalibrators (1,1) double {mustBeNonnegative} = 16
+                % Zero point of the Norm-only fallback, from the calibrators:
+                % 'wmean' (weighted mean) or 'median' (unweighted median)
+                Args.FallbackNormEstimator char {mustBeMember(Args.FallbackNormEstimator, {'wmean','median'})} = 'wmean'
                 % Per-outer-iter weighting toggle (forwarded to fitPar).
                 % Empty (default) leaves every iter weighted. When non-empty,
                 % must be a logical vector of length OuterMaxIter.
@@ -1669,7 +1672,7 @@ classdef PhotCalibTrans < Component
                     % Pool was already below the floor: go straight to the
                     % reduced model, without attempting the full one.
                     Obj = Obj.fitNormOnly(Flux, X, Y, CostArgs, ParBeforeFit, ...
-                                          ParXBeforeFit, Args.Verbose);
+                                          ParXBeforeFit, Args.FallbackNormEstimator, Args.Verbose);
                     % Downstream (trajectory, DOF, ARMS) reads these locals.
                     Model      = Obj.TransModel;
                     FitResult  = Obj.FitResults;
@@ -1710,7 +1713,7 @@ classdef PhotCalibTrans < Component
                 end
                 if FloorHit && Args.MinCalibrators > 0
                     Obj = Obj.fitNormOnly(Flux, X, Y, CostArgs, ParBeforeFit, ...
-                                          ParXBeforeFit, Args.Verbose);
+                                          ParXBeforeFit, Args.FallbackNormEstimator, Args.Verbose);
                     Model     = Obj.TransModel;
                     FitResult = Obj.FitResults;
                 else
@@ -7612,7 +7615,7 @@ classdef PhotCalibTrans < Component
 
     methods
 
-        function Obj = fitNormOnly(Obj, Flux, X, Y, CostArgs, ParBefore, ParXBefore, Verbose)
+        function Obj = fitNormOnly(Obj, Flux, X, Y, CostArgs, ParBefore, ParXBefore, NormEstimator, Verbose)
             % Re-fit the zero point alone, after the full model proved unsupported.
             %   Called by calibrate when a clipping step hit the MinCalibrators
             %   floor. The full transmission model has 8 free parameters; a pool
@@ -7624,10 +7627,10 @@ classdef PhotCalibTrans < Component
             %   had before the abandoned fit, zero the position-dependent
             %   coefficients so the zero point is spatially flat, and solve the
             %   single remaining scale parameter. Norm is a pure scale, so its
-            %   optimum is one shift rather than an iteration, and it is taken
-            %   as the UNWEIGHTED MEDIAN of the per-star zero points: this path
-            %   deliberately does no sigma clipping, so the estimator has to
-            %   carry its own robustness.
+            %   optimum is one shift rather than an iteration: the weighted
+            %   mean of the per-star zero points, or their unweighted median,
+            %   which is less sensitive to a single bad star. There is no
+            %   sigma clipping.
             %
             %   The magnitudes that follow are therefore real, with a flat
             %   zero point; the header records Norm as fitted and everything
@@ -7638,13 +7641,15 @@ classdef PhotCalibTrans < Component
             %          - CostArgs forwarded to fitPar.
             %          - Parameter state captured before the full fit, and the
             %            Tran2D ParX before it.
+            %          - Estimator of the zero point, 'wmean' or 'median'
+            %            (FallbackNormEstimator of calibrate).
             %          - Verbose flag.
             % Output : - The object, with TransModel re-fitted and FitMode 'norm'.
             % Author : D. Kovaleva (Oct 2026)
 
             if Verbose
                 fprintf(['  Calibrator floor reached - abandoning the full model and ' ...
-                         'fitting Norm only (median, unweighted).\n']);
+                         'fitting Norm only (%s).\n'], NormEstimator);
             end
 
             % Back to the pre-fit defaults, and a spatially flat correction.
@@ -7667,10 +7672,14 @@ classdef PhotCalibTrans < Component
                                'Description', 'Norm-only fallback below MinCalibrators');
             Obj.TransModel.OptSeq = NormStage;
 
+            % Given as a recipe (.Stages): fitPar uses NormEstimator only in
+            % fitMultiStage. A single stage alone goes to the least-squares
+            % fit, which ignores it.
             [Model, FitResult] = Obj.TransModel.fitPar(Obj.TransWvl, Flux, ...
                 'X', X, 'Y', Y, ...
+                'OptimizationSequence', struct('Stages', NormStage), ...
                 'CostArgs',       CostArgs, ...
-                'NormEstimator',  'median', ...
+                'NormEstimator',  NormEstimator, ...
                 'MinCalibrators', 0, ...
                 'Verbose',        Verbose);
 
@@ -7678,7 +7687,7 @@ classdef PhotCalibTrans < Component
             Obj.FitResults = FitResult;
             Obj.FitMode    = 'norm';
 
-            % With one or two calibrators the median zero point reproduces them
+            % With one or two calibrators the zero point reproduces them
             % exactly, so the scatter about it is not a measurement: it comes
             % out at machine epsilon, or a plain 0 for a single star. Publishing
             % that as the crop's photometric quality claims a perfect fit, which
