@@ -67,7 +67,8 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %            'CorrectEpochPhot' - If true, correct the epoch photometry of the affected
     %                                pipeline versions before the insertion: aperture correction
     %                                (#1535, #1552), sign of the relative zero point (#1561), PT_ZP and
-    %                                BACKMAG (#1562); see util.correctEpochPhot. Use the same value in
+    %                                BACKMAG (#1562), epochs without calibration or relative zero
+    %                                point (#1563, #1565); see util.correctEpochPhot. Use the same value in
     %                                insertArchiveSourceCatalogs2DB. Default is false.
     %            'RewriteEpochPhot' - With CorrectEpochPhot: if true, the corrected epoch catalogs and
     %                                headers also replace the proc_Cat and proc_Head MAT files of the

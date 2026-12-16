@@ -26,13 +26,21 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %       were never fitted. They are recognized by a finite PT_1_V1 with blank PT_DOF
     %       and PT_ZP. MAG_*, MAGERR_* and AB_ZP become NaN, and the model parameters
     %       (PT_<i>_V*, PT_<i>_F*, PT_P_*), PT_FNORM, BACKMAG, LIMMAG and LIMMAGER blank.
+    %     - Epochs without a relative zero point in a calibrated crop (issue #1565; versions
+    %       before its fix): their magnitudes are NaN, but they had MAGERR_* and the
+    %       coadd's PT_1_V1 and PT_FNORM. They are recognized by the Norm of the coadd and
+    %       no finite magnitude. MAGERR_* become NaN, and PT_1_V1, PT_FNORM, PT_ZP and
+    %       BACKMAG blank.
+    %     - PT_FNORM of the other epochs (issue #1565; versions before its fix) was the
+    %       coadd's. It becomes the coadd's times the ratio of the epoch's and the coadd's
+    %       PT_1_V1.
     %     LIMMAG and LIMMAGER of the epoch follow MAG_PSF, as in the pipeline
     %     (imProc.calib.limmag). Fluxes, errors and all other values do not change.
     %     DeltaZP needs no fit: the pipeline multiplied the coadd's Norm by
     %     10^(+-0.4*DeltaZP), so it follows from PT_1_V1 of the epoch and of the coadd.
     %     A visit is corrected once: in a corrected visit the epochs have their own
     %     PT_ZP, so a visit with any PT_ZP different from the coadd's is left as it is,
-    %     except for the epochs without calibration.
+    %     except for the epochs without calibration or relative zero point, and PT_FNORM.
     %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
     %     are left as they are.
     % Input  : - Visit directory, with the *_sci_proc_Cat_1.mat and
@@ -62,8 +70,8 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %          - Structure: .Status ("corrected", "corrected before" or "not affected"),
     %            .Rewritten (names of the replaced files), and per epoch catalog:
     %            .DeltaZP [mag] (NaN if not known), .AperCorr, .EpochZP, .HeadZP,
-    %            .NoCalib (true where this correction was made), .AperShift (Ncat x 4: epoch constant
-    %            minus the coadd's for A1, A2, A4, PS [mag]).
+    %            .NoCalib, .NoDeltaZP, .FNorm (true where this correction was made),
+    %            .AperShift (Ncat x 4: epoch constant minus the coadd's for A1, A2, A4, PS [mag]).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(VisitDir);   % in memory only
     %          pipeline.last.insertDB.util.correctEpochPhot(VisitDir, 'Rewrite',true);  % also the files
@@ -109,11 +117,23 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     DoBlank = Ver >= Par.VerScalar(1,:)*Par.VerWeight & noCalib(Head, EpochZP);
     IsScalar(DoBlank)  = false;
     IsSurface(DoBlank) = false;
-    [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, DoBlank, VisitDir);
+    [DeltaZP, CoaddZP, CoaddNorm, CoaddFNorm] = relativeZP(Head, CoaddHead, WrongSign, DoBlank, VisitDir);
+
+    % epochs without a relative zero point: the coadd's Norm, and no magnitudes (a
+    % relative zero point of 0 is possible: the only epoch of its crop that has one)
+    NoDelta = Ver >= Par.VerScalar(1,:)*Par.VerWeight & abs(DeltaZP) < Par.TolNorm;
+    if any(NoDelta)
+        if isempty(Cat)
+            [Cat, Head] = readEpochs(VisitDir);
+        end
+        NoDelta(NoDelta) = arrayfun(@(C) noMagnitudes(C, Par), Cat(NoDelta));
+        DeltaZP(NoDelta) = NaN;
+    end
 
     Ncat = numel(Head);
     Info = struct('Status',"not affected", 'Rewritten',strings(1,0), 'DeltaZP',DeltaZP, 'AperCorr',false(Ncat,1), ...
-                  'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'NoCalib',DoBlank, 'AperShift',nan(Ncat, numel(Par.Tags)));
+                  'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'NoCalib',DoBlank, ...
+                  'NoDeltaZP',NoDelta, 'FNorm',false(Ncat,1), 'AperShift',nan(Ncat, numel(Par.Tags)));
     DoHead = isfinite(DeltaZP) & isfinite(EpochZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight;
     DoZP   = isfinite(DeltaZP) & WrongSign;
     DoAper = IsScalar | IsSurface;
@@ -123,7 +143,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
         DoZP(:)   = false;
         DoAper(:) = false;
     end
-    if any(DoHead | DoZP | DoAper | DoBlank)
+    if any(DoHead | DoZP | DoAper | DoBlank | NoDelta)
         % the catalogs may not be read yet
         if isempty(Cat) && (any(DoAper) || (Args.Rewrite && any(DoZP | DoBlank)))
             [Cat, Head] = readEpochs(VisitDir);
@@ -135,10 +155,14 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
             [Info.AperCorr, Info.AperShift] = correctAperture(Cat, Head, CoaddCat, CoaddHead, IsScalar, IsSurface, Par);
         end
         for Ih = find(DoBlank)'
-            blankHeader(Head(Ih), Par);
+            blankHeader(Head(Ih), Par.BlankKeys);
             if ~isempty(Cat)
                 blankMagnitudes(Cat(Ih), Par);
             end
+        end
+        for Ih = find(NoDelta)'
+            blankHeader(Head(Ih), Par.NoDeltaKeys);
+            blankMagnitudes(Cat(Ih), Par);
         end
         for Ih = find(DoZP)'
             shiftKey(Head(Ih), 'LIMMAG', -2.*DeltaZP(Ih));
@@ -157,11 +181,15 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
         end
         Info.EpochZP = DoZP;
         Info.HeadZP  = DoHead;
-        if any(Info.AperCorr | DoZP | DoHead | DoBlank)
-            Info.Status = "corrected";
-            if Args.Rewrite
-                Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(Info.AperCorr | DoZP | DoBlank), Args.RemoteUser, Par);
-            end
+    end
+    % after the Norm was corrected
+    Info.FNorm = correctFNorm(Head, CoaddNorm, CoaddFNorm, isfinite(DeltaZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight, Par);
+
+    DoCat = Info.AperCorr | DoZP | DoBlank | NoDelta;
+    if any(DoCat | DoHead | Info.FNorm)
+        Info.Status = "corrected";
+        if Args.Rewrite
+            Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(DoCat), Args.RemoteUser, Par);
         end
     end
 end
@@ -180,6 +208,7 @@ function Par = parameters
                          1 4 1 0; 1 4 1 999];
     Par.VerWeight     = [1e9; 1e6; 1e3; 1];
     Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]
+    Par.TolNorm       = 1e-9;                              % PT_1_V1 or PT_FNORM as expected within this [mag, relative]
     Par.OldSuffix     = '.photcorr_old';                   % the old catalog file, while the files are replaced
     Par.CoaddTemplate = 'LAST*coadd_Cat_1.fits';
     Par.CoaddHDU      = 3;
@@ -192,6 +221,7 @@ function Par = parameters
     Par.ZPCol         = "AB_ZP";
     Par.BlankCols     = '^(MAG|MAGERR)_(APER_\d+|PSF)$|^AB_ZP$';             % of epochs without calibration
     Par.BlankKeys     = '^PT_(\d+|P)_[VF]\d+$|^PT_P_N[XY][12]$|^(PT_FNORM|BACKMAG|LIMMAG|LIMMAGER)$';
+    Par.NoDeltaKeys   = '^(PT_1_V1|PT_FNORM|PT_ZP|BACKMAG|LIMMAG|LIMMAGER)$';  % of epochs without a relative zero point
     Par.SelCols       = ["RA", "Dec", "SN", "PSF_CHI2DOF", "FLAGS"];
     Par.MinStars      = 10;
     Par.MatchRadius   = 2;                                 % [arcsec]
@@ -247,12 +277,29 @@ function Flag = noCalib(Head, EpochZP)
     Flag = isfinite(Norm) & ~isfinite(DOF) & ~isfinite(EpochZP);
 end
 
-function blankHeader(Head, Par)
-    % Blank the calibration keywords of an epoch without calibration
+function Flag = noMagnitudes(Cat, Par)
+    % True if a catalog has no finite calibrated magnitude (also if it has no sources)
+    Cols = find(ismember(string(Cat.ColNames), [Par.MagCols, Par.RefMag]));
+    Flag = isempty(Cat.Catalog) || (~isempty(Cols) && ~any(isfinite(columns(Cat.Catalog, Cols)), 'all'));
+end
+
+function Done = correctFNorm(Head, CoaddNorm, CoaddFNorm, Use, Par)
+    % PT_FNORM of the epochs Use = the coadd's times the ratio of their PT_1_V1 (issue #1565).
+    % Done: the headers where it was different.
+    FNorm = arrayfun(@(H) numValue(keyValue(H, 'PT_FNORM')), Head(:));
+    Right = CoaddFNorm .* arrayfun(@(H) numValue(keyValue(H, 'PT_1_V1')), Head(:)) ./ CoaddNorm;
+    Done  = Use & abs(FNorm ./ Right - 1) > Par.TolNorm;   % false if there is no PT_FNORM
+    for Ih = find(Done)'
+        setKey(Head(Ih), 'PT_FNORM', Right(Ih));
+    end
+end
+
+function blankHeader(Head, BlankKeys)
+    % Blank the keywords of an epoch that match the regular expression BlankKeys
     Data  = Head.Data;
     Names = Data(:,1);
     Names(~cellfun('isclass', Names, 'char')) = {''};
-    Data(~cellfun(@isempty, regexp(Names, Par.BlankKeys, 'once')), 2) = {NaN};
+    Data(~cellfun(@isempty, regexp(Names, BlankKeys, 'once')), 2) = {NaN};
     Head.Data = Data;
 end
 
@@ -264,22 +311,28 @@ function blankMagnitudes(Cat, Par)
     end
 end
 
-function [DeltaZP, CoaddZP] = relativeZP(Head, CoaddHead, WrongSign, NoCalib, VisitDir)
-    % DeltaZP of every epoch from its Norm and that of the coadd of its crop, and the coadd's PT_ZP.
+function [DeltaZP, CoaddZP, CoaddNorm, CoaddFNorm] = relativeZP(Head, CoaddHead, WrongSign, NoCalib, VisitDir)
+    % DeltaZP of every epoch from its Norm and that of the coadd of its crop, and the coadd's
+    % PT_ZP, PT_1_V1 and PT_FNORM.
     % NaN for the epochs without calibration (NoCalib), which may have no coadd.
     % Error if the coadd of a calibrated epoch is missing: the epoch could be corrected only in part.
     Val     = @(H, Key) reshape(arrayfun(@(X) numValue(keyValue(X, Key)), H), [], 1);
     Ratio   = nan(numel(Head), 1);
     CoaddZP = nan(numel(Head), 1);
+    CoaddNorm  = nan(numel(Head), 1);
+    CoaddFNorm = nan(numel(Head), 1);
     NormE   = Val(Head, 'PT_1_V1');
     NormE(NoCalib) = NaN;
     Has     = false(numel(Head), 1);
     if ~isempty(CoaddHead)
         [Has, Loc]   = ismember(Val(Head, 'CROPID'), Val(CoaddHead, 'CROPID'));
         NormC        = Val(CoaddHead, 'PT_1_V1');
+        FNormC       = Val(CoaddHead, 'PT_FNORM');
         ZPC          = Val(CoaddHead, 'PT_ZP');
         Ratio(Has)   = NormE(Has) ./ NormC(Loc(Has));
         CoaddZP(Has) = ZPC(Loc(Has));
+        CoaddNorm(Has)  = NormC(Loc(Has));
+        CoaddFNorm(Has) = FNormC(Loc(Has));
     end
     if any(isfinite(NormE) & ~Has)
         error('correctEpochPhot:noCoadd', 'No coadd of %d calibrated epoch catalogs in "%s"', sum(isfinite(NormE) & ~Has), VisitDir);

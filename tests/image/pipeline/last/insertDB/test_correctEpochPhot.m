@@ -1,5 +1,5 @@
 function tests = test_correctEpochPhot
-    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563).
+    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563, #1565).
     %
     % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, an
     % epoch offset of it, and a DeltaZP per epoch catalog, all known. It is written
@@ -13,18 +13,24 @@ end
 %% In memory
 
 function testEveryVersionGivesTheSame(TestCase)
-    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP only, and the
-    % lv1.4.1 release branch (lv1.4.0 + transient-search fixes: surface and wrong sign).
-    Vers  = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc", "HEAD:lv1.4.1"];
-    Aper  = [true true false false true];
-    Wrong = [true true true false true];
+    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP and PT_FNORM only,
+    % PT_FNORM only, nothing, and the lv1.4.1 release branch (lv1.4.0 + transient-search
+    % fixes: surface and wrong sign).
+    Vers   = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc", ...
+              "main:lv1.4.0-23-gabc", "main:lv1.4.0-27-gabc", "HEAD:lv1.4.1"];
+    Aper   = [true true false false false false true];
+    Wrong  = [true true true false false false true];
+    HeadZP = [true true true true false false true];
+    FNorm  = [true true true true true false true];
     for Iv = 1:numel(Vers)
         D = localVisit(Vers(Iv));
         [Cat, Head, Info] = localRun(D);
         localVerify(TestCase, Cat, Head, D);
-        verifyEqual(TestCase, Info.Status, "corrected");
+        Status = ["corrected before", "corrected"];
+        verifyEqual(TestCase, Info.Status, Status(1 + FNorm(Iv)));
         verifyEqual(TestCase, Info.DeltaZP, D.DZP(:), 'AbsTol', 1e-12);
-        verifyEqual(TestCase, [Info.AperCorr, Info.EpochZP, Info.HeadZP], repmat([Aper(Iv), Wrong(Iv), true], 6, 1));
+        verifyEqual(TestCase, [Info.AperCorr, Info.EpochZP, Info.HeadZP, Info.FNorm], repmat([Aper(Iv), Wrong(Iv), HeadZP(Iv), FNorm(Iv)], 6, 1));
+        verifyFalse(TestCase, any([Info.NoCalib; Info.NoDeltaZP]));
         if Aper(Iv)
             verifyEqual(TestCase, Info.AperShift, repmat(D.Off, 6, 1), 'AbsTol', 1e-9);
         end
@@ -38,7 +44,7 @@ function testTwiceIsOnce(TestCase)
     Old = {D.Cat.Catalog};  OldH = {D.Head.Data};
     [Cat, Head, Info] = localRun(D);
     verifyEqual(TestCase, Info.Status, "corrected before");
-    verifyFalse(TestCase, any([Info.AperCorr; Info.EpochZP; Info.HeadZP]));
+    verifyFalse(TestCase, any([Info.AperCorr; Info.EpochZP; Info.HeadZP; Info.FNorm]));
     verifyEqual(TestCase, {Cat.Catalog}, Old);
     verifyEqual(TestCase, {Head.Data}, OldH);
 end
@@ -105,15 +111,35 @@ function testCropWithoutCalibrationAfterOtherCorrections(TestCase)
     localVerify(TestCase, Cat(~Bad), Head(~Bad), Sub);
 end
 
-function testRelativeZPUnknownIsNotBlanked(TestCase)
-    % A calibrated crop whose epoch has no DeltaZP: PT_ZP is blank but PT_DOF is not.
-    D = localVisit("main:lv1.4.0-22-gabc");
-    D.Head(1).replaceVal('PT_ZP', NaN);
-    D.Head(1).Data(end+1,:) = {'PT_DOF', 17, ''};
-    Old = D.Head(1).Data;
-    [~, Head, Info] = localRun(D);
-    verifyFalse(TestCase, any(Info.NoCalib));
-    verifyEqual(TestCase, Head(1).Data, Old);
+function testEpochWithoutRelativeZP(TestCase)
+    % Epoch catalog 1 has no DeltaZP: NaN magnitudes, but MAGERR_* and the coadd's Norm. It
+    % becomes blank and the others are corrected, whatever the version had already right.
+    for Ver = [":lv1.2.4", "main:lv1.4.0-6-gabc", "main:lv1.4.0-17-gabc", "main:lv1.4.0-22-gabc", "main:lv1.4.0-26-gabc", "HEAD:lv1.4.1"]
+        D = localNoDelta(localVisit(Ver));
+        [Cat, Head, Info] = localRun(D);
+        verifyEqual(TestCase, Info.Status, "corrected");
+        verifyEqual(TestCase, Info.NoDeltaZP, (1:6)' == 1);
+        verifyEqual(TestCase, isnan(Info.DeltaZP), (1:6)' == 1);
+        verifyFalse(TestCase, any([Info.NoCalib; Info.EpochZP(1); Info.HeadZP(1); Info.FNorm(1)]));
+        localVerifyNoDelta(TestCase, Cat(1), Head(1), D);
+        localVerify(TestCase, Cat(2:6), Head(2:6), localSubset(D, 2:6));
+        % the second time nothing is left to do
+        D.Cat = Cat;  D.Head = Head;
+        [~, ~, Info] = localRun(D);
+        verifyEqual(TestCase, Info.Status, "corrected before");
+        verifyFalse(TestCase, any([Info.NoDeltaZP; Info.FNorm]));
+    end
+end
+
+function testZeroRelativeZPIsNotBlanked(TestCase)
+    % An epoch with the coadd's Norm and finite magnitudes has a DeltaZP of 0.
+    D   = localVisit("main:lv1.4.0-26-gabc", 60, [0 1]);
+    Old = {D.Cat.Catalog};
+    [Cat, Head, Info] = localRun(D);
+    verifyFalse(TestCase, any(Info.NoDeltaZP));
+    verifyEqual(TestCase, Info.DeltaZP(1:2:end), zeros(3,1));
+    verifyEqual(TestCase, {Cat.Catalog}, Old);
+    localVerify(TestCase, Cat, Head, D);
 end
 
 function testMissingCoaddIsAnError(TestCase)
@@ -153,6 +179,30 @@ function testRewriteCropWithoutCalibration(TestCase)
     Head = reshape(Head.', 1, []);
     localVerifyBlank(TestCase, Cat(Bad), Head(Bad), D);
     localVerify(TestCase, Cat(~Bad), Head(~Bad), localSubset(D, ~Bad));
+end
+
+function testRewriteEpochWithoutRelativeZP(TestCase)
+    % Given only headers, the catalogs are read, and both files are written. A visit
+    % with only PT_FNORM wrong keeps its catalog file.
+    D   = localNoDelta(localVisit("main:lv1.4.0-26-gabc"));
+    Dir = localWrite(TestCase, D, "object");
+    [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    verifyEqual(TestCase, numel(Info.Rewritten), 2);
+    [Cat, Head] = pipeline.last.load.loadEpochCatMat(Dir);
+    Cat  = reshape(Cat.',  1, []);
+    Head = reshape(Head.', 1, []);
+    localVerifyNoDelta(TestCase, Cat(1), Head(1), D);
+    localVerify(TestCase, Cat(2:6), Head(2:6), localSubset(D, 2:6));
+
+    D   = localVisit("main:lv1.4.0-26-gabc");
+    Dir = localWrite(TestCase, D, "object");
+    Old = localBytes(Dir);
+    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    New = localBytes(Dir);
+    verifyEqual(TestCase, numel(Info.Rewritten), 1);
+    verifyEqual(TestCase, New{1}, Old{1});
+    localVerifyFiles(TestCase, Dir, D);
 end
 
 function testWithoutRewriteFilesStay(TestCase)
@@ -199,7 +249,7 @@ function [D, Bad] = localNoCalib(Ver, NoCoadd)
     Bad = logical([0 1 0 1 0 1]);
     for Ic = find(Bad)
         D.Head(Ic).replaceVal({'PT_ZP','BACKMAG'}, {NaN, NaN});
-        D.Head(Ic).Data = [D.Head(Ic).Data; {'PT_DOF',NaN,''; 'PT_FNORM',0.5,''; 'PT_2_V1',30,''; 'PT_2_F1',0,''; 'PT_P_V1',0,''; 'EXPTIME',20,''}];
+        D.Head(Ic).Data = [D.Head(Ic).Data; {'PT_DOF',NaN,''; 'PT_2_V1',30,''; 'PT_2_F1',0,''; 'PT_P_V1',0,''; 'EXPTIME',20,''}];
     end
     for Ic = find(~Bad)
         D.Head(Ic).Data(end+1,:) = {'PT_DOF', 17, ''};
@@ -209,6 +259,31 @@ function [D, Bad] = localNoCalib(Ver, NoCoadd)
     else
         D.CoaddHead(2).replaceVal({'PT_1_V1','PT_ZP'}, {NaN, NaN});
     end
+end
+
+function D = localNoDelta(D)
+    % Epoch catalog 1 of a calibrated crop has no DeltaZP, as the pipeline wrote it before #1565
+    Cols = ismember(D.Cat(1).ColNames, {'MAG_APER_1','MAG_APER_2','MAG_APER_3','MAG_APER_4','MAG_PSF','AB_ZP'});
+    D.Cat(1).Catalog(:,Cols) = NaN;
+    D.Head(1).replaceVal({'PT_1_V1','LIMMAG','LIMMAGER'}, {D.CoaddHead(1).getVal('PT_1_V1'), NaN, NaN});
+    if D.OwnZP
+        D.Head(1).replaceVal({'PT_ZP','BACKMAG'}, {NaN, NaN});
+    end
+    for Ic = 1:6
+        D.Head(Ic).Data = [D.Head(Ic).Data; {'PT_DOF',17,''; 'EXPTIME',20,''}];
+    end
+end
+
+function localVerifyNoDelta(TestCase, Cat, Head, D)
+    % No magnitudes, errors and zero points; the fit of the crop and everything else stay
+    Blank = {'MAG_APER_1','MAG_APER_2','MAG_APER_3','MAG_APER_4','MAG_PSF','MAGERR_PSF','AB_ZP'};
+    verifyTrue(TestCase, all(isnan(Cat.getCol(Blank)), 'all'));
+    Other = find(~ismember(Cat.ColNames, Blank));
+    verifyEqual(TestCase, Cat.Catalog(:,Other), D.Cat0{1}(:,Other), 'Other columns changed.');
+    for Key = {'PT_1_V1','PT_FNORM','PT_ZP','BACKMAG','LIMMAG','LIMMAGER'}
+        verifyTrue(TestCase, isnan(Head.getVal(Key{1})), Key{1});
+    end
+    verifyEqual(TestCase, [Head.getVal('PT_DOF'), Head.getVal('EXPTIME')], [17 20]);
 end
 
 function S = localSubset(D, Use)
@@ -247,6 +322,7 @@ function localVerify(TestCase, Cat, Head, D)
         Val = cellfun(@(K) Head(Ic).getVal(K), {'PT_ZP','BACKMAG','LIMMAG','LIMMAGER','APC0_A1','APC0_A2','APC0_A4','APC0_PS'});
         verifyEqual(TestCase, Val, [25 - Z, 20 - Z, D.Lim(Ic,:), D.C0 + D.Off], 'AbsTol', 1e-9);
         verifyEqual(TestCase, Head(Ic).getVal('PT_1_V1'), D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
+        verifyEqual(TestCase, Head(Ic).getVal('PT_FNORM'), 16*D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
     end
 end
 
@@ -268,11 +344,15 @@ function B = localBytes(Dir)
     B = {fileread(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat')), fileread(fullfile(Dir, 'LAST_sci_proc_Head_1.mat'))};
 end
 
-function D = localVisit(Ver, Nbright)
+function D = localVisit(Ver, Nbright, ScaleDZP)
     % 3 epochs x 2 crops, ordered by epoch, then crop, as written by version Ver, with
-    % Nbright stars in the S/N range of the aperture correction
+    % Nbright stars in the S/N range of the aperture correction. The DeltaZP of the
+    % crops are multiplied by ScaleDZP.
     if nargin < 2
         Nbright = 60;
+    end
+    if nargin < 3
+        ScaleDZP = [1 1];
     end
     Num      = str2double(regexp(Ver, '\d+', 'match'));
     Nafter   = 0;
@@ -282,10 +362,12 @@ function D = localVisit(Ver, Nbright)
     IsScalar = Num(2) < 3;                                  % one constant per crop
     HasOff   = Num(2) == 4 && Nafter >= 7;                  % the epoch constant of the surface
     Sign     = 1 - 2*(Num(2) == 4 && Nafter >= 20);         % +1: DeltaZP added
+    D.OwnZP  = Num(2) == 4 && Nafter >= 23;                 % PT_ZP and BACKMAG of the epoch
+    OwnFNorm = Num(2) == 4 && Nafter >= 27;                 % PT_FNORM of the epoch
 
     rng(1561);
     Nstar   = 100;  Sc = 1.25/3600;  Norm = [0.50 0.45];
-    D.DZP   = reshape([0.030 -0.012; 0.004 0.150; -0.034 -0.138].', 1, []);
+    D.DZP   = reshape((ScaleDZP .* [0.030 -0.012; 0.004 0.150; -0.034 -0.138]).', 1, []);
     D.Norm0 = repmat(Norm, 1, 3);
     D.C0    = [-0.25 -0.08 0.04 0.18];                      % A1 A2 A4 PS
     D.Off   = [-0.012 -0.004 0.003 0.009];
@@ -298,7 +380,7 @@ function D = localVisit(Ver, Nbright)
         SN{Icrop}   = [40 + 400*rand(Nbright,1); 6 + 20*rand(Nstar - Nbright,1)]; %#ok<AGROW>
         Pos{Icrop}  = [X, Y, 100 + (X - 858.5)*Sc/cosd(30), 30 + (Y - 858.5)*Sc, 10.^(3 + 1.5*rand(Nstar,1))]; %#ok<AGROW>
         D.CoaddCat(Icrop)  = localCat(Pos{Icrop}, Surf{Icrop}, zeros(1,4), SN{Icrop}, 25);
-        D.CoaddHead(Icrop) = localHead({'CROPID',Icrop; 'PT_1_V1',Norm(Icrop); 'PT_ZP',25; 'SNCHI2',0.012});
+        D.CoaddHead(Icrop) = localHead({'CROPID',Icrop; 'PT_1_V1',Norm(Icrop); 'PT_FNORM',16*Norm(Icrop); 'PT_ZP',25; 'SNCHI2',0.012});
     end
     for Ic = 1:6
         Icrop = 2 - mod(Ic, 2);  Iep = ceil(Ic/2);  Z = D.DZP(Ic);
@@ -314,7 +396,7 @@ function D = localVisit(Ver, Nbright)
         Lim  = localLimMag(D.Cat(Ic));
         Name = sprintf('LAST.01.01.01_20260118.1949%02d.000_clear_0001_%03d_001_%03d_sci_proc_Image_1.fits', 10+Iep, Iep, Icrop);
         Keys = {'CROPID',Icrop; 'FILENAME',Name; 'PIPEVER',char(Ver); 'PT_1_V1',Norm(Icrop)*10^(Sign*0.4*Z); ...
-                'PT_ZP',25; 'BACKMAG',20; 'LIMMAG',Lim(1); 'LIMMAGER',Lim(2); 'CCDSEC','[1 1716 1 1716]'};
+                'PT_FNORM',16*Norm(Icrop)*10^(-OwnFNorm*0.4*Z); 'PT_ZP',25 - D.OwnZP*Z; 'BACKMAG',20 - D.OwnZP*Z; 'LIMMAG',Lim(1); 'LIMMAGER',Lim(2); 'CCDSEC','[1 1716 1 1716]'};
         Tags = {'A1','A2','A4','PS'};
         for It = 1:4
             Keys = [Keys; {['APC0_' Tags{It}], D.C0(It) + HasOff*D.Off(It); ['APCX_' Tags{It}], Slope(1,It); ...
