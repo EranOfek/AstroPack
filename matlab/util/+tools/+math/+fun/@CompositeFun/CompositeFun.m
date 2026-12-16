@@ -5069,6 +5069,15 @@ classdef CompositeFun < handle
                 end
             end
 
+            % Fit quality of the object: that of the last stage. Only fitPar of a
+            % single nonlinear stage sets it, so after a linear last stage it
+            % would be that of an earlier stage (#1567).
+            if ~isempty(FitResult) && ~isempty(FitResult(end).Residuals)
+                Obj.RMS  = sqrt(mean(FitResult(end).Residuals.^2));
+                Obj.Chi2 = FitResult(end).Chi2;
+                Obj.DOF  = FitResult(end).DOF;
+            end
+
             if Args.Verbose
                 fprintf('Transmission optimization complete\n\n');
             end

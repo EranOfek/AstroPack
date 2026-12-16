@@ -1938,6 +1938,11 @@ classdef PhotCalibTrans < Component
                         % Count position correction parameters if fitted
                         if HasFieldCorrection
                             NFreeParams = NFreeParams + length(Obj.TransModel.Tran2DObj.ParX);
+                            % Norm and the constant term of Tran2D are one free
+                            % parameter: both shift all the magnitudes equally (#1567)
+                            if any(strcmp(FittedParamNames, 'Norm'))
+                                NFreeParams = NFreeParams - 1;
+                            end
                         end
                     else
                         % No OptSeq, use initial FitPar configuration
