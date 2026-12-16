@@ -26,6 +26,9 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
     %            'Tables'    - Coadd and epoch image tables. Default is ["image_visit", "image_proc"].
     %            'SrcTables' - Coadd and epoch source tables, counted by ingestion_time_jd;
     %                          "" = not counted (n/a). Default is ["", ""] (not created yet).
+    %            'AsteroidTable' - Table of the known asteroids (src_asteroids), counted by
+    %                          ingestion_time_jd: detections, different asteroids, and coadd
+    %                          images with a detection. Default is "" (not counted).
     %            'Metrics'   - Columns shown as histograms and per-telescope medians.
     %                          Default is ["limmag", "fwhm", "pt_arms", "ast_arms"].
     %            'Edges'     - Bin edges of the histograms, a struct with one field per metric;
@@ -49,8 +52,9 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
     %            'Logger'    - A MsgLogger (pipeline.last.insertDB.util.ingestLogger). Default is [] (a new one).
     % Output : - A struct with the window (Start, End as JD), Totals (one-row table),
     %            ByNight (table: night, tel, visits, coadd, epoch, raw), Hist
-    %            (per table and metric: Edges, Counts, Nnan, Q05, Q50, Q95) and
-    %            PerTel (per table: a table of telescope medians and Flag columns).
+    %            (per table and metric: Edges, Counts, Nnan, Q05, Q50, Q95),
+    %            PerTel (per table: a table of telescope medians and Flag columns)
+    %            and Asteroids (one-row table: detections, asteroids, coadd; empty if not counted).
     %          - The HTML file name ('' if not written).
     %          - The Markdown file name ('' if not written).
     % Author : A.M. Krassilchtchikov (2026 Nov)
@@ -63,6 +67,7 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
         Args.End               = [];
         Args.Tables            = ["image_visit", "image_proc"];
         Args.SrcTables         = ["", ""];
+        Args.AsteroidTable     = "";
         Args.Metrics           = ["limmag", "fwhm", "pt_arms", "ast_arms"];
         Args.Edges             = struct('limmag',14:0.1:22, 'fwhm',1:0.2:20, ...
                                         'pt_arms',logspace(-4,0,81), 'ast_arms',logspace(-2.5,0.5,61));
@@ -128,6 +133,12 @@ function [Summary, HtmlFile, MdFile] = dailySummary(Args)
     end
     Summary.Totals = table(numel(unique(B.night)), numel(unique(B.tel)), sum(B.visits), sum(B.coadd), sum(B.epoch), sum(B.raw), Src(1), Src(2), ...
         'VariableNames',{'nights','telescopes','visits','coadd','epoch','raw','coadd_src','epoch_src'});
+
+    Summary.Asteroids = [];
+    if strlength(Args.AsteroidTable) > 0
+        Summary.Asteroids = query(DB, sprintf(['SELECT count() AS detections, uniqExact(desig) AS asteroids, uniqExact(id_coadd) AS coadd ' ...
+                                               'FROM %s.%s WHERE %s'], Args.DbName, Args.AsteroidTable, Where), ["detections", "asteroids", "coadd"]);
+    end
 
     % histograms and per-telescope medians
     Name = ["coadd", "epoch"];
@@ -245,6 +256,11 @@ function Str = val(X)
     end
 end
 
+function Str = asteroidText(A)
+    % Counts of the known asteroids as a sentence
+    Str = sprintf('Known asteroids: %s detections of %s asteroids in %s coadd images.', num(A.detections), num(A.asteroids), num(A.coadd));
+end
+
 function Str = NoValue
     % Symbol of a median or quantile without any valid value
     Str = '—';
@@ -268,6 +284,9 @@ function writeHtml(File, S, Args)
     fprintf(Fid, '<h3>Counts</h3>\n<table><tr><th>nights</th><th>telescopes</th><th>visits</th><th>coadd images</th><th>epoch images</th><th>raw images</th><th>coadd sources</th><th>epoch sources</th></tr>\n');
     fprintf(Fid, '<tr>%s</tr></table>\n', strjoin(cellfun(@(x) ['<td>' num(x) '</td>'], num2cell(table2array(T)), 'UniformOutput',false), ''));
     fprintf(Fid, '<p>Raw images = distinct ID_RAW of the epoch images. n/a = source table not counted.</p>\n');
+    if ~isempty(S.Asteroids)
+        fprintf(Fid, '<p>%s</p>\n', asteroidText(S.Asteroids));
+    end
 
     if T.coadd + T.epoch > 0
         fprintf(Fid, '<h3>Histograms</h3>\n<img src="data:image/png;base64,%s">\n', histFigure(S, Args));
@@ -357,6 +376,9 @@ function writeMd(File, S, Args, HtmlFile)
     fprintf(Fid, '**DB ingestion %s to %s UTC** (`%s`)\n\n', jdStr(S.Start), jdStr(S.End), Args.DbName);
     fprintf(Fid, '| nights | telescopes | visits | coadd images | epoch images | raw images | coadd sources | epoch sources |\n|---|---|---|---|---|---|---|---|\n');
     fprintf(Fid, '|%s|\n\n', strjoin(cellfun(@num, num2cell(table2array(T)), 'UniformOutput',false), '|'));
+    if ~isempty(S.Asteroids)
+        fprintf(Fid, '%s\n\n', asteroidText(S.Asteroids));
+    end
 
     B = S.ByNight;
     if height(B) > 0
