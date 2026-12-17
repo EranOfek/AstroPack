@@ -616,7 +616,7 @@ classdef ForcedPhotServer < Component
                 % add flux column with a common ZP: Args.AddCalibFluxZP
 
                 DeltaZP  = Tobs.zp - Args.AddCalibFluxZP;
-                FactorZP = 10.^(0.4.*DeltaZP);
+                FactorZP = 10.^(-0.4.*DeltaZP);
                 Tobs.flux_psf_corr = Tobs.flux_psf.*FactorZP;
                 
 
