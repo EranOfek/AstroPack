@@ -284,6 +284,7 @@ classdef AstroImage < Component
                 Obj.BackData    = BackImage;
                 Obj.VarData     = VarImage;
                 Obj.MaskData    = MaskImage;
+                Obj.ExpData     = ExpImage;
                 Obj.HeaderData  = AstroHeader;
                 Obj.CatData     = AstroCatalog;
                 Obj.WCS         = AstroWCS;
