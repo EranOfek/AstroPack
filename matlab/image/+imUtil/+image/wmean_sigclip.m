@@ -19,7 +19,9 @@ function [Mean,Var,FlagGood,GoodCounter]=wmean_sigclip(Data,Var,Dim,Args)
 %            imUtil.image.mean_sigclip:
 %            The following keywords are available:
 %            'MeanFun' - Funtion handle for calculating the mean.
-%                   Default is @nanamean.
+%                   Default is @tools.math.stat.nanmedian. The mean is
+%                   shifted by the outliers, and then good data may be
+%                   rejected.
 %            'StdFun'  - A string indicating the method by which to
 %                   calculate the data StD.
 %                   Options are: 'std' - fo normal StD, or 'rstd' for
@@ -54,7 +56,7 @@ arguments
     Data
     Var
     Dim = [];
-    Args.MeanFun             = @tools.math.stat.nanmean;
+    Args.MeanFun             = @tools.math.stat.nanmedian;
     Args.StdFun              = @imUtil.background.rstd;
     Args.Nsigma              = [5 5];
     Args.MaxIter             = 3;
@@ -65,15 +67,17 @@ if isempty(Dim)
 end
 
 
-[~,~,FlagGood]=imUtil.image.mean_sigclip(Data,Dim, 'MeanFun',Args.MeanFun, 'StdFun',Args.StdFun, 'Nsigma',Args.Nsigma, 'MaxIter',Args.MaxIter);
-Data(~FlagGood) = NaN;
+[~,~,IndBad]=imUtil.image.mean_sigclip(Data,Dim, 'MeanFun',Args.MeanFun, 'StdFun',Args.StdFun, 'Nsigma',Args.Nsigma, 'MaxIter',Args.MaxIter);
+Data(IndBad) = NaN;
+FlagGood = ~isnan(Data);
 
 % if all variances are zero, than set weight to 1.
 if all(Var==0)
     Var = 1;
 end
 
-InvVar = 1./Var;
+% rejected and NaN data have no weight
+InvVar = (1./Var).*FlagGood;
 
 % weighted mean
 Mean = sum(Data.*InvVar, Dim, 'omitnan')./sum(InvVar, Dim, 'omitnan');
