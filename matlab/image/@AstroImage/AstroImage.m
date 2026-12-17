@@ -742,6 +742,9 @@ classdef AstroImage < Component
             %                   Default is [].
             %            'CCDSEC' - CCDSEC for image to read [Xmin Xmax
             %                   Ymin Ymax]. If empty, read the entire image.
+            %                   If given, the WCS reference pixel in the
+            %                   header is corrected, and the catalog is
+            %                   cropped by X/Y. The PSF is read in full.
             %                   Default is [].
             %            'UseMex' - use a Mex FITS image reader (def.
             %            false)
@@ -781,7 +784,7 @@ classdef AstroImage < Component
                     else
                         if Nfound>0
                             % file found
-                            FileName = ListFiles{Flag};
+                            FileName = fullfile(Files(Flag).folder, Files(Flag).name);
                             switch Args.ReadProd{Iprod}
                                 case 'Cat'
                                     T = ImageIO.read1(FileName, 'HDU',Args.HDU, 'FileType',Args.FileType, 'CCDSEC',Args.CCDSEC, 'IsTable',true);
@@ -800,6 +803,13 @@ classdef AstroImage < Component
                             end
                             
                         end
+                    end
+                end
+
+                if AstroImage.isSection(Args.CCDSEC)
+                    Result.HeaderData.Data = AstroImage.cropHeaderCell(Result.HeaderData.Data, Args.CCDSEC);
+                    if ~isempty(getXY(Result.CatData))
+                        Result.CatData = cropXY(Result.CatData, Args.CCDSEC);
                     end
                 end
 
