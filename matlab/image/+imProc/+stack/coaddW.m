@@ -142,6 +142,8 @@ function [Result] = coaddW(Obj, Args)
             Args.FluxMatch = 10.^(0.4.*(ZP-MedZP));
         end
         ImageCube = ImageCube./Args.FluxMatch;
+    else
+        Args.FluxMatch = 1;  % used in the weights
     end
         
     % weighted coadd
@@ -153,11 +155,12 @@ function [Result] = coaddW(Obj, Args)
             if isempty(VarCube)
                 error('Can not calc wmean without the variance cube');
             end
-            InvVarCube    = Args.FluxMatch./VarCube;
+            % NaN pixels have no weight
+            InvVarCube    = (Args.FluxMatch./VarCube).*(~isnan(ImageCube));
             SumInvVarCube = sum(InvVarCube, IndexDim, 'omitnan');
             CoaddVar      = 1./SumInvVarCube;
             Coadd         = sum(ImageCube.*InvVarCube, IndexDim, 'omitnan') .* CoaddVar;
-            CoaddN        = sum(~isnan(ImageCube),3);
+            CoaddN        = sum(InvVarCube>0, IndexDim);
 
         case 'sigmaclip'
             [Coadd, CoaddVar, ~, CoaddN] = imUtil.image.mean_sigclip(ImageCube, IndexDim, Args.StackArgs{:});
