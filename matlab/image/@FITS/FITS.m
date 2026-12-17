@@ -346,6 +346,7 @@ classdef FITS < handle
             % A static function of FITS class
             % Input  : - FITS file name.
             %          - HDU number. default is 1.
+            %            With 'UseMex', 1 is the first HDU which contains an image.
             %          * ...,key,val,...
             %            'CCDSEC' - [xmin xmax ymin ymax] of image to read.
             %                   If empty read entire image.
@@ -365,7 +366,16 @@ classdef FITS < handle
             end
                          
             if Args.UseMex
-                [Image, HeadCell, Nhdu] = io.fits.mex.read_image(FileName, HDUnum-1, Args.CCDSEC); 
+                if HDUnum==1
+                    MexHDU = 0;   % the first HDU which contains an image
+                else
+                    % in the compressed FITS the HDU numbers are shifted
+                    MexHDU = HDUnum + endsWith(FileName, '.fz');
+                end
+                if all(isinf(Args.CCDSEC))
+                    Args.CCDSEC = [];
+                end
+                [Image, HeadCell, Nhdu] = io.fits.mex.read_image(FileName, MexHDU, Args.CCDSEC); 
                 Image = Image'; % the Mex function itself does not transpose the image into the matlab style 
             else
                 Fptr = matlab.io.fits.openFile(FileName);
