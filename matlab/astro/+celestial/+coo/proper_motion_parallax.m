@@ -2,6 +2,9 @@ function varargout=proper_motion_parallax(EpochOut,EpochInRA,EpochInDec,RA,Dec,P
 % Applay proper motion and parallax to a catalog
 % Package: celestial.coo
 % Description: Applay proper motion to a catalog
+%              The input positions are barycentric (e.g., Gaia) and the
+%              output positions are geocentric at the final epoch
+%              (aberration and light deflection are not included).
 % Input  : - Final epoch (days). Either a scalar or a vector.
 %          - Catalog initial epoch (days) of RA.
 %            Either a scalar or a vector.
@@ -61,18 +64,14 @@ if (SameEpoch)
     % assume EpochInRA and EpochInDec are the same
     %Calculate the bayrcentric position for the Out epoch
     Coo = earthBaryPos(EpochOut);
-    %Calculate the bayrcentric position for the in epoch (catalog epoch)
-    CooRef = earthBaryPos(EpochInRA(1));
     
     % pi Eb [mas au] - the correction of the barycentric position at the
-    % output epoch (piEb) and catalog epoch 
+    % output epoch
     
     piEb=     Parallax .* Coo' ; %masc * au
-    piEbRef=     Parallax .* CooRef' ; %masc * au
     % pi Eb [rad au]
     piEb =    piEb* arsc2rad/1000;
-    piEbRef = piEbRef* arsc2rad/1000;
-    Rn       = R + bsxfun(@times,Rdot,(EpochOut - EpochInRA))-piEb +piEbRef ;
+    Rn       = R + bsxfun(@times,Rdot,(EpochOut - EpochInRA))-piEb;
     if (nargout==2)
        [varargout{1},varargout{2}] = celestial.coo.cosined2coo(Rn(:,1),Rn(:,2),Rn(:,3));
     elseif (nargout==3)
@@ -87,9 +86,6 @@ else
     %Calculate the bayrcentric position for the Out epoch
     Coo = earthBaryPos(EpochOut);
     
-    %Calculate the bayrcentric position for the in epoch (catalog epoch RA and Dec)
-    CooRefRA  = earthBaryPos(EpochInRA(1));
-    CooRefDec = earthBaryPos(EpochInDec(1));
     %{
     if (numel(unique(EpochInRA))~=1)
         %rotate the eliptict coordinates to be equotorial
@@ -102,18 +98,14 @@ else
     %} 
     
     % pi Eb [mas au] - the correction of the barycentric position at the
-    % output epoch (piEb) and catalog epoch RA and Dec separetly
+    % output epoch
     piEb=    Parallax .* Coo'; 
-    piEbRefRA = Parallax .* CooRefRA'; 
-    piEbRefDec = Parallax .* CooRefDec'; 
     
     % pi Eb - >[rad au]
     piEb=    piEb* arsc2rad/1000;
-    piEbRefRA = piEbRefRA* arsc2rad/1000;
-    piEbRefDec = piEbRefDec* arsc2rad/1000;
     
-    RnRA        = R + bsxfun(@times,Rdot,(EpochOut - EpochInRA))    -piEb + piEbRefRA;
-    RnDec       = R + bsxfun(@times,Rdot,(EpochOut - EpochInDec))   -piEb + piEbRefDec;
+    RnRA        = R + bsxfun(@times,Rdot,(EpochOut - EpochInRA))    -piEb;
+    RnDec       = R + bsxfun(@times,Rdot,(EpochOut - EpochInDec))   -piEb;
     
     
     [OutRA,Tmp] = celestial.coo.cosined2coo(RnRA(:,1),RnRA(:,2),RnRA(:,3));    
