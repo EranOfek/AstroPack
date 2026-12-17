@@ -27,7 +27,7 @@ function [Mean,Var,IndBad,GoodCounter]=mean_sigclip(Data,Dim,Args)
 %                   in order to avoid division by zero. Default is 1e-12.
 % Output : - Sigma clipped mean of data.
 %          - Sigma clipped variance of the data.
-%          - Indices of rejected measurments.
+%          - Indices of rejected measurments (NaN in the input are not included).
 %            [old:A logical array of the same size of the input Data which
 %            indicate the good data points that were used for the mean
 %            calculation.]
@@ -110,6 +110,11 @@ while Iter<=Args.MaxIter && NrejectNew~=0
 end
 
 Var = Std.^2;
+
+if nargout>2
+    % rejected in all the iterations
+    IndBad = find(isnan(DataF) & ~isnan(Data));
+end
 
 if nargout>3
     GoodCounter = sum(int16(~isnan(DataF)),Dim,'native');

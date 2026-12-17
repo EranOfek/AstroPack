@@ -167,10 +167,10 @@ function [Result] = coaddW(Obj, Args)
             % e.g., {'MeanFun',@nanamean, 'StdFun','rstd','Nsigma',[5 5],'MaxIter',3}
 
         case 'wsigmaclip'
-            [Coadd, ~, ~, CoaddN] = imUtil.image.wmean_sigclip(ImageCube,VarCube, IndexDim, Args.StackArgs{:});
+            [Coadd, ~, FlagGood, CoaddN] = imUtil.image.wmean_sigclip(ImageCube,VarCube, IndexDim, Args.StackArgs{:});
              % e.g., {'MeanFun',@nanamean, 'StdFun','rstd','Nsigma',[5 5],'MaxIter',3}
 
-            InvVarCube    = Args.FluxMatch./VarCube;
+            InvVarCube    = (Args.FluxMatch./VarCube).*FlagGood;
             SumInvVarCube = sum(InvVarCube, IndexDim, 'omitnan');
             CoaddVar      = 1./SumInvVarCube;
              
