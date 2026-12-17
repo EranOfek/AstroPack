@@ -183,6 +183,13 @@ classdef AstroImage < Component
             %                   header. Default is true.
             %            'CCDSEC' - CCDSEC for image to read [Xmin Xmax
             %                   Ymin Ymax]. If empty, read the entire image.
+            %                   The same section is read from the Back, Var,
+            %                   Mask and Exp images, the Cat is cropped by X/Y
+            %                   (see AstroCatalog/cropXY), and the WCS
+            %                   reference pixel in the header is corrected.
+            %                   The PSF is read in full.
+            %                   Not possible together with BackScale,
+            %                   VarScale, MaskScale, ExpScale other than 1.
             %                   Default is [].
             %            'Back' - The same as the file name argument, but
             %                   for a background image. Default is [].
@@ -321,6 +328,13 @@ classdef AstroImage < Component
                         else
                             FN = FileNames;
                         end
+                        IsCrop = AstroImage.isSection(Args.CCDSEC);
+                        Scales = [Args.BackScale(:); Args.VarScale(:); Args.MaskScale(:); Args.ExpScale(:)];
+                        if IsCrop && any(Scales~=1)
+                            % the pixels of a scaled image are not those of CCDSEC
+                            error('AstroImage:AstroImage:CropScaled', 'CCDSEC can not be used with scaled Back, Var, Mask or Exp images');
+                        end
+
                         Obj = AstroImage.readImages2AstroImage(FileNames,'HDU',Args.HDU,...
                                                                         'Obj',[],...
                                                                         'CCDSEC',Args.CCDSEC,...
@@ -346,10 +360,17 @@ classdef AstroImage < Component
                                 Args.(ListProp{Ilist}) = FileNames;
                             end
                             if ~isempty(Args.(ListProp{Ilist}))
+                                % the same section as in the image, but the PSF is not cropped
+                                if strcmp(ListProp{Ilist}, 'PSF')
+                                    PropCCDSEC = [];
+                                else
+                                    PropCCDSEC = Args.CCDSEC;
+                                end
                                 % do not read header
                                 try
                                     Obj = AstroImage.readImages2AstroImage(Args.(ListProp{Ilist}),'HDU',Args.(ListHDU{Ilist}),...
                                                                             'Obj',Obj,...
+                                                                            'CCDSEC',PropCCDSEC,...
                                                                             'FileType',Args.FileType,...
                                                                             'UseRegExp',Args.UseRegExp,...
                                                                             'Scale',Args.(ListScale{Ilist}),...
@@ -490,6 +511,9 @@ classdef AstroImage < Component
             %                   read the images.
             %            'CCDSEC' - CCDSEC for image to read [Xmin Xmax
             %                   Ymin Ymax]. If empty, read the entire image.
+            %                   If given, the WCS reference pixel in the
+            %                   header is corrected, and a catalog is
+            %                   cropped by X/Y.
             %                   Default is [].
             %            'FileType' - See ImageIO. Default is [].
             %            'UseRegExp' - See ImageIO. Default is false.
@@ -557,6 +581,19 @@ classdef AstroImage < Component
                         error('DataProp %s is not supported',Args.DataProp);
                 end
                 Obj = AstroImage.imageIO2AstroImage(ImIO, Args.DataProp, Args.Scale, Args.FileNames, Args.ReadHeader, Args.Obj);
+
+                if AstroImage.isSection(Args.CCDSEC)
+                    for Iobj=1:1:numel(Obj)
+                        if any(strcmpi(Args.DataProp, {'cat','catdata'}))
+                            % crop the catalog, if it has X/Y columns
+                            if ~isempty(getXY(Obj(Iobj).CatData))
+                                Obj(Iobj).CatData = cropXY(Obj(Iobj).CatData, Args.CCDSEC);
+                            end
+                        elseif Args.ReadHeader
+                            Obj(Iobj).HeaderData.Data = AstroImage.cropHeaderCell(Obj(Iobj).HeaderData.Data, Args.CCDSEC);
+                        end
+                    end
+                end
             catch ME
                 % Only a file name which matches nothing is skipped with a
                 % warning; any other failure (e.g. a header which cannot be
@@ -596,7 +633,8 @@ classdef AstroImage < Component
             %            'HDU' - HDU number to read. Default is 1.
             %            'UseMex' - employ a MeX version of FITS image
             %            reader (def. false)
-            % Output : - An AstroImage array of sub images.
+            % Output : - An AstroImage array of sub images. The WCS reference
+            %            pixel in their headers is corrected for the section.
             % AUthor : Eran Ofek (Dec 2021)
             % Example: Obj = AstroImage.readByCCDSEC(FileName, [1 100 1 100;101 200 101 200])
             
@@ -619,9 +657,45 @@ classdef AstroImage < Component
             Obj = AstroImage([Nsec 1]);
             for Isec=1:1:Nsec
                 Obj(Isec).Image = FITS.read1(FileName,Args.HDU, 'CCDSEC', CCDSEC(Isec,:),'UseMex',Args.UseMex);
-                Obj(Isec).HeaderData.Data = HeadCell;
+                Obj(Isec).HeaderData.Data = AstroImage.cropHeaderCell(HeadCell, CCDSEC(Isec,:));
             end
             
+        end
+
+        function Result = isSection(CCDSEC)
+            % Check if a CCDSEC argument asks for a section of an image
+            % Input  : - [Xmin Xmax Ymin Ymax]. Empty or all Inf is the
+            %            entire image.
+            % Output : - True if only a section is requested.
+            % Author : A.M. Krassilchtchikov (Dec 2026)
+            % Example: AstroImage.isSection([1 100 1 100])
+
+            Result = ~isempty(CCDSEC) && ~all(isinf(CCDSEC(:)));
+        end
+
+        function HeadCell = cropHeaderCell(HeadCell, CCDSEC)
+            % Correct the header of an image of which only a section was read
+            %   CRPIX1/2 are shifted to the pixels of the section, and
+            %   NAXIS1/2 are set to its size. Missing keywords are not added,
+            %   other keywords (e.g., ORIGSEC) are not changed.
+            % Input  : - A 3 column cell array of header entries.
+            %          - [Xmin Xmax Ymin Ymax] of the section.
+            %            If empty or all Inf, then do nothing.
+            % Output : - The corrected cell array.
+            % Author : A.M. Krassilchtchikov (Dec 2026)
+            % Example: H = AstroImage.cropHeaderCell({'CRPIX1',50,''; 'NAXIS1',100,''}, [11 30 1 20])
+
+            if ~isempty(HeadCell) && AstroImage.isSection(CCDSEC)
+                for Iaxis=1:1:2
+                    Start  = CCDSEC(2.*Iaxis-1);
+                    IndRef = find(strcmp(HeadCell(:,1), sprintf('CRPIX%d',Iaxis)));
+                    for Ind=IndRef(:).'
+                        HeadCell{Ind,2} = HeadCell{Ind,2} - Start + 1;
+                    end
+                    IndNax = strcmp(HeadCell(:,1), sprintf('NAXIS%d',Iaxis));
+                    HeadCell(IndNax,2) = {CCDSEC(2.*Iaxis) - Start + 1};
+                end
+            end
         end
         
         function LongProp = PropDataTranslation(ShortProp)
