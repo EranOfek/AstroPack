@@ -103,7 +103,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                pipeline versions before the insertion: aperture correction
     %                                (#1535, #1552), sign of the relative zero point (#1561), PT_ZP and
     %                                BACKMAG (#1562), epochs without calibration or relative zero
-    %                                point (#1563, #1565); see util.correctEpochPhot. Use the same value in
+    %                                point (#1563, #1565), offset between the epochs and the coadd in
+    %                                visits with changing transparency; see util.correctEpochPhot. Use the same value in
     %                                insertArchiveImageHeaders2DB. Default is false.
     %            'RewriteEpochPhot' - With CorrectEpochPhot: if true, the corrected epoch catalogs and
     %                                headers also replace the proc_Cat and proc_Head MAT files of the

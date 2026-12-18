@@ -34,13 +34,23 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     - PT_FNORM of the other epochs (issue #1565; versions before its fix) was the
     %       coadd's. It becomes the coadd's times the ratio of the epoch's and the coadd's
     %       PT_1_V1.
+    %     - Offset between the epochs and the coadd (versions before its fix): the DeltaZP of
+    %       a crop had zero mean over the visit, which is the mean magnitude level of the
+    %       epochs and not the level of the coadd (a weighted mean flux). With changing
+    %       transparency all the epochs are fainter than the coadd. The offset is the
+    %       median MAG_APER_3 difference of the same stars (PhotCalibTrans.magOffset), one
+    %       value per crop: the calibrated magnitudes, AB_ZP, PT_ZP, BACKMAG and LIMMAG
+    %       change by -Offset, PT_1_V1 by a factor 10^(-0.4*Offset). Crops whose DeltaZP do
+    %       not have zero mean were corrected before. Needs the coadd catalogs; with
+    %       fewer than 10 common stars nothing is changed.
     %     LIMMAG and LIMMAGER of the epoch follow MAG_PSF, as in the pipeline
     %     (imProc.calib.limmag). Fluxes, errors and all other values do not change.
     %     DeltaZP needs no fit: the pipeline multiplied the coadd's Norm by
     %     10^(+-0.4*DeltaZP), so it follows from PT_1_V1 of the epoch and of the coadd.
     %     A visit is corrected once: in a corrected visit the epochs have their own
     %     PT_ZP, so a visit with any PT_ZP different from the coadd's is left as it is,
-    %     except for the epochs without calibration or relative zero point, and PT_FNORM.
+    %     except for the epochs without calibration or relative zero point, PT_FNORM, and
+    %     the offset to the coadd, which is recognized by the mean DeltaZP.
     %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
     %     are left as they are.
     % Input  : - Visit directory, with the *_sci_proc_Cat_1.mat and
@@ -71,7 +81,8 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %            .Rewritten (names of the replaced files), and per epoch catalog:
     %            .DeltaZP [mag] (NaN if not known), .AperCorr, .EpochZP, .HeadZP,
     %            .NoCalib, .NoDeltaZP, .FNorm (true where this correction was made),
-    %            .AperShift (Ncat x 4: epoch constant minus the coadd's for A1, A2, A4, PS [mag]).
+    %            .AperShift (Ncat x 4: epoch constant minus the coadd's for A1, A2, A4, PS [mag]),
+    %            .Offset (epochs minus coadd, as subtracted [mag]; 0 where it was not corrected).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(VisitDir);   % in memory only
     %          pipeline.last.insertDB.util.correctEpochPhot(VisitDir, 'Rewrite',true);  % also the files
@@ -130,10 +141,25 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
         DeltaZP(NoDelta) = NaN;
     end
 
+    % crops without the offset to the coadd: it is measured on the coadd and epoch catalogs
+    DoOffset = Ver >= Par.VerScalar(1,:)*Par.VerWeight & zeroMeanCrops(Head, DeltaZP, Par);
+    if any(DoOffset) && isempty(CoaddCat)
+        [NewCat, NewHead] = readCoadds(VisitDir, Par);
+        if isempty(NewCat)
+            DoOffset(:) = false;
+        else
+            CoaddCat  = NewCat;
+            CoaddHead = NewHead;
+        end
+    end
+    if any(DoOffset) && isempty(Cat)
+        [Cat, Head] = readEpochs(VisitDir);
+    end
+
     Ncat = numel(Head);
     Info = struct('Status',"not affected", 'Rewritten',strings(1,0), 'DeltaZP',DeltaZP, 'AperCorr',false(Ncat,1), ...
                   'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'NoCalib',DoBlank, ...
-                  'NoDeltaZP',NoDelta, 'FNorm',false(Ncat,1), 'AperShift',nan(Ncat, numel(Par.Tags)));
+                  'NoDeltaZP',NoDelta, 'FNorm',false(Ncat,1), 'AperShift',nan(Ncat, numel(Par.Tags)), 'Offset',zeros(Ncat,1));
     DoHead = isfinite(DeltaZP) & isfinite(EpochZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight;
     DoZP   = isfinite(DeltaZP) & WrongSign;
     DoAper = IsScalar | IsSurface;
@@ -182,10 +208,22 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
         Info.EpochZP = DoZP;
         Info.HeadZP  = DoHead;
     end
+
+    % the offset of the epochs from the coadd, on the corrected magnitudes
+    if any(DoOffset)
+        Info.Offset = coaddOffset(Cat, Head, CoaddCat, CoaddHead, DoOffset, Par);
+        for Ih = find(Info.Offset)'
+            shiftMagnitudes(Cat(Ih), -Info.Offset(Ih), Par);
+            setKey(Head(Ih), 'PT_1_V1', numValue(keyValue(Head(Ih), 'PT_1_V1')) .* 10.^(-0.4.*Info.Offset(Ih)));
+            for Key = ["PT_ZP", "BACKMAG", "LIMMAG"]
+                shiftKey(Head(Ih), char(Key), -Info.Offset(Ih));
+            end
+        end
+    end
     % after the Norm was corrected
     Info.FNorm = correctFNorm(Head, CoaddNorm, CoaddFNorm, isfinite(DeltaZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight, Par);
 
-    DoCat = Info.AperCorr | DoZP | DoBlank | NoDelta;
+    DoCat = Info.AperCorr | DoZP | DoBlank | NoDelta | Info.Offset ~= 0;
     if any(DoCat | DoHead | Info.FNorm)
         Info.Status = "corrected";
         if Args.Rewrite
@@ -219,6 +257,7 @@ function Par = parameters
     Par.RefMag        = "MAG_APER_3";
     Par.RefFlux       = "FLUX_APER_3";
     Par.ZPCol         = "AB_ZP";
+    Par.OffsetMinSN   = 100;                               % S/N in the coadd of the stars for the offset to the coadd
     Par.BlankCols     = '^(MAG|MAGERR)_(APER_\d+|PSF)$|^AB_ZP$';             % of epochs without calibration
     Par.BlankKeys     = '^PT_(\d+|P)_[VF]\d+$|^PT_P_N[XY][12]$|^(PT_FNORM|BACKMAG|LIMMAG|LIMMAGER)$';
     Par.NoDeltaKeys   = '^(PT_1_V1|PT_FNORM|PT_ZP|BACKMAG|LIMMAG|LIMMAGER)$';  % of epochs without a relative zero point
@@ -340,6 +379,54 @@ function [DeltaZP, CoaddZP, CoaddNorm, CoaddFNorm] = relativeZP(Head, CoaddHead,
     Ratio(~(Ratio > 0 & isfinite(Ratio))) = NaN;           % not calibrated
     Sign    = 2 .* WrongSign - 1;                          % Norm ~ 10^(+0.4*DeltaZP) with the wrong sign
     DeltaZP = Sign .* 2.5 .* log10(Ratio);
+end
+
+function Flag = zeroMeanCrops(Head, DeltaZP, Par)
+    % The epochs of the crops whose DeltaZP have zero mean, as written before the offset to
+    % the coadd was taken into account. A single epoch is its own reference.
+    Flag = false(numel(Head), 1);
+    Crop = arrayfun(@(H) numValue(keyValue(H, 'CROPID')), Head(:));
+    for Icrop = unique(Crop(isfinite(Crop) & isfinite(DeltaZP)))'
+        In = Crop == Icrop & isfinite(DeltaZP);
+        Flag(In) = sum(In) > 1 && abs(mean(DeltaZP(In))) < Par.TolNorm;
+    end
+end
+
+function Offset = coaddOffset(Cat, Head, CoaddCat, CoaddHead, Use, Par)
+    % Offset of the epochs Use from the coadd of their crop [mag], one value per crop, on the
+    % aperture-correction stars of the coadd, as PhotCalibTrans.epochOffset; 0 if not measured
+    Offset  = zeros(numel(Cat), 1);
+    Crop    = arrayfun(@(H) numValue(keyValue(H, 'CROPID')), Head(:));
+    Cols    = ["RA", "Dec", Par.RefMag];
+    BadMask = badMask(Par);
+    for Ik = 1:min(numel(CoaddCat), numel(CoaddHead))
+        In = find(Use & Crop == numValue(keyValue(CoaddHead(Ik), 'CROPID')));
+        [Found, Loc] = ismember([Par.SelCols, Par.RefMag], string(CoaddCat(Ik).ColNames));
+        if ~isempty(In) && all(Found) && ~isempty(CoaddCat(Ik).Catalog)
+            V    = double(columns(CoaddCat(Ik).Catalog, Loc));
+            Sel  = V(:,3) > Par.OffsetMinSN & starMask(V(:,3), V(:,4), V(:,5), chi2Floor(CoaddHead(Ik), Par), BadMask, Par);
+            Star = cell(numel(In), 1);
+            for Ii = 1:numel(In)
+                Star{Ii} = zeros(0, 3);
+                [Found, Loc] = ismember(Cols, string(Cat(In(Ii)).ColNames));
+                if all(Found) && ~isempty(Cat(In(Ii)).Catalog)
+                    Star{Ii} = double(columns(Cat(In(Ii)).Catalog, Loc));
+                end
+            end
+            Off = PhotCalibTrans.magOffset(V(Sel, [1 2 6]), Star);
+            if abs(Off) > Par.TolZP
+                Offset(In) = Off;
+            end
+        end
+    end
+end
+
+function Floor = chi2Floor(CoaddHead, Par)
+    % Systematic floor of the chi2 selection: SNCHI2 of the coadd, in the range allowed [mag]
+    Floor = min(max(numValue(keyValue(CoaddHead, 'SNCHI2')), Par.SysFloorRange(1)), Par.SysFloorRange(2));
+    if isnan(Floor)
+        Floor = Par.SysFloorRange(1);
+    end
 end
 
 function shiftMagnitudes(Cat, Shift, Par)
@@ -490,10 +577,7 @@ function Shift = epochShifts(A, G, D, Coef, Nrow, Needed, Head, CoaddCat, CoaddH
     Star    = cell(Ncoadd, 1);                             % [RA Dec] of the selected stars
     for Ik = 1:Ncoadd
         CropC(Ik) = numValue(keyValue(CoaddHead(Ik), 'CROPID'));
-        Floor(Ik) = min(max(numValue(keyValue(CoaddHead(Ik), 'SNCHI2')), Par.SysFloorRange(1)), Par.SysFloorRange(2));
-        if isnan(Floor(Ik))
-            Floor(Ik) = Par.SysFloorRange(1);
-        end
+        Floor(Ik) = chi2Floor(CoaddHead(Ik), Par);
         Star{Ik} = zeros(0, 2);
         [Found, Loc] = ismember(Par.SelCols, string(CoaddCat(Ik).ColNames));
         if all(Found) && ~isempty(CoaddCat(Ik).Catalog)

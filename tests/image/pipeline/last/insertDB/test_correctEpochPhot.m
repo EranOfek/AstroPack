@@ -1,5 +1,6 @@
 function tests = test_correctEpochPhot
-    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563, #1565).
+    % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563, #1565)
+    % and for the offset between the epochs and the coadd.
     %
     % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, an
     % epoch offset of it, and a DeltaZP per epoch catalog, all known. It is written
@@ -35,6 +36,54 @@ function testEveryVersionGivesTheSame(TestCase)
             verifyEqual(TestCase, Info.AperShift, repmat(D.Off, 6, 1), 'AbsTol', 1e-9);
         end
     end
+end
+
+function testOffsetToCoadd(TestCase)
+    % Changing transparency: all the epochs of a crop are fainter than the coadd by a
+    % constant, for every version. After the correction they have the coadd's magnitudes.
+    % Headers given alone get the same values. The second time nothing is done.
+    Off = [0.300 0.020];
+    for Ver = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-22-gabc", "main:lv1.4.0-33-gabc", "HEAD:lv1.4.1"]
+        D = localVisit(Ver, 60, [1 1], Off);
+        [Cat, Head, Info] = localRun(D);
+        localVerify(TestCase, Cat, Head, D);
+        verifyEqual(TestCase, Info.Status, "corrected");
+        verifyEqual(TestCase, Info.Offset, repmat(Off(:), 3, 1), 'AbsTol', 1e-9);
+        for Ic = 1:6
+            Icrop = 2 - mod(Ic, 2);
+            verifyEqual(TestCase, Cat(Ic).getCol('MAG_APER_3'), D.CoaddCat(Icrop).getCol('MAG_APER_3'), 'AbsTol', 1e-9);
+        end
+        D.Cat = Cat;  D.Head = Head;
+        [~, ~, Info] = localRun(D);
+        verifyEqual(TestCase, Info.Status, "corrected before");
+        verifyFalse(TestCase, any(Info.Offset));
+
+        D   = localVisit(Ver, 60, [1 1], Off);
+        Dir = localWrite(TestCase, D, "object");
+        [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+        [~, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat, 'Rewrite',true);
+        localVerify(TestCase, [], Head, D);
+        localVerifyFiles(TestCase, Dir, D);
+    end
+end
+
+function testOffsetAfterOtherCorrections(TestCase)
+    % A visit corrected before the offset was known gets only the offset.
+    D = localVisit(":lv1.2.4", 60, [1 1], [0.300 0.020]);
+    Full = {D.Cat.Catalog};
+    for Ic = 1:6                                           % no stars for the offset
+        D.CoaddCat(2 - mod(Ic, 2)).Catalog(:, strcmp(D.CoaddCat(1).ColNames, 'MAG_APER_3')) = NaN;
+    end
+    [Cat, Head, Info] = localRun(D);
+    verifyFalse(TestCase, any(Info.Offset));
+    verifyTrue(TestCase, all(Info.AperCorr & Info.EpochZP & Info.HeadZP));
+    D2 = localVisit(":lv1.2.4", 60, [1 1], [0.300 0.020]);
+    verifyEqual(TestCase, {D2.Cat.Catalog}, Full);
+    D2.Cat = Cat;  D2.Head = Head;
+    [Cat, Head, Info] = localRun(D2);
+    localVerify(TestCase, Cat, Head, D2);
+    verifyFalse(TestCase, any([Info.AperCorr; Info.EpochZP; Info.HeadZP]));
+    verifyTrue(TestCase, all(Info.Offset > 0));
 end
 
 function testTwiceIsOnce(TestCase)
@@ -290,7 +339,7 @@ function S = localSubset(D, Use)
     % The epoch catalogs Use of a visit
     S = D;
     S.Cat = D.Cat(Use);  S.Head = D.Head(Use);  S.Cat0 = D.Cat0(Use);
-    S.DZP = D.DZP(Use);  S.Norm0 = D.Norm0(Use);  S.Lim = D.Lim(Use,:);
+    S.DZP = D.DZP(Use);  S.CO = D.CO(Use);  S.Norm0 = D.Norm0(Use);  S.Lim = D.Lim(Use,:);
 end
 
 function localVerifyBlank(TestCase, Cat, Head, D)
@@ -298,7 +347,7 @@ function localVerifyBlank(TestCase, Cat, Head, D)
     for Ic = 1:numel(Cat)
         verifyTrue(TestCase, all(isnan(Cat(Ic).getCol(Blank)), 'all'));
         Other = find(~ismember(Cat(Ic).ColNames, Blank));
-        verifyEqual(TestCase, Cat(Ic).Catalog(:,Other), D.Cat0{2}(:,Other), 'Other columns changed.');
+        verifyEqual(TestCase, Cat(Ic).Catalog(:,Other), D.Cat0{2*Ic}(:,Other), 'Other columns changed.');
         for Key = {'PT_1_V1','PT_2_V1','PT_2_F1','PT_P_V1','PT_FNORM','PT_ZP','BACKMAG','LIMMAG','LIMMAGER'}
             verifyTrue(TestCase, isnan(Head(Ic).getVal(Key{1})), Key{1});
         end
@@ -318,7 +367,7 @@ function localVerify(TestCase, Cat, Head, D)
         if ~isempty(Cat)
             verifyEqual(TestCase, Cat(Ic).Catalog, D.Cat0{Ic}, 'AbsTol', 1e-9);
         end
-        Z   = D.DZP(Ic);
+        Z   = D.DZP(Ic) + D.CO(Ic);
         Val = cellfun(@(K) Head(Ic).getVal(K), {'PT_ZP','BACKMAG','LIMMAG','LIMMAGER','APC0_A1','APC0_A2','APC0_A4','APC0_PS'});
         verifyEqual(TestCase, Val, [25 - Z, 20 - Z, D.Lim(Ic,:), D.C0 + D.Off], 'AbsTol', 1e-9);
         verifyEqual(TestCase, Head(Ic).getVal('PT_1_V1'), D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
@@ -344,10 +393,13 @@ function B = localBytes(Dir)
     B = {fileread(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat')), fileread(fullfile(Dir, 'LAST_sci_proc_Head_1.mat'))};
 end
 
-function D = localVisit(Ver, Nbright, ScaleDZP)
+function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
     % 3 epochs x 2 crops, ordered by epoch, then crop, as written by version Ver, with
     % Nbright stars in the S/N range of the aperture correction. The DeltaZP of the
-    % crops are multiplied by ScaleDZP.
+    % crops are multiplied by ScaleDZP. Offset: epochs minus coadd, per crop.
+    if nargin < 4
+        Offset = [0 0];
+    end
     if nargin < 2
         Nbright = 60;
     end
@@ -368,6 +420,7 @@ function D = localVisit(Ver, Nbright, ScaleDZP)
     rng(1561);
     Nstar   = 100;  Sc = 1.25/3600;  Norm = [0.50 0.45];
     D.DZP   = reshape((ScaleDZP .* [0.030 -0.012; 0.004 0.150; -0.034 -0.138]).', 1, []);
+    D.CO    = repmat(Offset, 1, 3);
     D.Norm0 = repmat(Norm, 1, 3);
     D.C0    = [-0.25 -0.08 0.04 0.18];                      % A1 A2 A4 PS
     D.Off   = [-0.012 -0.004 0.003 0.009];
@@ -384,15 +437,18 @@ function D = localVisit(Ver, Nbright, ScaleDZP)
     end
     for Ic = 1:6
         Icrop = 2 - mod(Ic, 2);  Iep = ceil(Ic/2);  Z = D.DZP(Ic);
+        CO    = D.CO(Ic);
         Need  = Surf{Icrop} + D.Off;                        % the correction the epoch needs
-        Right = localCat(Pos{Icrop}, Need, Need, SN{Icrop}, 25 - Z);
+        PosE  = Pos{Icrop};
+        PosE(:,5) = PosE(:,5) .* 10.^(-0.4*(Z + CO));       % the same stars through the transparency of the epoch
+        Right = localCat(PosE, Need, Need, SN{Icrop}, 25 - Z - CO);
         Given = Surf{Icrop} + HasOff*D.Off;
         if IsScalar
             Given = Applied;
         end
         D.Cat0{Ic}  = Right.Catalog;
         D.Lim(Ic,:) = localLimMag(Right);
-        D.Cat(Ic)   = localCat(Pos{Icrop}, Need, Given, SN{Icrop}, 25 + Sign*Z);
+        D.Cat(Ic)   = localCat(PosE, Need, Given, SN{Icrop}, 25 + Sign*Z);
         Lim  = localLimMag(D.Cat(Ic));
         Name = sprintf('LAST.01.01.01_20260118.1949%02d.000_clear_0001_%03d_001_%03d_sci_proc_Image_1.fits', 10+Iep, Iep, Icrop);
         Keys = {'CROPID',Icrop; 'FILENAME',Name; 'PIPEVER',char(Ver); 'PT_1_V1',Norm(Icrop)*10^(Sign*0.4*Z); ...

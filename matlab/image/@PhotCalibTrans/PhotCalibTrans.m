@@ -298,7 +298,9 @@ classdef PhotCalibTrans < Component
         % The stars the positional aperture correction was fitted on and how
         % they were selected, so that the epochs of a coadd can fit their own
         % constant term on the same stars (epochAperCorrConst, called by
-        % applyPhotCalibShifts). Struct with .RA, .Dec [deg] (column vectors),
+        % applyPhotCalibShifts) and be put on the coadd's magnitude scale
+        % (epochOffset). Struct with .RA, .Dec [deg], .SN and .Mag, the
+        % calibrated magnitude in the reference aperture (column vectors),
         % .RefFluxCol, .Sel (the selection arguments of calcAperCorr),
         % .SigmaClip, .MaxIter; [] when calcAperCorr did not fit a positional
         % correction or the catalog has no RA/Dec (e.g. a calibration restored
@@ -5018,12 +5020,18 @@ classdef PhotCalibTrans < Component
                     end
                     Obj.AperCorrPositional = PosCell;
                     Obj.AperCorrColorTerm  = ColCell;
-                    % The fitted stars (RA, Dec) and their selection, for the
-                    % per-epoch constant (epochAperCorrConst). Left empty when
+                    % The fitted stars (RA, Dec, S/N, magnitude) and their
+                    % selection, for the per-epoch constant (epochAperCorrConst)
+                    % and the epoch offset (epochOffset). Left empty when
                     % the catalog has no sky coordinates.
                     try
                         [RAall, DecAll] = CatObj.getLonLat('deg');
+                        SNall  = tryGetCol(CatObj, Args.SNColName);
+                        MagAll = tryGetCol(CatObj, strrep(Args.RefFluxCol, 'FLUX_', Obj.MagColPrefix));
+                        if isempty(SNall);  SNall  = nan(numel(RAall), 1); end
+                        if isempty(MagAll); MagAll = nan(numel(RAall), 1); end
                         Obj.AperCorrStars = struct('RA', RAall(Mask), 'Dec', DecAll(Mask), ...
+                            'SN', SNall(Mask), 'Mag', MagAll(Mask), ...
                             'RefFluxCol', Args.RefFluxCol, 'Sel', Sel, ...
                             'SigmaClip', Args.PosSigmaClip, 'MaxIter', Args.PosMaxIter);
                     catch
@@ -5430,6 +5438,71 @@ classdef PhotCalibTrans < Component
                     end
                 end
             end
+        end
+
+        function [Offset, OffsetEpoch] = epochOffset(Obj, EpochCat, DeltaZP, ExpTime, Args)
+            % Offset between the magnitudes of the epochs and of their coadd.
+            %   The epoch zero points are the coadd's shifted by DeltaZP, whose
+            %   mean over the visit is 0. This is the mean magnitude level of
+            %   the epochs, while the coadd follows their mean flux, weighted
+            %   by 1/variance. When the transparency changes during the visit
+            %   the two differ, and all the epochs are fainter than the coadd.
+            %   The offset is measured on the coadd's aperture-correction stars
+            %   (AperCorrStars) above MinSN, in the reference aperture, with
+            %   PhotCalibTrans.magOffset.
+            % Input  : - PhotCalibTrans object of the coadd (scalar).
+            %          - [Nepoch x 1] AstroImage or AstroCatalog of the epochs,
+            %            with the FLUX_* columns, RA/Dec and X/Y.
+            %          - [Nepoch x 1] DeltaZP [mag], zero mean.
+            %          - [Nepoch x 1] exposure time of the epochs [s].
+            %          * ...,key,val,...
+            %            'MagSystem' - Magnitude system. Default is 'AB'.
+            %            'MinSN'     - Minimum S/N of the stars in the coadd.
+            %                   Default is 100.
+            % Output : - Offset [mag], epochs minus coadd (positive: the epochs
+            %            are fainter). 0 if it cannot be measured.
+            %          - [Nepoch x 1] offset of every epoch (NaN if not measured).
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: Offset = PC.epochOffset(AllSI(:,1), DeltaZP, 20*ones(20,1));
+            arguments
+                Obj(1,1)
+                EpochCat
+                DeltaZP
+                ExpTime
+                Args.MagSystem char = 'AB'
+                Args.MinSN (1,1) double = 100
+            end
+            Nepoch      = numel(EpochCat);
+            Offset      = 0;
+            OffsetEpoch = nan(Nepoch, 1);
+            St = Obj.AperCorrStars;
+            if ~isstruct(St) || ~isfield(St, 'Mag') || isempty(St.RA)
+                return;
+            end
+            ZP_base   = Obj.evaluateZP('MagSystem', Args.MagSystem);
+            HasTran2D = ~isempty(Obj.TransModel.Tran2DObj) && Obj.TransModel.UseTran2D;
+            Star      = cell(Nepoch, 1);
+            for Ie = 1:Nepoch
+                Star{Ie} = zeros(0, 3);
+                Cat = EpochCat(Ie);
+                if isa(Cat, 'AstroImage')
+                    Cat = Cat.CatData;
+                end
+                if isfinite(DeltaZP(Ie)) && ~isempty(Cat) && ~isempty(Cat.Catalog) && ...
+                        all(ismember({'RA','Dec',St.RefFluxCol}, Cat.ColNames))
+                    [RA, Dec] = Cat.getLonLat('deg');
+                    ZP = ZP_base - DeltaZP(Ie);
+                    if HasTran2D && all(ismember({'X','Y'}, Cat.ColNames))
+                        FieldCorr = Obj.TransModel.Tran2DObj.forward(Cat.getCol({'X','Y'}));
+                        ZP = ZP - FieldCorr(:);
+                    end
+                    Flux = Cat.getCol(St.RefFluxCol);
+                    ZP   = ZP + zeros(size(Flux));
+                    Star{Ie} = [RA(:), Dec(:), PhotCalibTrans.fluxToMag(Obj.MagType, Flux./ExpTime(Ie), ZP)];
+                end
+            end
+            Use = St.SN > Args.MinSN;
+            [Offset, OffsetEpoch] = PhotCalibTrans.magOffset([St.RA(Use), St.Dec(Use), St.Mag(Use)], Star);
         end
 
         function HeaderObj = aperCorrToHeader(Obj, HeaderObj)
@@ -7762,6 +7835,16 @@ classdef PhotCalibTrans < Component
             %            'EpochAperCorrMatchRadius' - Radius [arcsec] for
             %                        matching the epoch stars to the coadd's.
             %                        Default is 2.
+            %            'MatchCoadd' - Put the epochs on the magnitude scale of the
+            %                        coadd: one offset per crop, the median
+            %                        difference of the same stars in the epochs
+            %                        and in the coadd (epochOffset), is added to
+            %                        the DeltaZP of all its epochs. Without it
+            %                        all the epochs are fainter than the coadd
+            %                        when the transparency changes during the
+            %                        visit. Not done for a single epoch, nor
+            %                        with fewer than 10 common stars.
+            %                        Default is true.
             %            'UpdateHeader' - Write PT_* to epoch headers: the coadd's
             %                        values, except PT_1_V1 (Norm) and PT_ZP, which
             %                        are the epoch's own (shifted by its DeltaZP).
@@ -7816,7 +7899,8 @@ classdef PhotCalibTrans < Component
             %            When PropagateBackMag/PropagateLimMag is true, the
             %            epoch headers also carry BACKMAG/LIMMAG keys.
             %          - [Nepoch × Ncrop] per-epoch Norm values.
-            %          - [Nepoch × Ncrop] DeltaZP matrix [mag].
+            %          - [Nepoch × Ncrop] DeltaZP matrix [mag], as applied: zero
+            %            mean per crop, plus the offset to the coadd ('MatchCoadd').
             % Author : D. Kovaleva (Apr 2026)
             % Example: % Multi-crop fast path (instance call):
             %          [AIs, Norms, DZP] = PC.applyPhotCalibShifts(AllSI, 'DeltaZP', ZPdif);
@@ -7851,6 +7935,7 @@ classdef PhotCalibTrans < Component
                 Args.EpochAperCorrConst logical = true
                 Args.EpochAperCorrMinStars (1,1) double = 10
                 Args.EpochAperCorrMatchRadius (1,1) double = 2
+                Args.MatchCoadd logical = true
                 Args.UpdateHeader logical = true
                 Args.MagSystem char = 'AB'
                 Args.Verbose logical = false
@@ -7933,7 +8018,8 @@ classdef PhotCalibTrans < Component
 
             % Mean-center DeltaZP per crop: coadd ZP reflects the pooled
             % data level across epochs, not epoch 1's level. No-op if the
-            % input is already centered.
+            % input is already centered. The mean magnitude is only close to the
+            % level of the coadd; MatchCoadd below adds the difference.
             DeltaZP = DeltaZP - mean(DeltaZP, 1, 'omitnan');
 
             % =============================================================
@@ -8063,6 +8149,23 @@ classdef PhotCalibTrans < Component
                         Ic, ZP_base, NormOrig);
                 end
 
+                ExpTimeEpochs = repmat(ExpTime_coadd, Nepoch, 1);
+                for Ie = 1:Nepoch
+                    AIie = EpochAIs(Ie, Ic);
+                    if isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)
+                        ExpTimeVal = AIie.HeaderData.getVal('EXPTIME');
+                        if ~isempty(ExpTimeVal) && isnumeric(ExpTimeVal)
+                            ExpTimeEpochs(Ie) = ExpTimeVal;
+                        end
+                    end
+                end
+
+                % From the mean magnitude level of the epochs to the level of the coadd
+                if Args.MatchCoadd && Nepoch > 1
+                    DeltaZP(:, Ic) = DeltaZP(:, Ic) + PC_c.epochOffset(EpochAIs(:, Ic), ...
+                        DeltaZP(:, Ic), ExpTimeEpochs, 'MagSystem', Args.MagSystem);
+                end
+
                 for Ie = 1:Nepoch
                     dZP = DeltaZP(Ie, Ic);
                     % A fainter epoch (dZP > 0) has a lower transmission. An
@@ -8082,13 +8185,7 @@ classdef PhotCalibTrans < Component
                     HasCat = ~isempty(CatObj) && ~isempty(CatObj.Catalog) && size(CatObj.Catalog, 1) > 0;
                     ConstShift = [];   % the epoch's own aperture-correction constant minus the coadd's
 
-                    ExpTime_epoch = ExpTime_coadd;
-                    if isa(AIie, 'AstroImage') && ~isempty(AIie.HeaderData)
-                        ExpTimeVal = AIie.HeaderData.getVal('EXPTIME');
-                        if ~isempty(ExpTimeVal) && isnumeric(ExpTimeVal)
-                            ExpTime_epoch = ExpTimeVal;
-                        end
-                    end
+                    ExpTime_epoch = ExpTimeEpochs(Ie);
 
                     if HasCat && (Args.AddMag || Args.AddZP)
                         % Direct numeric access — avoids per-call array2table
@@ -8985,6 +9082,64 @@ classdef PhotCalibTrans < Component
                 Mag = convert.magnitude(Flux, Flux0);
             else
                 Mag = convert.luptitude(Flux, Flux0);
+            end
+        end
+
+        function [Offset, OffsetEpoch] = magOffset(Ref, Star, Args)
+            % Offset of the magnitudes of the epochs of a visit from a reference catalog.
+            %   For every epoch, the median over the stars of the magnitude in
+            %   the epoch minus the reference, with the nearest source within
+            %   MatchRadius; the offset is the median over the epochs.
+            %   Used by applyPhotCalibShifts (through epochOffset) and by
+            %   pipeline.last.insertDB.util.correctEpochPhot.
+            % Input  : - [Nref x 3] reference stars: RA, Dec [deg], magnitude.
+            %          - {Nepoch x 1} cell of the sources of every epoch, with
+            %            the same three columns.
+            %          * ...,key,val,...
+            %            'MinStars'    - Minimum number of common stars; an epoch
+            %                   with fewer is not used. Default is 10.
+            %            'MatchRadius' - Match radius [arcsec]. Default is 2.
+            % Output : - Offset [mag]; 0 if no epoch has enough stars.
+            %          - [Nepoch x 1] offset of every epoch (NaN if not used).
+            % Author : D. Kovaleva (Dec 2026)
+            % Example: Offset = PhotCalibTrans.magOffset([RA, Dec, Mag], {[RA, Dec, Mag+0.1]});
+            arguments
+                Ref
+                Star cell
+                Args.MinStars (1,1) double = 10
+                Args.MatchRadius (1,1) double = 2
+            end
+            Nepoch      = numel(Star);
+            OffsetEpoch = nan(Nepoch, 1);
+            Ref  = double(Ref(all(isfinite(Ref), 2), :));
+            Nref = size(Ref, 1);
+            R    = Args.MatchRadius / 3600;
+            CosD = cosd(median(Ref(:, 2)));
+            for Ie = 1:Nepoch
+                S = double(Star{Ie});
+                S = sortrows(S(all(isfinite(S), 2), :), 2);
+                if Nref >= Args.MinStars && size(S, 1) >= Args.MinStars
+                    % candidates of every reference star: the sources within the radius in Dec
+                    Edges = [-Inf; S(:, 2); Inf];
+                    [~, ~, First] = histcounts(Ref(:, 2) - R, Edges);
+                    [~, ~, Last]  = histcounts(Ref(:, 2) + R, Edges);
+                    Ncand = Last - First;                      % rows First..Last-1 of S
+                    Iref  = repelem((1:Nref)', Ncand);
+                    Irow  = repelem(First, Ncand) + (0:sum(Ncand)-1)' - repelem(cumsum(Ncand) - Ncand, Ncand);
+                    Dra   = mod(S(Irow, 1) - Ref(Iref, 1) + 180, 360) - 180;
+                    D2    = (Dra .* CosD).^2 + (S(Irow, 2) - Ref(Iref, 2)).^2;
+                    In    = D2 <= R.^2;
+                    % the nearest one
+                    P     = sortrows([Iref(In), D2(In), Irow(In)]);
+                    P     = P([true(min(size(P, 1), 1), 1); diff(P(:, 1)) > 0], :);
+                    if size(P, 1) >= Args.MinStars
+                        OffsetEpoch(Ie) = median(S(P(:, 3), 3) - Ref(P(:, 1), 3));
+                    end
+                end
+            end
+            Offset = median(OffsetEpoch, 'omitnan');
+            if isnan(Offset)
+                Offset = 0;
             end
         end
 

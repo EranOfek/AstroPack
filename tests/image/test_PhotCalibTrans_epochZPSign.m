@@ -125,7 +125,70 @@ function testThroughputFollowsNorm(TestCase)
     verifyEqual(TestCase, FNorm(2)/FNorm(1), 10^(-0.4*DZ), 'RelTol', 1e-12);
 end
 
+function testEpochsOnTheCoaddScale(TestCase)
+    % Transparency changing by 2.5 mag during the visit: the epochs get the
+    % magnitudes of the coadd, in the catalogs and in the header zero points.
+    [PC, AI, Trans] = localCloudyVisit();
+    DZ = -2.5*log10(Trans(:)/Trans(1));
+    [Out, Norm, DeltaZP] = PC.applyPhotCalibShifts(AI, 'DeltaZP', DZ, 'Verbose', false);
+    Level = -2.5*log10(Trans(:));                          % of every epoch below the coadd
+    verifyEqual(TestCase, DeltaZP, Level, 'AbsTol', 1e-6);
+    for Ie = 1:numel(Trans)
+        verifyEqual(TestCase, Out(Ie).CatData.getCol('MAG_AB_APER_3'), PC.AperCorrStars.Mag, 'AbsTol', 1e-6);
+        verifyEqual(TestCase, Out(Ie).HeaderData.getVal('PT_ZP'), PC.PhotZP - Level(Ie), 'AbsTol', 1e-6);
+        verifyEqual(TestCase, Out(Ie).HeaderData.getVal('PT_1_V1'), Norm(Ie), 'RelTol', 1e-12);
+    end
+    % without it the offset remains, the same for all the epochs
+    [PC, AI] = localCloudyVisit();
+    [Out, ~, DeltaZP] = PC.applyPhotCalibShifts(AI, 'DeltaZP', DZ, 'MatchCoadd', false, 'Verbose', false);
+    verifyEqual(TestCase, mean(DeltaZP), 0, 'AbsTol', 1e-12);
+    Diff = Out(1).CatData.getCol('MAG_AB_APER_3') - PC.AperCorrStars.Mag;
+    verifyEqual(TestCase, Diff, mean(Level)*ones(size(Diff)), 'AbsTol', 1e-6);
+end
+
+function testTooFewStarsForTheOffset(TestCase)
+    % Fewer than 10 stars above the S/N limit: the mean level, no offset.
+    [PC, AI, Trans] = localCloudyVisit();
+    PC.AperCorrStars.SN(10:end) = 50;
+    [~, ~, DeltaZP] = PC.applyPhotCalibShifts(AI, 'DeltaZP', -2.5*log10(Trans(:)), 'Verbose', false);
+    verifyEqual(TestCase, mean(DeltaZP), 0, 'AbsTol', 1e-12);
+end
+
+function testMagOffset(TestCase)
+    % Nearest source within 2 arcsec, across RA = 0; unrelated sources and
+    % epochs with few stars are not used.
+    rng(1);
+    N    = 200;
+    Ref  = [mod(359.9 + 0.2*rand(N,1), 360), 60 + 0.2*rand(N,1), 12 + 3*rand(N,1)];
+    Near = [mod(Ref(:,1) + 0.5/3600/cosd(60), 360), Ref(:,2) - 0.3/3600, Ref(:,3) + 0.1];
+    Far  = [Ref(:,1), Ref(:,2) + 2.5/3600, Ref(:,3) - 5];
+    Close = [Ref(:,1), Ref(:,2) + 1.5/3600, Ref(:,3) - 5];
+    [Offset, Epoch] = PhotCalibTrans.magOffset(Ref, {[Far; Near]; [Close; Near]; Near(1:5,:); zeros(0,3)});
+    verifyEqual(TestCase, Epoch, [0.1; 0.1; NaN; NaN], 'AbsTol', 1e-9);
+    verifyEqual(TestCase, Offset, 0.1, 'AbsTol', 1e-9);
+    verifyEqual(TestCase, PhotCalibTrans.magOffset(zeros(0,3), {Near}), 0);
+end
+
 %% Local functions
+
+function [PC, AI, Trans] = localCloudyVisit()
+    % Four epochs of the same stars with the transparency Trans relative to the
+    % coadd, and the coadd's stars with their magnitudes.
+    Trans = [1.4 1.3 0.6 0.14];
+    PC    = localFittedPC();
+    PC.AperCorrPositional = {};
+    AI    = localEpochs(Trans);
+    Ref   = localExposureCat(1);
+    XY    = Ref.getCol({'X', 'Y'});
+    RA    = 100 + XY(:,1)*1.25/3600;
+    Dec   = 10 + XY(:,2)*1.25/3600;
+    ZP    = PC.evaluateZP() - reshape(PC.TransModel.Tran2DObj.forward(XY), [], 1);
+    Mag   = PhotCalibTrans.fluxToMag(PC.MagType, Ref.getCol('FLUX_APER_3')/20, ZP);
+    PC.AperCorrStars = struct('RA', RA, 'Dec', Dec, 'SN', 200*ones(size(RA)), 'Mag', Mag, 'RefFluxCol', 'FLUX_APER_3');
+    for Ie = 1:numel(Trans)
+        AI(Ie).CatData.insertCol([RA, Dec], Inf, {'RA', 'Dec'}, {'deg', 'deg'});
+    end
+end
 
 function AI = localEpochs(Scale)
     % Epoch images (catalog and header) of the same stars, fluxes multiplied by Scale.
