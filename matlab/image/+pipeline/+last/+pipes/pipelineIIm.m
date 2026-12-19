@@ -14,17 +14,25 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %    9. pipeline.last.transients.matchKnown - galaxies, stars, asteroids, comets.
     %   10. pipeline.last.transients.flagCandidates - measure, flag, meta data, calibrate.
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
+    %   14. imProc.sub.pairProducts - the pair keywords in the header
+    %       of D, D set to zero outside the reference.
     %    6. imProc.sub.makeInjectionList, injectSources - artificial
     %       sources (optional, 'Injection' 'realtime' or 'parallel').
     %   13. imProc.sub.evalInjection - the recovery of the
     %       artificial sources (optional).
     %   With several references per New ('RefMode','all'),
-    %   each pair owns a part of its New (block 4) and keeps only the
-    %   candidates in it (block 8), so the lists of the pairs do not
-    %   overlap and block 11 is not needed.
+    %   each pair owns a part of its New (block 4). With 'Owned','flag'
+    %   each pair keeps all its candidates inside the reference, and the
+    %   column OWNED tells which pair owns each one (block 8); TCL1 has
+    %   them all, and the cutouts and TCL2 only the owned ones (block 12),
+    %   so block 11 is not needed. With 'Owned','cut' each pair keeps only
+    %   the candidates in its owned part.
     %   With 'RefMode','nearest' and the arguments of pipelineII (in
     %   particular 'NewZP' and 'RefZP' 'PH_ZP'), the result is the same as
-    %   that of pipelineII.
+    %   that of pipelineII, except for the additions of the products:
+    %   the columns REFID and OWNED at the end of the candidate catalogs,
+    %   the pair keywords in the header of D, and D zero outside the
+    %   reference ('ZeroUncovered').
     % Input  : - The visit directory holding the sub image coadds, or an
     %            AstroImage array of the New images.
     %          * ...,key,val,...
@@ -48,6 +56,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                   searched. Default is 18.
     %            'CropIDs' - If not empty, search only these crops.
     %                   Default is [].
+    %            'Owned' - 'flag' | 'cut': keep the candidates outside the
+    %                   owned part of their pair with OWNED 0, or remove
+    %                   them, see imProc.sub.findCandidates.
+    %                   Default is 'flag'.
     %            'MinimumOverlapFraction' - The minimum overlap of a pair
     %                   over its owned part (the whole New with one
     %                   reference). Default is 0.5.
@@ -104,6 +116,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                   imProc.sub.makeInjectionList). If empty, made
     %                   by makeInjectionList. Default is table().
     %            'AddMeta' - Default is true.
+    %            'ZeroUncovered' - Set D to zero outside the reference, with
+    %                   the NaN bit in its mask, see
+    %                   imProc.sub.pairProducts. Default is true.
     %            'KillDuplicates' - Default is true.
     %            'SubselectionFalse' - The FLAGS_TRANSIENT bits that remove
     %                   a candidate from TCL2. Default is {'BadPixelHard',
@@ -112,13 +127,15 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            'findRefsForNewArgs', 'readRefsArgs', 'prepRefArgs',
     %            'prepNewArgs', 'makeDiffPairsArgs', 'registerPairsArgs',
     %            'subtractPairsArgs', 'findCandidatesArgs', 'matchKnownArgs',
-    %            'flagCandidatesArgs', 'buildTCLArgs',
+    %            'flagCandidatesArgs', 'buildTCLArgs', 'pairProductsArgs',
     %            'makeInjectionListArgs', 'injectSourcesArgs',
     %            'evalInjectionArgs' - Cell arrays of
     %                   additional arguments to pass to each block; they
     %                   come last, so they override the arguments above.
     %                   Default is {}.
-    % Output : - The AstroZOGY object array of the searched pairs.
+    % Output : - The AstroZOGY object array of the searched pairs; the
+    %            header of each has the pair keywords (REFID, FN, FR,
+    %            NEW_ZP, REF_ZP, COVFRAC, OWNFRAC, NPAIRS).
     %          - The AstroZOGY cutouts of the candidates passing all filters.
     %          - TCL1: an AstroCatalog of all the candidates of the visit.
     %          - TCL2: TCL1 without the candidates failing 'SubselectionFalse'.
@@ -137,7 +154,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            .Select (one element per New: NCOADD, BelowMinNCoadd,
     %            NoCatalog, NotInCropIDs, Searched), .FindRefs, .ReadRefs,
     %            .PrepRef, .PrepNew, .MakePairs, .PairInfo, .Sub, .Find,
-    %            .Match, .Flag, .TCL, .GaiaCatName, and with injection
+    %            .Match, .Flag, .TCL, .Products, .GaiaCatName, and with injection
     %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
     %            .InjMatch, .InjFlag with 'parallel').
     %          - InjResult: the injected sources with their recovery (see
@@ -158,6 +175,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.RefMode                       = 'nearest';
         Args.OwnerRule                     = 'centerorder';
         Args.MinOwnedPix                   = 1e5;
+        Args.Owned                         = 'flag';
         Args.SameTelOnly logical           = false;
         Args.MaximumCenterOffset           = 0.86;
         Args.MinimumNCoadd                 = 18;
@@ -199,6 +217,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.Injection                     = 'none';
         Args.InjectionList table           = table();
         Args.AddMeta logical               = true;
+        Args.ZeroUncovered logical         = true;
 
         Args.KillDuplicates logical        = true;
         Args.SubselectionFalse cell        = {'BadPixelHard', 'LIMMAG', 'Negative', ...
@@ -215,6 +234,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.matchKnownArgs cell           = {};
         Args.flagCandidatesArgs cell       = {};
         Args.buildTCLArgs cell             = {};
+        Args.pairProductsArgs cell         = {};
         Args.makeInjectionListArgs cell    = {};
         Args.injectSourcesArgs cell        = {};
         Args.evalInjectionArgs cell        = {};
@@ -448,6 +468,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
                                       Args.buildTCLArgs{:});
     Status.NCutouts = Info.TCL.NCutouts;
 
+    % ----- 14. the stored products of the pairs -----
+    [AD, Info.Products] = imProc.sub.pairProducts(AD, PairInfo, 'ZeroUncovered',Args.ZeroUncovered, ...
+                                                  Args.pairProductsArgs{:});
+
     Status.Msg = sprintf('Succesful exit, %d transient(s) found.', Status.NCutouts);
     if Status.NnoCatalog>0
         Status.Msg = sprintf('%s %d New image(s) without a catalog skipped (issue #1364).', Status.Msg, Status.NnoCatalog);
@@ -475,7 +499,8 @@ function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = search
     InfoMatch = struct();
     InfoFlag  = struct();
     if ~isempty(AD)
-        [AD, InfoFind]  = imProc.sub.findCandidates(AD, 'PairInfo',PairInfo, Args.findCandidatesArgs{:});
+        [AD, InfoFind]  = imProc.sub.findCandidates(AD, 'PairInfo',PairInfo, 'Owned',Args.Owned, ...
+                                                    Args.findCandidatesArgs{:});
         [AD, InfoMatch] = pipeline.last.transients.matchKnown(AD, ...
                               'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
                               'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...

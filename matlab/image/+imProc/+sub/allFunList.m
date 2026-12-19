@@ -13,4 +13,5 @@
 %    imProc.sub.evalInjection - Find the injected sources among the transient candidates, and the recovery statistics.
 %    imProc.sub.injectSources - Inject artificial point sources into the New image of each (New, Ref) pair.
 %    imProc.sub.makeInjectionList - Make the list of artificial point sources to inject into the New image of each (New, Ref) pair.
+%    imProc.sub.pairProducts - Prepare the stored products of each (New, Ref) pair: the pair keywords in the header, D zeroed outside the reference.
  help imProc.sub.allFunList
