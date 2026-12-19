@@ -18,7 +18,8 @@ function Bytes = write1(File, Array, Args)
     %            'Meta' - Struct of char values, stored as metadata strings. Default is struct().
     %            'Codec' - 'lz4' | 'lz4hc' | 'zstd' | 'zlib' | 'blosclz'. Default is 'lz4'.
     %            'CLevel' - Compression level 0-9. Default is 5.
-    %            'Filter' - 'shuffle' | 'bitshuffle' | 'none'. Default is 'shuffle'.
+    %            'Filter' - 'bitshuffle' | 'shuffle' | 'none'. Default is 'bitshuffle' (on LAST
+    %                   pairs: D the same, the uint32 Mask 2.5 times smaller than with 'shuffle').
     %            'Chunks' - Chunk shape, one value per dimension of the MATLAB array, or 'auto': 256 in the first
     %                   two dimensions, 1 in the others (clipped to the array size). Default is 'auto'.
     %            'Blocks' - Block shape (each block is packed separately, inside a chunk), or 'auto': 64 in the
@@ -37,7 +38,7 @@ function Bytes = write1(File, Array, Args)
         Args.Meta struct             = struct();
         Args.Codec                   = 'lz4';
         Args.CLevel(1,1) double      = 5;
-        Args.Filter                  = 'shuffle';
+        Args.Filter                  = 'bitshuffle';
         Args.Chunks                  = 'auto';
         Args.Blocks                  = 'auto';
         Args.NThreads(1,1) double    = 1;

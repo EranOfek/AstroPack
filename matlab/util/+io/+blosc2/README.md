@@ -3,7 +3,7 @@
 `io.blosc2.write1` and `io.blosc2.read1` write and read numeric arrays as Blosc2 NDArray files (`.b2nd`), with a
 FITS header and additional arrays (e.g. a mask and a PSF) in the file's metadata.
 
-Blosc2 packs an array losslessly, block by block: byte reordering ("shuffle"), then `lz4` or `zstd`. Blocks that
+Blosc2 packs an array losslessly, block by block: bit or byte reordering ("bitshuffle", "shuffle"), then `lz4` or `zstd`. Blocks that
 are all zero take almost no space, and unpacking is fast (a few ms for a 1726 x 1726 image).
 
 ```matlab
@@ -20,7 +20,7 @@ D = io.blosc2.read1(Bytes);                              % from bytes in memory
 - **Metadata:** the FITS header is the variable-length metadata entry `FITS_HEADER` (80-character cards ending
   with `END`, a msgpack string). Each additional array is a complete Blosc2 frame in the entry of its name (msgpack
   binary). Other strings can be added with `'Meta'`.
-- **Defaults:** `lz4`, level 5, shuffle, chunks 256 x 256, blocks 64 x 64, one thread (use one thread inside
+- **Defaults:** `lz4`, level 5, bitshuffle, chunks 256 x 256, blocks 64 x 64, one thread (use one thread inside
   parfor workers).
 - By default `read1` reads the whole file with `fread` and then unpacks it (`'ReadWhole',true`). Over the network
   this is faster than letting the library read the file in many small pieces.
@@ -37,7 +37,7 @@ Mask = blosc2.ndarray_from_cframe(a.schunk.vlmeta['MASK'])[:]
 
 # writing a file that io.blosc2.read1 reads
 b = blosc2.asarray(D, urlpath='out.b2nd', mode='w',
-                   cparams=blosc2.CParams(codec=blosc2.Codec.LZ4, clevel=5, filters=[blosc2.Filter.SHUFFLE]))
+                   cparams=blosc2.CParams(codec=blosc2.Codec.LZ4, clevel=5, filters=[blosc2.Filter.BITSHUFFLE]))
 b.schunk.vlmeta['FITS_HEADER'] = H.tostring()
 b.schunk.vlmeta['MASK'] = blosc2.asarray(Mask).to_cframe()
 ```
