@@ -42,15 +42,19 @@ function [Result] = measureLabPSF(Image, Args)
     % Author : A.M. Krassilchtchikov (2024 Dec) 
     % Example: Res = ultrasat.measureLabPSF('T',10000,'XY',[1000 2300],'Plot',true)
     %          Res = ultrasat.measureLabPSF('DataFile','SimImage_tileB.fits')
-    %          Res = ultrasat.measureLabPSF(ImageADU,'IsADU',true)        % 14-bit ADU with the gain bit
-    %          Res = ultrasat.measureLabPSF(ImageADU,'GainMask',GainMap)  % 13-bit ADU and a gain map
+    %          Res = ultrasat.measureLabPSF('DataFile','SimImage_tileB_ADU.fits','IsADU',true) % the format and the gain from the file
+    %          Res = ultrasat.measureLabPSF(ImageADU,'IsADU',true,'ADUFormat','camera')        % 14-bit words with the gain bit
+    %          Res = ultrasat.measureLabPSF(ImageADU,'GainMask',GainMap,'ADUFormat','camera')  % ADU values and a gain map
     %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465])      % the source next to this position
     %          Res = ultrasat.measureLabPSF(cat(3,Im1,Im2,Im3,Im4))       % the PSF from 4 shifted images
     %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465; 479.2 465; 488.5 465; 497.9 465]) % from 4 sources
     arguments
         Image          = 'sim';     
         Args.DataFile  = [];          % input data file(s) with image in counts (e-) or ADU
-        Args.IsADU     = false;       % the input image is in ADU (14-bit words, the top bit is the gain)
+        Args.IsADU     = false;       % the input image is in ADU (with the gain bit, or GainMask / extension CHANNEL)
+        Args.ADUFormat = '';          % 'camera' or 'decimal' (see ultrasat.ADU2e); if empty, it is taken from the
+                                      % DataFile: its ADUFMT keyword, 'camera' for a file with the extension CHANNEL,
+                                      % 'decimal' otherwise. Must be given for an ADU image given as a matrix
         Args.GainMask  = [];          % gain mask (1 = low gain): matrix or file name. If present, it is
                                       % presumed that the input image is in ADU
         Args.LowGain   = 0.074;       % low gain coefficient
@@ -77,6 +81,9 @@ function [Result] = measureLabPSF(Image, Args)
     if ~isempty(Args.DataFile)
         AI = AstroImage(Args.DataFile);
         Image = cat(3, AI.Image);
+        if Args.IsADU || ~isempty(Args.GainMask)
+            [Args.ADUFormat, Args.GainMask] = readADUInfo(AI, Args);
+        end
     end
     
     % simulate an image if no numeric matrix is input
@@ -99,7 +106,7 @@ function [Result] = measureLabPSF(Image, Args)
         if ~isempty(GainMask) && size(GainMask,3)==1
             GainMask = repmat(GainMask, 1, 1, size(Image,3));   % one mask for all the images
         end
-        [~, Image] = ultrasat.ADU2e(Image, 'GainMask',GainMask, 'LowGain',Args.LowGain, 'HighGain',Args.HighGain, ...
+        [~, Image] = ultrasat.ADU2e(Image, 'Format',Args.ADUFormat, 'GainMask',GainMask, 'LowGain',Args.LowGain, 'HighGain',Args.HighGain, ...
                                    'Bias',Args.Bias);
     end
 
@@ -798,5 +805,69 @@ function Back = clippedMean(Frame)
     Back   = median(Values);
     for Iter = 1:5
         Back = mean(Values(abs(Values - Back) < 3*Sigma));
+    end
+end
+
+function [Format, GainMask] = readADUInfo(AI, Args)
+    % The ADU format and the gain mask of the data file(s), where they are not given in the arguments
+    % Input  : - the AstroImage read from the data file(s)
+    %          - the arguments of measureLabPSF
+    % Output : - 'camera' or 'decimal'
+    %          - the gain mask(s), 1 = low gain; [] if there are none
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Files    = cellstr(Args.DataFile);
+    Nfile    = numel(Files);
+    Format   = Args.ADUFormat;
+    GainMask = Args.GainMask;
+    Formats  = cell(Nfile, 1);
+    Channel  = cell(1, 1, Nfile);
+    for Ifile = 1:Nfile
+        Formats{Ifile} = AI(Ifile).HeaderData.getVal('ADUFMT');
+        Channel{Ifile} = readChannel(Files{Ifile});
+        if ~ischar(Formats{Ifile}) && ~isstring(Formats{Ifile})   % no keyword
+            if isempty(Channel{Ifile})
+                Formats{Ifile} = 'decimal';
+            else
+                Formats{Ifile} = 'camera';
+            end
+        end
+        Formats{Ifile} = strtrim(char(Formats{Ifile}));
+    end
+    if isempty(Format)
+        if ~all(strcmp(Formats, Formats{1}))
+            error('measureLabPSF: the data files have different ADU formats, exiting..');
+        end
+        Format = Formats{1};
+    end
+    HasCh = ~cellfun(@isempty, Channel);
+    if isempty(GainMask) && any(HasCh)
+        if ~all(HasCh)
+            error('measureLabPSF: only some of the data files have the extension CHANNEL, exiting..');
+        end
+        GainMask = cell2mat(Channel);
+    end
+end
+
+function Channel = readChannel(File)
+    % The gain map in the extension CHANNEL of an ADU file (also compressed, .fits.fz)
+    % Input  : - file name
+    % Output : - the map, 1 = low gain; [] if the file has no such extension
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Channel = [];
+    Fptr    = matlab.io.fits.openFile(File);
+    Close   = onCleanup(@() matlab.io.fits.closeFile(Fptr));
+    Nhdu    = matlab.io.fits.getNumHDUs(Fptr);
+    Ihdu    = 2;     % the first one holds the values, or nothing in a compressed file
+    while isempty(Channel) && Ihdu <= Nhdu
+        matlab.io.fits.movAbsHDU(Fptr, Ihdu);
+        try
+            Name = matlab.io.fits.readKey(Fptr, 'EXTNAME');
+        catch
+            Name = '';   % no such keyword
+        end
+        if strcmp(strtrim(Name), 'CHANNEL')
+            Channel = matlab.io.fits.readImg(Fptr);
+        end
+        Ihdu = Ihdu + 1;
     end
 end

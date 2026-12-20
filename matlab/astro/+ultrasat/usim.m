@@ -111,13 +111,30 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %                          the input-catalog text file and the region file(s);
     %                          'AstroImage' or 'none': return the AstroImage only. Default is 'all'.
     %       'ADUOutput'      - the ADU image(s) written for a single-exposure run (Exposure(1) = 1):
-    %                          'threshold' - one 14-bit ADU image (_ADU.fits), each pixel read with the
-    %                                        gain chosen by the threshold, the gain flag in its top bit;
+    %                          'production' - each pixel read with the gain chosen by the threshold:
+    %                                        the ADU values without the gain bit, and an 8-bit 0/1 map of
+    %                                        the gain used, 1 = low gain. Both are in _ADU.fits, the map as
+    %                                        the extension CHANNEL, as written by the camera software
+    %                                        (for ADUFormat = 'decimal': two files, _ADU.fits and _GAIN.fits);
+    %                          'threshold' - the same, as one image of 14-bit words (_ADU.fits), with the
+    %                                        gain flag in the lowest bit, as sent by the camera
+    %                                        (for ADUFormat = 'decimal': in the top bit);
     %                          'raw'       - two full ADU images, all pixels read with the high gain
-    %                                        (_ADU_HI.fits) and all with the low gain (_ADU_LO.fits);
-    %                          'production' - one 13-bit ADU image without the gain bit (_ADU.fits)
-    %                                        and an 8-bit 0/1 map of the gain used, 1 = low gain
-    %                                        (_GAIN.fits). Default is 'threshold'.
+    %                                        (_ADU_HI.fits) and all with the low gain (_ADU_LO.fits), each
+    %                                        with its CHANNEL extension (for 'decimal': without it, and the
+    %                                        low-gain image has the gain flag in the top bit).
+    %                          Default is 'production'.
+    %       'ADUFormat'      - how the ADU values are written (see ultrasat.counts2ADU, and ultrasat.ADU2e
+    %                          to convert them back; the header keyword ADUFMT):
+    %                          'camera'  - 13 bits of the 14-bit value of the camera, in steps of 2 ADU;
+    %                          'decimal' - the older format of ultrasat.e2ADU, 3 decimal digits and an
+    %                                      exponent. The images made before Dec 2026 are repeated with
+    %                                      'ADUFormat','decimal', 'ADUOutput','threshold'.
+    %                          Default is 'camera'.
+    %       'GainThresh'     - [ADU] the threshold of the camera: a pixel with a high-gain value (with its
+    %                          bias) of GainThresh or more is read with the low gain. Written as GTHRESH.
+    %                          Default is 14000 (about 11,500 e-). Not used for ADUFormat = 'decimal',
+    %                          where the low gain is used above 16,000 e- (GTHRESH is then in e-).
     %       'Bias'           - the bias level added to the ADU image(s) after the e-/ADU conversion:
     %                          [high low] [ADU], or a 1x2 cell {High, Low} of scalars or 4738 x 4738
     %                          maps in the image orientation (rows = Y); [0 0] for none. [] (default)
@@ -128,7 +145,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %                          image in electrons does not already give (see ultrasat.counts2ADU);
     %                          [0 0] for none, and none when NoisePoisson is false. [] (default) takes
     %                          the default of ultrasat.counts2ADU, 1.93 / 1.99 ADU, measured at 223 K.
-    %                          The ADU headers carry BIASHI/BIASLO, RDNADUHI/RDNADULO and BIASTEMP.
+    %                          The ADU headers carry BIASHI/BIASLO, RDNADUHI/RDNADULO, BIASTEMP and ADUFMT.
     %       'OutDir'         - the output directory
     %       'OutName'        - root name of the output files: <OutDir>/<OutName>_tile<Tile>.fits etc.
     %       'FileName'       - [] (default): the output names are made from OutName; or an AstroFileName
@@ -229,7 +246,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %            as the dimension 'Source'; the stamp of source k is
     %            AP.getPSF('PsfArgs',{'Source',k}). [] if NumSrc >= MaxPSFNum
     %          - an ADU image (int16 array in the image orientation); [] if Exposure(1) > 1.
-    %            For 'ADUOutput' = 'raw' a 2-plane cube [HI LO], for 'production' [ADU GainMap]
+    %            For 'ADUOutput' = 'production' (default) a 2-plane cube [ADU GainMap], for 'raw' [HI LO],
+    %            for 'threshold' one image
     % Tested : Matlab R2020b
     % Author : A.M. Krassilchtchikov (2023, 2026)
     % Example: Sim = ultrasat.usim('Cat',1000)
@@ -412,7 +430,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         
         Args.OutType         = 'all';        % output type: 'AstroImage', 'FITS', 'all' (default)
         
-        Args.ADUOutput       = 'threshold';  % 'threshold', 'raw' or 'production': the ADU image(s), see the help
+        Args.ADUOutput       = 'production'; % 'production', 'threshold' or 'raw': the ADU image(s), see the help
+        Args.ADUFormat       = 'camera';     % 'camera' or 'decimal': how the ADU values are written
+        Args.GainThresh      = 14000;        % [ADU] high-gain value from which the low gain is used ('camera' format)
         Args.Bias            = [];           % [high low] [ADU] or {High, Low} maps (rows = Y); [] = ultrasat.counts2ADU default
         Args.ReadNoiseADU    = [];           % [high low] [ADU] read noise after the gain; [] = ultrasat.counts2ADU default
         Args.OutDir          = '.';          % the output directory
@@ -524,6 +544,13 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     if ~any(strcmpi(Args.ADUOutput, {'threshold','raw','production'}))
         error('ADUOutput must be ''threshold'', ''raw'' or ''production'', exiting..');
     end
+    if ~any(strcmpi(Args.ADUFormat, {'camera','decimal'}))
+        error('ADUFormat must be ''camera'' or ''decimal'', exiting..');
+    end
+    if ~(isnumeric(Args.GainThresh) && isscalar(Args.GainThresh) && Args.GainThresh > 0)
+        error('GainThresh must be a positive number [ADU], exiting..');
+    end
+    ADUCamera = strcmpi(Args.ADUFormat, 'camera');
     % the bias maps are given in the image orientation (rows = Y), the internal arrays are (X, Y)
     if iscell(Args.Bias)
         if numel(Args.Bias) ~= 2
@@ -642,7 +669,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     % pixel saturation and per pixel background (from YS); the e-/ADU conversion,
     % bias and ADU read noise are in ultrasat.counts2ADU
     FullWell    = 1.6e5;  % [e-] the pixel saturation limit for 1 exposure
-    GainThresh  = 1.6e4;  % [e-/pix] the gain threshold
+    GainThreshE = 1.6e4;  % [e-/pix] the gain threshold of the 'decimal' ADU format
     
     %%%%%%%%%%%%%%%%%%%% load the matlab object with the ULTRASAT properties:
     I = Installer;
@@ -1662,12 +1689,17 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %%%%%%%%%%%%%%%%%%%%%%  exposure observation only)
     
     if Args.Exposure(1) == 1
-        ImageSrcNoiseGainMask = ImageSrcNoise > GainThresh;  % if the signal is above the threshold, use low gain
+        if ADUCamera
+            LowGain = [];                             % chosen by counts2ADU from the high-gain value, as in the camera
+        else
+            LowGain = ImageSrcNoise > GainThreshE;    % if the signal is above the threshold, use low gain
+        end
         % e- to ADU with the gain of each pixel, the bias and the read noise added after the
         % gain (only the part the image does not already have); without NoisePoisson the
         % image holds the expected counts, and no ADU noise is added either.
         % The ADU images are transposed to the orientation of the output AstroImage
-        ADUArgs = {'ReadNoiseE', Args.NoisePoisson .* sqrt(VarRead)};
+        ADUArgs = {'ReadNoiseE', Args.NoisePoisson .* sqrt(VarRead), 'Format', lower(Args.ADUFormat), ...
+                   'GainThresh', Args.GainThresh};
         if ~isempty(Args.Bias)
             ADUArgs = [ADUArgs, {'Bias', Args.Bias}];
         end
@@ -1677,18 +1709,18 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
             ADUArgs = [ADUArgs, {'ReadNoiseADU', Args.ReadNoiseADU}];
         end
         switch lower(Args.ADUOutput)
-            case 'raw'          % all pixels in each gain, the gain flag set accordingly
-                [ADUHigh, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, false, ADUArgs{:});
-                ADULow             = ultrasat.counts2ADU(ImageSrcNoise, true,  ADUArgs{:});
+            case 'raw'          % all pixels in each gain ('decimal': the gain flag set accordingly)
+                [ADUHigh, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, false, ADUArgs{:}, 'IncludeGainBit', ~ADUCamera);
+                ADULow             = ultrasat.counts2ADU(ImageSrcNoise, true,  ADUArgs{:}, 'IncludeGainBit', ~ADUCamera);
                 ImageSrcNoiseADU   = cat(3, ADUHigh', ADULow');
                 clear ADUHigh ADULow
-            case 'production'   % 13-bit ADU without the gain bit + a separate gain map
-                [ADUImage, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, ImageSrcNoiseGainMask, ADUArgs{:}, ...
+            case 'production'   % ADU without the gain bit + a separate gain map
+                [ADUImage, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, LowGain, ADUArgs{:}, ...
                                                           'IncludeGainBit', false);
-                ImageSrcNoiseADU = cat(3, ADUImage', int16(ImageSrcNoiseGainMask)');
+                ImageSrcNoiseADU = cat(3, ADUImage', int16(ADUInfo.LowGain)');
                 clear ADUImage
-            otherwise           % 14-bit ADU, the gain chosen per pixel by the threshold in the top bit
-                [ADUImage, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, ImageSrcNoiseGainMask, ADUArgs{:});
+            otherwise           % 14-bit words, the gain chosen per pixel by the threshold in the gain bit
+                [ADUImage, ADUInfo] = ultrasat.counts2ADU(ImageSrcNoise, LowGain, ADUArgs{:});
                 ImageSrcNoiseADU = ADUImage';
                 clear ADUImage
         end
@@ -1841,7 +1873,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         SimRows(end+1,:) = {'SIMSEED', mat2str(Args.Seed), 'random number generator seed'};
     end
     if ~isempty(ExtraHeader)
-        ADUKeys = {'BIASHI'; 'BIASLO'; 'BIASMAP'; 'RDNADUHI'; 'RDNADULO'; 'BIASTEMP'};   % ultrasat.counts2ADU, the ADU headers
+        ADUKeys = {'BIASHI'; 'BIASLO'; 'BIASMAP'; 'RDNADUHI'; 'RDNADULO'; 'BIASTEMP'; 'ADUFMT'};   % ultrasat.counts2ADU, the ADU headers
         Dup = intersect(upper(ExtraHeader(:,1)), upper([HeaderRows(:,1); SimRows(:,1); ADUKeys; usimImage.HeaderData.Data(:,1)]));
         if ~isempty(Dup)
             error('ExtraHeader repeats keywords that usim writes itself: %s, exiting..', strjoin(Dup, ', '));
@@ -1868,6 +1900,11 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
             % file's own per-pixel gain-selected ADU encoding (n/a on the main,
             % un-gain-encoded counts image) filled in for real
             OutRoot = ['!' RawBase];
+            if ADUCamera
+                GThreshold = Args.GainThresh;   % [ADU]
+            else
+                GThreshold = GainThreshE;       % [e-]
+            end
             switch lower(Args.ADUOutput)
                 case 'raw'
                     Suffix = {'_ADU_HI', '_ADU_LO'};
@@ -1875,22 +1912,34 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
                     Type   = {'int16', 'int16'};
                 case 'production'
                     Suffix = {'_ADU', '_GAIN'};
-                    Vals   = {{'adu','THRESHOLD',GainThresh}, {'','THRESHOLD',GainThresh}};
+                    Vals   = {{'adu','THRESHOLD',GThreshold}, {'','THRESHOLD',GThreshold}};
                     Type   = {'int16', 'int8'};      % 'int8' is written as BITPIX 8 (unsigned bytes)
                 otherwise
                     Suffix = {'_ADU'};
-                    Vals   = {{'adu','THRESHOLD',GainThresh}};
+                    Vals   = {{'adu','THRESHOLD',GThreshold}};
                     Type   = {'int16'};
             end
             if ~isempty(Args.FileName) && ~strcmp(RawBase, OutBase)   % the raw-level name: no _ADU, the second file keeps its tag
                 Suffix = strrep(Suffix, '_ADU', '');
             end
+            if ADUCamera && strcmpi(Args.ADUOutput, 'production')
+                Suffix = Suffix(1);     % the gain map is an extension of the ADU file
+            end
             for Ip = 1:numel(Suffix)
                 AduHeader = usimImage.HeaderData.copy();
                 AduHeader.replaceVal({'BUNIT','GCHANNEL','GTHRESH'}, Vals{Ip});
                 AduHeader.insertKey(ADUInfo.Header);
-                FITS.write(ImageSrcNoiseADU(:,:,Ip), [OutRoot Suffix{Ip} OutExt], 'Header',AduHeader.Data, ...
-                           'DataType',Type{Ip}, 'Append',false,'OverWrite',true,'WriteTime',true);
+                if ADUCamera && ~strcmpi(Args.ADUOutput, 'threshold')
+                    if strcmpi(Args.ADUOutput, 'production')
+                        Channel = ImageSrcNoiseADU(:,:,2);
+                    else
+                        Channel = Ip - 1;       % 'raw': all high, all low
+                    end
+                    ultrasat.writeADU([RawBase Suffix{Ip} OutExt], ImageSrcNoiseADU(:,:,Ip), Channel, 'Header',AduHeader.Data);
+                else
+                    FITS.write(ImageSrcNoiseADU(:,:,Ip), [OutRoot Suffix{Ip} OutExt], 'Header',AduHeader.Data, ...
+                               'DataType',Type{Ip}, 'Append',false,'OverWrite',true,'WriteTime',true);
+                end
             end
         end
                

@@ -42,7 +42,17 @@ function Result = ELOPsim(Args)
     %                         reproduced locally, and ultrasat.counts2ADU), or
     %                         'both' (write all four). The raw electron-count image
     %                         (OutFileCT) and region file (OutFileReg) are always written
-    %                         regardless of OutMode. Default is 'production'.
+    %                         regardless of OutMode. Default is 'raw'.
+    %         'ADUFormat'   - how the ADU values are written (see ultrasat.counts2ADU; the
+    %                         header keyword ADUFMT): 'decimal' (default), the format of
+    %                         ultrasat.e2ADU, or 'camera', the format of the camera, in
+    %                         steps of 2 ADU. For 'camera' the gain of each pixel is the
+    %                         extension CHANNEL of the ADU file: there is no OutFileGain,
+    %                         and the images have no gain bit.
+    %         'GainThresh'  - [ADU] for ADUFormat = 'camera': the high-gain value (with the
+    %                         bias) from which the low gain is used in the production
+    %                         image. Default is 14000. For 'decimal' the low gain is used
+    %                         above 16,000 e-, as in usim.m.
     %         'Exposure'    - [NumExposures, ExposureDuration_s], passed to usim.m as-is.
     %                         Default is [1 15].
     %         'Bias'        - the bias added to the ADU images: [high low] [ADU], or a 1x2
@@ -167,6 +177,8 @@ function Result = ELOPsim(Args)
         Args.OutName     = 'USim';
         Args.TableName   = 'ELOPsim_table.csv';
         Args.OutMode     = 'raw'; % 'raw' (HI/LO), 'production' (ADU/GAIN), or 'both'
+        Args.ADUFormat   = 'decimal'; % 'decimal' or 'camera': how the ADU values are written
+        Args.GainThresh  = 14000;     % [ADU] high-gain value from which the low gain is used ('camera' format)
 
         Args.Exposure    = [1 15];
         Args.Bias         = [];   % [high low] [ADU] or {High, Low} maps; [] = ultrasat.counts2ADU default
@@ -232,6 +244,10 @@ function Result = ELOPsim(Args)
         error('ultrasat:ELOPsim:InvalidOutMode', ...
             'Args.OutMode must be ''raw'', ''production'', or ''both'' (got ''%s''), exiting..', Args.OutMode);
     end
+    if ~ismember(Args.ADUFormat, {'decimal','camera'})
+        error('ultrasat:ELOPsim:InvalidADUFormat', 'Args.ADUFormat must be ''decimal'' or ''camera'', exiting..');
+    end
+    ADUCamera       = strcmp(Args.ADUFormat, 'camera');
     WriteRaw        = any(strcmp(Args.OutMode, {'raw','both'}));
     WriteProduction = any(strcmp(Args.OutMode, {'production','both'}));
 
@@ -285,7 +301,9 @@ function Result = ELOPsim(Args)
                             end
                             if WriteProduction
                                 OutFileADU{Irow}  = sprintf('%s_ADU.fits', BaseName);
-                                OutFileGain{Irow} = sprintf('%s_GAIN.fits', BaseName);
+                                if ~ADUCamera   % 'camera': the gain is in the ADU file
+                                    OutFileGain{Irow} = sprintf('%s_GAIN.fits', BaseName);
+                                end
                             end
                             OutFileCT{Irow}  = sprintf('%s_CT.fits', BaseName);
                             OutFileReg{Irow} = sprintf('%s_REG.reg', BaseName);
@@ -456,17 +474,27 @@ function Result = ELOPsim(Args)
 
         if WriteRaw
             [ImageHI, ImageLO, ADUHeader] = elopGainImages(Sim.Image, ADUArgs);
-            FITS.write(ImageHI, sprintf('!%s/%s', Args.OutDir, Result.OutFileHI{Irow}), 'Header', ADUHeader, ...
-                'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
-            FITS.write(ImageLO, sprintf('!%s/%s', Args.OutDir, Result.OutFileLO{Irow}), 'Header', ADUHeader, ...
-                'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+            if ADUCamera
+                ultrasat.writeADU(sprintf('%s/%s', Args.OutDir, Result.OutFileHI{Irow}), ImageHI, 0, 'Header', ADUHeader);
+                ultrasat.writeADU(sprintf('%s/%s', Args.OutDir, Result.OutFileLO{Irow}), ImageLO, 1, 'Header', ADUHeader);
+            else
+                FITS.write(ImageHI, sprintf('!%s/%s', Args.OutDir, Result.OutFileHI{Irow}), 'Header', ADUHeader, ...
+                    'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+                FITS.write(ImageLO, sprintf('!%s/%s', Args.OutDir, Result.OutFileLO{Irow}), 'Header', ADUHeader, ...
+                    'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+            end
         end
         if WriteProduction
             [ImageADU, ImageGain, ADUHeader] = elopProductionImages(Sim.Image, ADUArgs);
-            FITS.write(ImageADU, sprintf('!%s/%s', Args.OutDir, Result.OutFileADU{Irow}), 'Header', ADUHeader, ...
-                'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
-            FITS.write(ImageGain, sprintf('!%s/%s', Args.OutDir, Result.OutFileGain{Irow}), 'Header', ADUHeader, ...
-                'DataType', 'int8', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+            if ADUCamera
+                ADUHeader = [ADUHeader; {'GTHRESH', Args.GainThresh, 'gain threshold [ADU]'}];
+                ultrasat.writeADU(sprintf('%s/%s', Args.OutDir, Result.OutFileADU{Irow}), ImageADU, ImageGain, 'Header', ADUHeader);
+            else
+                FITS.write(ImageADU, sprintf('!%s/%s', Args.OutDir, Result.OutFileADU{Irow}), 'Header', ADUHeader, ...
+                    'DataType', 'int16', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+                FITS.write(ImageGain, sprintf('!%s/%s', Args.OutDir, Result.OutFileGain{Irow}), 'Header', ADUHeader, ...
+                    'DataType', 'int8', 'Append', false, 'OverWrite', true, 'WriteTime', true);
+            end
         end
         FITS.write(Sim.Image, sprintf('!%s/%s', Args.OutDir, Result.OutFileCT{Irow}), ...
             'DataType', 'single', 'Append', false, 'OverWrite', true, 'WriteTime', true);
@@ -1124,7 +1152,8 @@ end
 function ADUArgs = elopADUArgs(Sim, Args)
     % The arguments of ultrasat.counts2ADU for the ADU images of one simulation: the
     % read-out and cross-talk noise already in its electron image (from the usim header,
-    % times the number of frames) and the Bias / ReadNoiseADU of ELOPsim, if given.
+    % times the number of frames), the format of the values and the gain threshold, and
+    % the Bias / ReadNoiseADU of ELOPsim, if given.
     % Input  : - the AstroImage made by ultrasat.usim.
     %          - the Args structure of ELOPsim.
     % Output : - a cell array of key, value pairs for ultrasat.counts2ADU.
@@ -1132,7 +1161,8 @@ function ADUArgs = elopADUArgs(Sim, Args)
     % Example: ADUArgs = ultrasat.ELOPsim>elopADUArgs(Sim, Args);
     RDNoise  = Sim.HeaderData.getVal('RDNOISE');
     XTalkVar = Sim.HeaderData.getVal('XTALKVAR');
-    ADUArgs  = {'ReadNoiseE', sqrt((RDNoise.^2 + XTalkVar) .* Args.Exposure(1))};
+    ADUArgs  = {'ReadNoiseE', sqrt((RDNoise.^2 + XTalkVar) .* Args.Exposure(1)), ...
+                'Format', Args.ADUFormat, 'GainThresh', Args.GainThresh};
     if ~isempty(Args.Bias)
         ADUArgs = [ADUArgs, {'Bias', Args.Bias}];
     end
@@ -1154,8 +1184,9 @@ function [ImageHI, ImageLO, Header] = elopGainImages(Image, ADUArgs)
     %          - the header rows {key, value, comment} of the ADU images.
     % Author : A.M. Krassilchtchikov (2026)
     % Example: [ImHI, ImLO, Head] = ultrasat.ELOPsim>elopGainImages(Sim.Image, ADUArgs);
-    [ImageHI, Info] = ultrasat.counts2ADU(Image, false, ADUArgs{:});   % high gain
-    ImageLO         = ultrasat.counts2ADU(Image, true,  ADUArgs{:});   % low gain
+    AddBit          = {'IncludeGainBit', isDecimal(ADUArgs)};   % 'camera': the gain is in the extension CHANNEL
+    [ImageHI, Info] = ultrasat.counts2ADU(Image, false, ADUArgs{:}, AddBit{:});   % high gain
+    ImageLO         = ultrasat.counts2ADU(Image, true,  ADUArgs{:}, AddBit{:});   % low gain
     Header          = Info.Header;
 end
 
@@ -1163,22 +1194,30 @@ function [ImageADU, ImageGainMap, Header] = elopProductionImages(Image, ADUArgs)
     % Encode a counts (e-) image into the single per-pixel gain-selected ADU image a
     % production-mode camera readout outputs, plus a separate per-pixel gain-selection
     % map -- unlike elopGainImages' two uniform all-high-gain/all-low-gain images
-    % (ELOPsim's 'raw' mode). The gain is chosen by usim.m's gain threshold, reproduced
-    % here; the conversion, bias and ADU read noise are those of ultrasat.counts2ADU,
-    % and the ADU value is packed without the gain bit (a pure 13-bit value), since the
-    % gain selection is carried by the separate map instead of the top bit.
-    % NB: GainThresh must be kept in sync with the value in usim.m.
+    % (ELOPsim's 'raw' mode). The conversion, bias and ADU read noise are those of
+    % ultrasat.counts2ADU, and the ADU value is written without the gain bit, since the
+    % gain selection is carried by the separate map. For the 'camera' format the gain is
+    % chosen by counts2ADU from the high-gain value; for 'decimal' by usim.m's threshold
+    % in electrons, reproduced here: it must be kept in sync with GainThreshE of usim.m.
     % Input  : - a counts (e-) image, as returned in usim.m's output AstroImage.Image.
     %          - a cell array of key, value pairs for ultrasat.counts2ADU (see elopADUArgs).
-    % Output : - the single gain-selected ADU image (13-bit packed, no gain bit).
+    % Output : - the single gain-selected ADU image (no gain bit).
     %          - the per-pixel gain-selection map (0 = high gain used, 1 = low gain used).
     %          - the header rows {key, value, comment} of the ADU images.
     % Author : A.M. Krassilchtchikov (2026)
     % Example: [ImADU, ImGain, Head] = ultrasat.ELOPsim>elopProductionImages(Sim.Image, ADUArgs);
-    GainThresh = 1.6e4;  % usim.m's gain threshold [e-/pix]
-
-    GainMask = Image > GainThresh;   % 0 = high gain, 1 = low gain (usim.m's own convention)
+    if isDecimal(ADUArgs)
+        GainThreshE = 1.6e4;                 % usim.m's gain threshold [e-/pix]
+        GainMask    = Image > GainThreshE;   % 0 = high gain, 1 = low gain (usim.m's own convention)
+    else
+        GainMask    = [];                    % chosen by counts2ADU
+    end
     [ImageADU, Info] = ultrasat.counts2ADU(Image, GainMask, ADUArgs{:}, 'IncludeGainBit', false);
-    ImageGainMap     = uint8(GainMask);
+    ImageGainMap     = uint8(Info.LowGain);
     Header           = Info.Header;
+end
+
+function Flag = isDecimal(ADUArgs)
+    % True if the arguments of ultrasat.counts2ADU ask for the 'decimal' format
+    Flag = strcmp(ADUArgs{find(strcmp(ADUArgs, 'Format')) + 1}, 'decimal');
 end

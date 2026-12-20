@@ -1,6 +1,10 @@
 function Result = unitTest()
     % Package Unit-Test   
     
+    % testing the ADU formats (counts2ADU, ADU2e, writeADU):
+
+    testADUFormat();
+
     % testing usim simulation utility:
     
     SimA = ultrasat.usim('Cat',1000, 'Tile', 'A');
@@ -43,6 +47,42 @@ function Result = unitTest()
 	Result = true;
     
     !rm SimImage* 
+end
+
+function testADUFormat()
+    % Tests of the ADU formats of counts2ADU and ADU2e, and of the files of writeADU (issue #1576)
+    Bias    = [398.75 412.80];
+    Counts  = single([0 100 5000 11400 11600 50000 1.6e5]);
+    IsLow   = logical([0 0 0 0 1 1 1]);
+    NoNoise = {'ReadNoiseADU', [0 0]};
+    % 'camera': even values up to 16382, the gain chosen by the threshold and kept in the lowest bit
+    [Word, Info] = ultrasat.counts2ADU(Counts, [], NoNoise{:});
+    Value        = ultrasat.counts2ADU(Counts, [], NoNoise{:}, 'IncludeGainBit', false);
+    assert(isequal(Info.LowGain, IsLow) && isequal(mod(Word,2) == 1, IsLow), 'counts2ADU: wrong gain');
+    assert(isequal(Value + int16(IsLow), Word) && all(mod(Value,2) == 0), 'counts2ADU: the value must be even');
+    assert(ultrasat.counts2ADU(1e6, false, NoNoise{:}) == 16382, 'counts2ADU: no cut at the converter range');
+    % back to electrons: within the step of 2 ADU, from the gain bit and from the mask, with gain maps
+    Step = 2 ./ (1.185 .* ~IsLow + 0.074 .* IsLow);
+    [~, Back1] = ultrasat.ADU2e(Word,  'Format','camera', 'Bias',Bias);
+    [~, Back2] = ultrasat.ADU2e(Value, 'Format','camera', 'Bias',Bias, 'GainMask',IsLow, ...
+                                'HighGain',1.185.*ones(size(Word)), 'LowGain',0.074.*ones(size(Word)));
+    assert(all(abs(Back1 - Counts) <= 0.51.*Step) && max(abs(Back2 - Back1)) < 0.1, 'ADU2e: wrong counts, camera format');
+    % the dropped bit makes no bias on average
+    Ramp = single(linspace(0, 1e4, 1e5));
+    [~, Back] = ultrasat.ADU2e(ultrasat.counts2ADU(Ramp, true, NoNoise{:}), 'Format','camera', 'Bias',Bias);
+    assert(abs(mean(Back - Ramp)) < 0.2, 'ADU2e: the dropped bit is not corrected');
+    % 'decimal': 3 digits
+    Word = ultrasat.counts2ADU(Counts, IsLow, NoNoise{:}, 'Format','decimal');
+    [~, Back] = ultrasat.ADU2e(Word, 'Format','decimal', 'Bias',Bias);
+    Value = Counts ./ Step .* 2 + Bias(1 + IsLow);
+    assert(all(abs(Back - Counts) ./ Step .* 2 <= 0.0051 .* Value), 'ADU2e: wrong counts, decimal format');
+    % the file: values and the extension CHANNEL
+    File   = [tempname '.fits'];
+    Remove = onCleanup(@() delete(File));
+    [Value, Info] = ultrasat.counts2ADU(repmat(Counts, 5, 1), [], NoNoise{:}, 'IncludeGainBit', false);
+    ultrasat.writeADU(File, Value, Info.LowGain, 'Header', Info.Header);
+    assert(isequal(single(FITS.read1(File)), single(Value)) && isequal(FITS.read1(File, 2) > 0, Info.LowGain), ...
+           'writeADU: the file differs from the input');
 end
 
 function testCrudeSNR()
