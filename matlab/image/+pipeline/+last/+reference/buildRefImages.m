@@ -53,8 +53,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   epoch + telescope (def. {'mountnum','camnum','jd_start'} for v0,
     %                   {'mountnum','camnum','diryear','dirmon','dirday','subdir'} for v1)
     %         'BasePath'             - base path(s) for retrieving the input crop images; each file is looked for in
-    %                   all the existing ones (def. {'/mnt/euclid/last/data','/euclid/last/data'} for v0,
-    %                   {'/bigdata3/projects/last/data','/bigdata2/projects/last/data','/bigdata/projects/last/data'} for v1)
+    %                   all the existing ones (def. 'BasePath_v0' or 'BasePath_v1' of the configuration, see below)
     %         'QueryFilter'          - a user-supplied quality filter injected directly into the SQL query; "1" for no
     %                   filter (def. "fwhm < 4" for v0, where the FWHM is in pixels; "1" for v1)
     %         'MaxEpochFWHM'         - an epoch is used only if the median FWHM of its crops that cover the reference
@@ -118,9 +117,22 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'LowWeight'            - weight of the LowWeightBits pixels (def. 0.1)
     %                   These three are merged into the coadd_WRobustArgs/coadd_ProperArgs given
     %                   in StackMethodArgs or CoaddFunctionArgs, and override the same keys there.
+    %         'backVarArgs'          - arguments of imProc.background.backVar for the background and variance of the
+    %                   coadded reference (def. {'Method','backBertinLowerRMS', 'MethodArgs',{}})
+    %         'backVarIndivArgs'     - arguments of imProc.background.backVar for the background and variance of
+    %                   the single epochs, where they are not populated yet; block size in pix
+    %                   (def. {'Method',@imUtil.background.modeVar_LogHist, 'Block',[512 512], 'MethodArgs',{{},{}}})
+    %         'multiIterExtractorArgs' - extra arguments of imProc.sources.multiIterExtractor, which finds and
+    %                   measures the sources of the reference (def. {})
+    %         'Threshold'            - detection thresholds of the source extraction iterations, in units of
+    %                   sigma, from the brightest to the faintest sources (def. [500 100 50 20 4])
+    %         'FlagCR'               - flag cosmic rays in the source extraction (def. true)
+    %         'EdgeDist'             - distance from the edges of the reference image, in pix, within which the
+    %                   pixels get the NearEdge mask bit (def. 13)
     %         'PixScale'             - pixel scale of the reference image, in arcsec/pix (def. 1.25)
     %         'Write2Disk'           - whether to write the products to disk (def. true)
-    %         'OutputDir'            - directory where the reference image products are written (def. '~/NewRef/')
+    %         'OutputDir'            - directory where the reference image products are written (def. 'OutputDir'
+    %                   of the configuration, see below)
     %         'WriteProp'            - list of AstroImage properties to write to disk (def. ["Image","Cat","Mask","PSF"])
     %         'Write2DB'             - whether to write the header of each reference image into the
     %                   reference image table 'OutputRefTable' (pipeline.last.insertDB.insertRefImages2DB,
@@ -128,13 +140,14 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %         'RefSet'               - name of the reference set, written into the refset column; mandatory
     %                   with 'Write2DB' (def. "")
     %         'OutputRefTable'       - name of the DB table to be populated with reference-image metadata (def. 'image_ref')
-    %         'DbHost'               - DB server host address (def. '10.150.28.18')
-    %         'DbPort'               - DB server port (def. 9000)
+    %         'DbHost'               - DB server host address (def. 'DbHost' of the configuration, see below)
+    %         'DbPort'               - DB server port (def. 'DbPort' of the configuration, see below)
     %         'DbUser'               - DB user name for reading the input images (def. 'last_user')
     %         'DbName'               - name of the DB of 'OutputRefTable' on the ClickHouse server (def. 'last1')
+    %         'PassToken'            - PasswordsManager token of 'DbUser', used when 'DB' is not given (def. 'LASTDB_User')
     %         'PassTokenRW'          - PasswordsManager token of the write access ('default' user) for
     %                   'Write2DB' (def. 'LASTDB_Root')
-    %         'Verbose'              - verbosity level: 0 (mute), 1, 2 (maximal) (def. 2)
+    %         'Verbose'              - verbosity level: 0 (mute), 1, 2 (maximal) (def. 0)
     %         'AstrometricCatRad'    - cone radius [deg] for pre-fetching astrometric/photometric
     %                    reference catalogs once per field (def. 1)
     %         'AstrometricCatMagRange' - [min max] magnitude range for the astrometric catalog (def. [12 19.5])
@@ -177,6 +190,10 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   variance goes as 1/gain. (def. 'ncoadd' for v0, 'gain' for v1)
     %         'KeyGain'              - header keyword of the gain (def. 'GAIN')
     %         'KeyNcoadd'            - header keyword of the number of coadded images (def. 'NCOADD')
+    %
+    %          The configuration file config/LAST.Reference.yml holds the defaults of 'DbHost', 'DbPort',
+    %          'OutputDir' and 'BasePath'. They are used when the argument is not given (or is empty).
+    %          A setting missing from the configuration gets the value set in getRefConfig below (issue #1560).
     %
     %          The reference header has, besides the keywords of procCoadd: the fixed
     %          NODENUMB, MOUNTNUM, CAMNUM, CROPID, COUNTER = 0, CCDID = 1, FILTER = 'clear',
@@ -224,7 +241,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.Dec               = [];    % [deg] matching Dec for each Args.RA
         Args.RefName           = [];    % output filename tag(s) for the ad hoc sky point(s); default is sequential numbering
         Args.Naxis1            = 1716;  % the pixel size of a reference image
-        Args.Naxis2            = 1716;  % NOTE that it was reduced to 1716 from 1726, while the grid was built for 1726 x 1726    
+        Args.Naxis2            = 1716;  % the v3 grid is built for 1716 x 1716
 
         Args.CropSize          = 1716;  % [pix] the size of the input crops, sets the radius of their search (issue #1557)
         Args.NsideLow          = 2^8; 
@@ -234,7 +251,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.SearchTable       = [];    % [] - by InputVersion
         Args.Fields            = [];    % [] - by InputVersion: the table columns needed to check the overlaps + filtering + control
         Args.GroupByFields     = [];    % [] - by InputVersion: fields employed for grouping images to be stitched separately
-        Args.BasePath          = [];    % [] - by InputVersion: base path(s) for image retrieval
+        Args.BasePath          = [];    % [] - by InputVersion, from the configuration: base path(s) for image retrieval
         Args.QueryFilter       = [];    % [] - by InputVersion: a user-supplied filter (to be included directly into the SQL query)
         Args.MaxEpochFWHM      = [];    % [] - by InputVersion: limit on the median FWHM of the crops of an epoch
         Args.MaxNepoch         = Inf;   % maximum number of stacked epochs, the sharpest first (Inf - no limit)
@@ -279,15 +296,15 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.EdgeDist           = 13;  % [pix] distance from the frame edge to flag with the NearEdge mask bit
         
         Args.Write2Disk         = true;
-        Args.OutputDir          = '~/NewRef/';        
+        Args.OutputDir          = [];      % [] - from the configuration
         Args.WriteProp          = ["Image","Cat","Mask","PSF"];
         
         Args.Write2DB           = false;
         Args.RefSet             = "";
         Args.OutputRefTable     = 'image_ref';   % the output DB table name (discussion #1500)
         
-        Args.DbHost             = '10.150.28.18' 
-        Args.DbPort             = 9000;
+        Args.DbHost             = [];      % [] - from the configuration
+        Args.DbPort             = [];      % [] - from the configuration
         Args.DbName             = 'last1'
         Args.DbUser             = 'last_user'
         Args.PassToken          = 'LASTDB_User'
@@ -310,6 +327,14 @@ function [Result,Info] = buildRefImages(RefID, Args)
     end
     % 
     RAD = 180/pi;
+
+    % the DB server and the output directory, if not given (issue #1560)
+    Config = getRefConfig;
+    for Key = ["DbHost","DbPort","OutputDir"]
+        if isempty(Args.(Key))
+            Args.(Key) = Config.(Key);
+        end
+    end
 
     % one or several stack methods, each coadding the same stitched epochs
     StackMethods = string(Args.StackMethod);   % a char vector becomes one method
@@ -345,7 +370,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
     SkyPointMode = ~isempty(Args.RA);
     if SkyPointMode
         % build an ad hoc, one-row-per-point RefGrid instead of loading the RefID/RefTable grid
-        [RefGrid, Args.RefWCS, Args.RefName] = buildSkyPointGrid(Args.RA, Args.Dec, Args.RefName, ...
+        [RefGrid, Args.RefWCS, Args.RefName] = pipeline.last.reference.buildSkyPointGrid(Args.RA, Args.Dec, Args.RefName, ...
             Args.Naxis1, Args.Naxis2, Args.PixScale);
         RefID = 1:height(RefGrid);
     else
@@ -378,7 +403,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                          "ra1, ra2, ra3, ra4, dec1, dec2, dec3, dec4, rau1, rau2, rau3, rau4, decu1, decu2, decu3, decu4," + ...
                          "diryear, dirmon, dirday, subdir, filetime, fwhm", ...
                 'GroupByFields',{{'mountnum','camnum','jd_start'}}, ...
-                'BasePath',{{'/mnt/euclid/last/data','/euclid/last/data'}}, ...
+                'BasePath',{Config.BasePath_v0}, ...
                 'QueryFilter',"fwhm < 4", ...   % [pix]
                 'MaxEpochFWHM',Inf, ...
                 'GainFrom','ncoadd');           % GAIN = 1 in the v0 coadd headers
@@ -388,7 +413,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                          "ra1, ra2, ra3, ra4, dec1, dec2, dec3, dec4, rau1, rau2, rau3, rau4, decu1, decu2, decu3, decu4," + ...
                          "diryear, dirmon, dirday, subdir, filetime, fwhm", ...
                 'GroupByFields',{{'mountnum','camnum','diryear','dirmon','dirday','subdir'}}, ...
-                'BasePath',{{'/bigdata3/projects/last/data','/bigdata2/projects/last/data','/bigdata/projects/last/data'}}, ...
+                'BasePath',{Config.BasePath_v1}, ...
                 'QueryFilter',"1", ...
                 'MaxEpochFWHM',5, ...   % [arcsec]
                 'GainFrom','gain');     % GAIN is the effective gain of the weighted coadd
@@ -891,8 +916,8 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         % the reference-specific mask handling of the coadd function (issue #1495),
                         % merged into the coadd_*Args the caller may give
                         MethodArgs = [Args.StackMethodArgs(:).', Args.CoaddFunctionArgs(:).'];
-                        MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_WRobustArgs', [{'ClearMaskBits',Args.ClearCoaddBits}, BestArgs]);
-                        MethodArgs = mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', {'ClearMaskBits',Args.ClearCoaddBits, ...
+                        MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_WRobustArgs', [{'ClearMaskBits',Args.ClearCoaddBits}, BestArgs]);
+                        MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', {'ClearMaskBits',Args.ClearCoaddBits, ...
                                                     'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight});
 
                         RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
@@ -1039,29 +1064,6 @@ function Result = harmonicMean(Val)
     Result = 1./mean(1./Val);   % NaN for an empty Val
 end
 
-function ArgList = mergeCoaddArgs(ArgList, Key, Extra)
-    % Append key/value pairs to the cell value of Key in a key/value list
-    %   The pairs in Extra follow those of the last Key entry of ArgList, so
-    %   they override the same keys there; if ArgList has no Key, the pair
-    %   {Key, Extra} is added. Earlier Key entries are dropped, as procCoadd
-    %   would take only the last one anyway.
-    % Input  : - A 1-by-2N cell array of key/value pairs.
-    %          - The key whose (cell) value is extended, e.g. 'coadd_WRobustArgs'.
-    %          - A cell array of key/value pairs to append.
-    % Output : - The updated key/value list.
-    % Author : Dana Kovaleva (Nov 2026)
-    % Example: L = mergeCoaddArgs({'coadd_WRobustArgs',{'Niter',2}}, 'coadd_WRobustArgs', {'ClearMaskBits',{'Negative'}})
-
-    Ikey = find(cellfun(@(x) (ischar(x) || isstring(x)) && strcmpi(x, Key), ArgList(1:2:end)))*2 - 1;
-    if isempty(Ikey)
-        Val = {};
-    else
-        Val = ArgList{Ikey(end)+1};
-        ArgList([Ikey, Ikey+1]) = [];
-    end
-    ArgList = [ArgList, {Key, [Val(:).', Extra(:).']}];
-end
-
 function [Info, RefImage] = skipFewEpochs(Info, Tag, Nepoch, MinEpoch, Action, Stage)
     % skip a reference field with fewer than MinEpoch epochs (issue #1404)
     % Input  : - Info structure of the field.
@@ -1072,6 +1074,8 @@ function [Info, RefImage] = skipFewEpochs(Info, Tag, Nepoch, MinEpoch, Action, S
     %          - stage text for the message, e.g., 'found in the DB' or 'qualified'.
     % Output : - updated Info structure of the field (RefMode "skipped", Nepoch).
     %          - an empty AstroImage.
+    % Author : Dana Kovaleva (Oct 2026)
+    % Example: [Info(K), RefImage] = skipFewEpochs(Info(K), "213787", 3, 8, 'skip', 'qualified');
     Msg = sprintf('Field %s: %d epoch(s) %s, fewer than MinEpoch=%d - reference not built', ...
                   Tag, Nepoch, Stage, MinEpoch);
     if strcmpi(Action, 'error')
@@ -1087,50 +1091,31 @@ function Where = errWhere(ME)
     % ' (in <function> at line <n>)' of the first stack frame of an error, '' if there is none
     % Input  : - MException.
     % Output : - text to append to the error message.
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    % Example: Msg = string(ME.message) + errWhere(ME);
     Where = "";
     if ~isempty(ME.stack)
         Where = sprintf(" (in %s at line %d)", ME.stack(1).name, ME.stack(1).line);
     end
 end
 
-function [RefGrid, RefWCS, RefName] = buildSkyPointGrid(RA, Dec, RefName, Naxis1, Naxis2, PixScale)
-    % build a one-row-per-point RefGrid (and matching WCS array) for ad hoc sky-point reference images
-    % Input  : - [deg] array of sky point RA.
-    %          - [deg] array of sky point Dec, matching RA element-by-element.
-    %          - output filename tag(s) matching RA/Dec. If empty, defaults to sequential "1","2",...
-    %          - Naxis1, Naxis2, PixScale, as in buildRefImages.
-    % Output : - RefGrid table with columns RA, Dec, RA1..RA4, Dec1..Dec4 (image center and corners).
-    %            The corners are at the image edges (pixels 0.5 and Naxis+0.5), in the order
-    %            of buildRefGrid: (+X,+Y), (+X,-Y), (-X,-Y), (-X,+Y) from the centre (issue #1559).
-    %          - array of North-oriented AstroWCS objects, one per point.
-    %          - resolved RefName string array.
-    % Author : A.M. Krassilchtchikov (2026 Jul)
-    if numel(RA) ~= numel(Dec)
-        error('RA and Dec must have the same number of elements');
-    end
-    Npt = numel(RA);
-    if isempty(RefName)
-        RefName = string(1:Npt);
-    else
-        RefName = string(RefName);
-        if numel(RefName) ~= Npt
-            error('RefName must have the same number of elements as RA/Dec');
+function Config = getRefConfig
+    % The defaults that depend on the site: DB server, input paths, output directory (issue #1560)
+    %   Read from config/LAST.Reference.yml; a missing (or empty) setting keeps the value given here.
+    % Input  : null
+    % Output : - A structure with the fields DbHost, DbPort, OutputDir, BasePath_v0, BasePath_v1.
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    % Example: Config = getRefConfig;
+    Config = struct('DbHost','10.150.28.18', 'DbPort',9000, 'OutputDir','~/NewRef/', ...
+        'BasePath_v0',{{'/mnt/euclid/last/data','/euclid/last/data'}}, ...
+        'BasePath_v1',{{'/bigdata3/projects/last/data','/bigdata2/projects/last/data','/bigdata/projects/last/data'}});
+
+    Data = Configuration.getSingleton().Data;
+    if isfield(Data, 'LAST') && isfield(Data.LAST, 'Reference')
+        for Key = string(fieldnames(Config)).'
+            if isfield(Data.LAST.Reference, Key) && ~isempty(Data.LAST.Reference.(Key))
+                Config.(Key) = Data.LAST.Reference.(Key);
+            end
         end
-    end
-
-    RefGrid = table();
-    RefGrid.RA  = RA(:);
-    RefGrid.Dec = Dec(:);
-
-    RefWCS(Npt,1) = AstroWCS;
-    for Ipt = 1:Npt
-        % North-oriented WCS (no PA given)
-        RefWCS(Ipt) = AstroWCS.buildSimpleWCS(RA(Ipt), Dec(Ipt), 'Naxis1',Naxis1, 'Naxis2',Naxis2, 'PixScale',PixScale);
-        % corners at the image edges, in the order of buildRefGrid
-        [CornRA, CornDec] = RefWCS(Ipt).xy2sky([Naxis1; Naxis1; 0; 0] + 0.5, [Naxis2; 0; 0; Naxis2] + 0.5, 'OutUnits','deg');
-        RefGrid.RA1(Ipt)  = CornRA(1); RefGrid.Dec1(Ipt) = CornDec(1);
-        RefGrid.RA2(Ipt)  = CornRA(2); RefGrid.Dec2(Ipt) = CornDec(2);
-        RefGrid.RA3(Ipt)  = CornRA(3); RefGrid.Dec3(Ipt) = CornDec(3);
-        RefGrid.RA4(Ipt)  = CornRA(4); RefGrid.Dec4(Ipt) = CornDec(4);
     end
 end

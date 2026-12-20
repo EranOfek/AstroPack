@@ -1,0 +1,11 @@
+# Defaults of pipeline.last.reference.buildRefImages that depend on the site (issue #1560).
+# Loaded by Configuration into Data.LAST.Reference (see Configuration.getSingleton()).
+# The arguments of buildRefImages with the same names override these values.
+
+DbHost      : '10.150.28.18'      # ClickHouse server
+DbPort      : 9000
+OutputDir   : '~/NewRef/'         # where the reference images are written
+
+# Where the input visit coadds are looked for, in this order
+BasePath_v0 : ['/mnt/euclid/last/data', '/euclid/last/data']      # InputVersion 'v0'
+BasePath_v1 : ['/bigdata3/projects/last/data', '/bigdata2/projects/last/data', '/bigdata/projects/last/data']   # 'v1'
