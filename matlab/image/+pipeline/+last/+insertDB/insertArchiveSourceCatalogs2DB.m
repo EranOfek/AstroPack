@@ -109,7 +109,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            'RewriteEpochPhot' - With CorrectEpochPhot: if true, the corrected epoch catalogs and
     %                                headers also replace the proc_Cat and proc_Head MAT files of the
     %                                visit (as RemoteUser), before the insertion. Not with DryRun.
-    %                                Each rewrite is recorded in the file .photcorr of the visit.
+    %                                Each rewrite touches the empty file .photcorr of the visit.
     %                                Default is false.
     %            'KeepTables'      - If true, also return .Visit and .Proc (the tables built)
     %                                of an inserted visit. Default is false.

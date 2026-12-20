@@ -62,10 +62,9 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %            'Rewrite'   - If true, the corrected data replace the two epoch MAT files.
     %                          The new files are read back and compared before that; if
     %                          the replacement fails, the old files are put back.
-    %                          Every rewrite adds one line to the file .photcorr of the visit
-    %                          directory: time (UTC), version of this code, PIPEVER of the epochs,
-    %                          number of epoch catalogs that got each correction, and names and
-    %                          sizes of the new files. It is a record only: what to correct is
+    %                          Every rewrite touches the empty file .photcorr in the visit
+    %                          directory: it marks a visit with rewritten files, and its time is
+    %                          that of the last rewrite. It is a mark only: what to correct is
     %                          decided from the data.
     %                          Default is false.
     %            'RemoteUser' - User with write permission to VisitDir (the files are
@@ -244,7 +243,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     if any(DoCat | DoHead | Info.FNorm)
         Info.Status = "corrected";
         if Args.Rewrite
-            Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(DoCat), recordText(Head, Info, IsScalar), Args.RemoteUser, Par);
+            Info.Rewritten = rewriteFiles(VisitDir, Cat, Head, any(DoCat), Args.RemoteUser, Par);
         end
     end
 end
@@ -266,7 +265,7 @@ function Par = parameters
     Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]
     Par.TolNorm       = 1e-9;                              % PT_1_V1 or PT_FNORM as expected within this [mag, relative]
     Par.OldSuffix     = '.photcorr_old';                   % the old catalog file, while the files are replaced
-    Par.RecordFile    = '.photcorr';                       % in the visit directory: one line per rewrite
+    Par.RecordFile    = '.photcorr';                       % empty file in the visit directory, touched by every rewrite
     Par.CoaddTemplate = 'LAST*coadd_Cat_1.fits';
     Par.CoaddHDU      = 3;
 
@@ -765,16 +764,6 @@ function BadMask = badMask(Par)
     BadMask = uint32(sum(2.^BadInd(isfinite(BadInd))));
 end
 
-function Text = recordText(Head, Info, IsScalar)
-    % What was corrected, for the record file: number of epoch catalogs per correction
-    Ver   = unique(string(arrayfun(@(H) string(keyText(H, 'PIPEVER')), Head(:))));
-    Names = ["aper_scalar", "aper_surface", "sign", "pt_zp", "nocalib", "nodeltazp", "pt_fnorm", "offset"];
-    Num   = [sum(Info.AperCorr & IsScalar), sum(Info.AperCorr & ~IsScalar), sum(Info.EpochZP), sum(Info.HeadZP), ...
-             sum(Info.NoCalib), sum(Info.NoDeltaZP), sum(Info.FNorm), sum(Info.Offset ~= 0)];
-    Text  = sprintf('correctEpochPhot %s: PIPEVER=%s epochs=%d %s', strtrim(tools.git.getVersion), strjoin(Ver, ','), ...
-                    numel(Head), strjoin(compose("%s=%d", Names(:), Num(:)), ' '));
-end
-
 function Text = keyText(H, Key)
     % Header value as text, "none" if it is missing or blank
     Text = keyValue(H, Key);
@@ -783,12 +772,11 @@ function Text = keyText(H, Key)
     end
 end
 
-function Files = rewriteFiles(VisitDir, Cat, Head, DoCat, Record, RemoteUser, Par)
+function Files = rewriteFiles(VisitDir, Cat, Head, DoCat, RemoteUser, Par)
     % Replace the epoch MAT files of a visit by the corrected data; returns the names of the files.
     % The new files are written to a local directory, read back and compared, copied
     % next to the old ones, and only then take their names. The old files are kept under
-    % another name until all the new ones, and the record file with the line Record
-    % added, are in place.
+    % another name until all the new ones are in place and the record file is touched.
     Ncrop = numel(unique(arrayfun(@(H) numValue(keyValue(H, 'CROPID')), Head)));
     if mod(numel(Head), Ncrop) ~= 0
         error('correctEpochPhot:grid', 'The epoch catalogs of %s do not form an epoch x crop grid', VisitDir);
@@ -809,13 +797,9 @@ function Files = rewriteFiles(VisitDir, Cat, Head, DoCat, Record, RemoteUser, Pa
     end
 
     RecFile = string(fullfile(fileparts(Files(1)), Par.RecordFile));
-    RecNew  = string(fullfile(Tmp, 'Record.txt'));
-    writeRecord(RecNew, RecFile, Record, Files, New);
-
-    All    = [Files, RecFile];
     [~, Id] = fileparts(Tmp);
-    Staged = All + ".photcorr_new_" + Id;                  % not the names of another process
-    Copy   = compose("cp '%s' '%s' && cmp -s '%s' '%s'", [New, RecNew].', Staged(:), [New, RecNew].', Staged(:));
+    Staged = Files + ".photcorr_new_" + Id;                % not the names of another process
+    Copy   = compose("cp '%s' '%s' && cmp -s '%s' '%s'", New(:), Staged(:), New(:), Staged(:));
     runShell(sprintf('{ %s; } || { rm -f %s; exit 1; }', strjoin(Copy, ' && '), quoted(Staged)), RemoteUser);
 
     % keep the old files; if one of these names exists (another process replaces the
@@ -825,34 +809,10 @@ function Files = rewriteFiles(VisitDir, Cat, Head, DoCat, Record, RemoteUser, Pa
     for If = 1:numel(Files)
         Keep(If) = sprintf("ln '%s' '%s' || { rm -f %s; exit 1; }; ", Files(If), Old(If), quoted([Staged, Old(1:If-1)]));
     end
-    Move = compose("mv -fT '%s' '%s'", Staged(:), All(:));  % the record file is the last
+    Move = [compose("mv -fT '%s' '%s'", Staged(:), Files(:)); "touch '" + RecFile + "'"];
     Back = compose("mv -f '%s' '%s'", Old(:), Files(:));
     runShell(sprintf('%s{ %s || { %s; rm -f %s; exit 1; }; } && rm -f %s', strjoin(Keep, ''), strjoin(Move, ' && '), ...
                      strjoin(Back, '; '), quoted(Staged), quoted(Old)), RemoteUser);
-end
-
-function writeRecord(File, OldFile, Record, Files, New)
-    % The record file with one more line: the old lines, then time (UTC), Record, and
-    % the names and sizes of the files written
-    Text = '';
-    if isfile(OldFile)
-        Text = fileread(OldFile);
-        if ~isempty(Text) && Text(end) ~= newline
-            Text(end+1) = newline;
-        end
-    end
-    List = strings(1, numel(Files));
-    for If = 1:numel(Files)
-        [~, Name, Ext] = fileparts(Files(If));
-        List(If) = sprintf('%s%s (%d bytes)', Name, Ext, dir(New(If)).bytes);
-    end
-    Time = datetime('now', 'TimeZone','UTC', 'Format','yyyy-MM-dd''T''HH:mm:ss');
-    Fid  = fopen(File, 'w');
-    if Fid < 0
-        error('correctEpochPhot:record', 'Can not write %s', File);
-    end
-    Close = onCleanup(@() fclose(Fid));
-    fprintf(Fid, '%s%s %s; files: %s\n', Text, char(Time), Record, strjoin(List, ', '));
 end
 
 function Text = quoted(Names)

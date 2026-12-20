@@ -298,46 +298,38 @@ function testHeadersAlone(TestCase)
 end
 
 function testRecordFile(TestCase)
-    % Every rewrite adds one line to .photcorr, with the corrections made; a run that
-    % writes nothing adds none. A visit corrected before the offset was known gets two (PT_FNORM
-    % follows the Norm, which the offset changes).
-    Run = @(Dir, D, Rewrite) pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',Rewrite, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
-    Expected = [":lv1.2.4", "aper_scalar=6 aper_surface=0 sign=6 pt_zp=6"; "HEAD:lv1.4.1", "aper_scalar=0 aper_surface=6 sign=6 pt_zp=6"];
-    for Iv = 1:2
-        D    = localVisit(Expected(Iv,1), 60, [1 1], [0.300 0.020]);
-        Dir  = localWrite(TestCase, D, "object");
-        File = fullfile(Dir, '.photcorr');
-        Run(Dir, D, false);
-        verifyFalse(TestCase, isfile(File));
-        NoOff = localVisit(Expected(Iv,1), 60, [1 1], [0.300 0.020]);   % no stars for the offset
-        for Ic = 1:2
-            NoOff.CoaddCat(Ic).Catalog(:, strcmp(D.CoaddCat(1).ColNames, 'MAG_APER_3')) = NaN;
-        end
-        Run(Dir, NoOff, true);
-        Line = splitlines(strtrim(string(fileread(File))));
-        verifyNumElements(TestCase, Line, 1);
-        verifySubstring(TestCase, Line, "PIPEVER=" + Expected(Iv,1) + " epochs=6 " + Expected(Iv,2) + " nocalib=0 nodeltazp=0 pt_fnorm=6 offset=0;");
-        verifyMatches(TestCase, Line, "^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d correctEpochPhot ");
-        for Name = ["LAST_sci_proc_Cat_1.mat", "LAST_sci_proc_Head_1.mat"]
-            verifySubstring(TestCase, Line, sprintf('%s (%d bytes)', Name, dir(fullfile(Dir, Name)).bytes));
-        end
-        Run(Dir, D, true);
-        Both = splitlines(strtrim(string(fileread(File))));
-        verifyNumElements(TestCase, Both, 2);
-        verifyEqual(TestCase, Both(1), Line);
-        verifySubstring(TestCase, Both(2), "aper_scalar=0 aper_surface=0 sign=0 pt_zp=0 nocalib=0 nodeltazp=0 pt_fnorm=6 offset=6;");
-        Run(Dir, D, true);
-        verifyEqual(TestCase, splitlines(strtrim(string(fileread(File)))), Both);
-        localVerifyFiles(TestCase, Dir, D);
+    % A rewrite makes the empty file .photcorr; a run that writes nothing neither makes nor
+    % touches it; the next rewrite touches it.
+    Run  = @(Dir, D, Rewrite) pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',Rewrite, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+    D    = localVisit(":lv1.2.4", 60, [1 1], [0.300 0.020]);
+    Dir  = localWrite(TestCase, D, "object");
+    File = fullfile(Dir, '.photcorr');
+    Run(Dir, D, false);
+    verifyFalse(TestCase, isfile(File));
+    NoOff = localVisit(":lv1.2.4", 60, [1 1], [0.300 0.020]);   % no stars for the offset
+    for Ic = 1:2
+        NoOff.CoaddCat(Ic).Catalog(:, strcmp(D.CoaddCat(1).ColNames, 'MAG_APER_3')) = NaN;
     end
+    Run(Dir, NoOff, true);
+    verifyTrue(TestCase, isfile(File));
+    verifyEqual(TestCase, dir(File).bytes, 0);
+    assert(system(sprintf("touch -d '2020-01-01 00:00:00' '%s'", File)) == 0);
+    Old = dir(File).datenum;
+    Run(Dir, D, true);                                           % the offset is corrected now
+    verifyEqual(TestCase, dir(File).bytes, 0);
+    verifyGreaterThan(TestCase, dir(File).datenum, Old);
+    assert(system(sprintf("touch -d '2020-01-01 00:00:00' '%s'", File)) == 0);
+    Run(Dir, D, true);                                           % nothing to correct
+    verifyEqual(TestCase, dir(File).datenum, Old);
+    localVerifyFiles(TestCase, Dir, D);
 end
 
 function testFailedRewriteKeepsTheOldFiles(TestCase)
-    % The record can not take its name (there is a directory in its place): both data files are put back.
+    % The record file can not be made (a link into a missing directory): both data files are put back.
     D   = localVisit(":lv1.2.4");
     Dir = localWrite(TestCase, D, "object");
-    mkdir(fullfile(Dir, '.photcorr'));
     Old = localBytes(Dir);
+    assert(system(sprintf("ln -s '%s/missing/file' '%s/.photcorr'", Dir, Dir)) == 0);
     verifyError(TestCase, @() pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',true, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead), 'correctEpochPhot:write');
     verifyEqual(TestCase, localBytes(Dir), Old);
     verifyEmpty(TestCase, dir(fullfile(Dir, '*.photcorr_*')));
