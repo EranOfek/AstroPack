@@ -1,4 +1,4 @@
-function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args ) 
+function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args ) 
     % Make a simulated ULTRASAT image from a source catalog
     % Package: ultrasat
     % Description: Make a simulated ULTRASAT image from a source catalog
@@ -135,6 +135,21 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %                          bias) of GainThresh or more is read with the low gain. Written as GTHRESH.
     %                          Default is 14000 (about 11,500 e-). Not used for ADUFormat = 'decimal',
     %                          where the low gain is used above 16,000 e- (GTHRESH is then in e-).
+    %       'ADUElectrons'   - if true, the ADU image is also converted back to electrons (ultrasat.ADU2e,
+    %                          with the gains of this run) and saved as a separate image,
+    %                          <image name>_ADU_E.fits: the electron image one gets from the camera.
+    %                          Unlike the image of the main output file, it has the steps of the ADU
+    %                          values (2 ADU = 1.7 e- in the high and 27 e- in the low gain) and the
+    %                          read noise of the low gain (about 27 e-), and the bias is NOT subtracted:
+    %                          it is BIASHI/GAINHI (by default 336 e-) in the high gain pixels and
+    %                          BIASLO/GAINLO (5,578 e-) in the low gain ones, by the header keywords.
+    %                          For ADUOutput = 'raw' there are two images, _ADU_HI_E.fits
+    %                          and _ADU_LO_E.fits. The header has FROMADU = 1.
+    %                          Only for a single exposure (Exposure(1) = 1), an error otherwise.
+    %                          Default is false.
+    %       'SaveImage'      - if false, the image in electrons made before the conversion to ADU
+    %                          (<OutName>_tile<Tile>.fits) is not written; the other files are, and the
+    %                          image is still returned in the output AstroImage. Default is true.
     %       'Bias'           - the bias level added to the ADU image(s) after the e-/ADU conversion:
     %                          [high low] [ADU], or a 1x2 cell {High, Low} of scalars or 4738 x 4738
     %                          maps in the image orientation (rows = Y); [0 0] for none. [] (default)
@@ -248,6 +263,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     %          - an ADU image (int16 array in the image orientation); [] if Exposure(1) > 1.
     %            For 'ADUOutput' = 'production' (default) a 2-plane cube [ADU GainMap], for 'raw' [HI LO],
     %            for 'threshold' one image
+    %          - the ADU image converted back to electrons (single, in the image orientation; the bias
+    %            is not subtracted), for
+    %            'ADUElectrons' = true; a 2-plane cube [HI LO] for 'ADUOutput' = 'raw'; [] otherwise
     % Tested : Matlab R2020b
     % Author : A.M. Krassilchtchikov (2023, 2026)
     % Example: Sim = ultrasat.usim('Cat',1000)
@@ -432,6 +450,8 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         
         Args.ADUOutput       = 'production'; % 'production', 'threshold' or 'raw': the ADU image(s), see the help
         Args.ADUFormat       = 'camera';     % 'camera' or 'decimal': how the ADU values are written
+        Args.ADUElectrons logical = false;   % save also the ADU image converted back to electrons (see the help)
+        Args.SaveImage    logical = true;    % write the image in electrons (before the conversion to ADU)
         Args.GainThresh      = 14000;        % [ADU] high-gain value from which the low gain is used ('camera' format)
         Args.Bias            = [];           % [high low] [ADU] or {High, Low} maps (rows = Y); [] = ultrasat.counts2ADU default
         Args.ReadNoiseADU    = [];           % [high low] [ADU] read noise after the gain; [] = ultrasat.counts2ADU default
@@ -481,6 +501,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
     % outputs that are not produced in every mode
     AP               = [];
     ImageSrcNoiseADU = [];
+    ImageADUElectrons = [];
 
     % the extinction law: F99 is coded for R_V = 3.1 only (astro.extinction.extinction)
     if ~any(strcmpi(Args.ExtLaw, {'CCM89','F99'}))
@@ -551,6 +572,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         error('GainThresh must be a positive number [ADU], exiting..');
     end
     ADUCamera = strcmpi(Args.ADUFormat, 'camera');
+    if Args.ADUElectrons && Args.Exposure(1) ~= 1
+        error('ADUElectrons needs an ADU image, which is made only for a single exposure (Exposure(1) = 1), exiting..');
+    end
     % the bias maps are given in the image orientation (rows = Y), the internal arrays are (X, Y)
     if iscell(Args.Bias)
         if numel(Args.Bias) ~= 2
@@ -1724,6 +1748,9 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
                 ImageSrcNoiseADU = ADUImage';
                 clear ADUImage
         end
+        if Args.ADUElectrons
+            ImageADUElectrons = electronsFromADU(ImageSrcNoiseADU, ADUInfo, Args.ADUOutput);
+        end
     else
         if Args.Verbosity > 0, fprintf('NOTE: the ADU image is not produced once multiple exposures are modelled..\n'); end
     end
@@ -1873,7 +1900,7 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
         SimRows(end+1,:) = {'SIMSEED', mat2str(Args.Seed), 'random number generator seed'};
     end
     if ~isempty(ExtraHeader)
-        ADUKeys = {'BIASHI'; 'BIASLO'; 'BIASMAP'; 'RDNADUHI'; 'RDNADULO'; 'BIASTEMP'; 'ADUFMT'};   % ultrasat.counts2ADU, the ADU headers
+        ADUKeys = {'BIASHI'; 'BIASLO'; 'BIASMAP'; 'RDNADUHI'; 'RDNADULO'; 'BIASTEMP'; 'ADUFMT'; 'FROMADU'; 'GAINHI'; 'GAINLO'};   % ultrasat.counts2ADU, the ADU headers
         Dup = intersect(upper(ExtraHeader(:,1)), upper([HeaderRows(:,1); SimRows(:,1); ADUKeys; usimImage.HeaderData.Data(:,1)]));
         if ~isempty(Dup)
             error('ExtraHeader repeats keywords that usim writes itself: %s, exiting..', strjoin(Dup, ', '));
@@ -1891,9 +1918,11 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
             save(OutObjName,'usimImage','-v7.3');
         end
                 
-        OutFITSName = ['!' OutBase OutExt];
-        FITS.write(usimImage.Image, OutFITSName, 'Header',usimImage.HeaderData.Data,...
-                    'DataType','single', 'Append',false,'OverWrite',true,'WriteTime',true);
+        if Args.SaveImage
+            OutFITSName = ['!' OutBase OutExt];
+            FITS.write(usimImage.Image, OutFITSName, 'Header',usimImage.HeaderData.Data,...
+                        'DataType','single', 'Append',false,'OverWrite',true,'WriteTime',true);
+        end
 
         if Args.Exposure(1) == 1 % the ADU image is put out only when we model 1 exposure
             % a copy of the main image header, with the keywords that describe this
@@ -1939,6 +1968,24 @@ function [usimImage, AP, ImageSrcNoiseADU] =  usim ( Args )
                 else
                     FITS.write(ImageSrcNoiseADU(:,:,Ip), [OutRoot Suffix{Ip} OutExt], 'Header',AduHeader.Data, ...
                                'DataType',Type{Ip}, 'Append',false,'OverWrite',true,'WriteTime',true);
+                end
+            end
+            % the ADU image(s) converted back to electrons, with the bias
+            if Args.ADUElectrons
+                if strcmpi(Args.ADUOutput, 'raw')
+                    Suffix = {'_ADU_HI_E', '_ADU_LO_E'};
+                else
+                    Suffix = {'_ADU_E'};
+                end
+                for Ip = 1:numel(Suffix)
+                    AduHeader = usimImage.HeaderData.copy();
+                    AduHeader.replaceVal({'GCHANNEL','GTHRESH'}, Vals{Ip}(2:3));
+                    AduHeader.insertKey([ADUInfo.Header; { ...
+                        'FROMADU', 1,               'e- from the ADU image, bias not subtracted'; ...
+                        'GAINHI',  ADUInfo.Gain(1), 'high gain [ADU/e-]'; ...
+                        'GAINLO',  ADUInfo.Gain(2), 'low gain [ADU/e-]'}]);
+                    FITS.write(ImageADUElectrons(:,:,Ip), ['!' OutBase Suffix{Ip} OutExt], 'Header',AduHeader.Data, ...
+                               'DataType','single', 'Append',false,'OverWrite',true,'WriteTime',true);
                 end
             end
         end
@@ -1993,6 +2040,23 @@ end
 
 
 
+
+function Electrons = electronsFromADU(ADU, Info, ADUOutput)
+    % convert the ADU image(s) of usim back to electrons; the bias is not subtracted
+    % Input  : - the ADU output of usim, in the image orientation (rows = Y)
+    %          - the second output of ultrasat.counts2ADU, in the internal orientation (X, Y)
+    %          - 'ADUOutput' of usim
+    % Output : - [e-] image; a cube [HI LO] for ADUOutput = 'raw'
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    if strcmpi(ADUOutput, 'raw')
+        GainMask = cat(3, false(size(ADU,1), size(ADU,2)), true(size(ADU,1), size(ADU,2)));
+    else
+        ADU      = ADU(:,:,1);
+        GainMask = Info.LowGain.';
+    end
+    [~, Electrons] = ultrasat.ADU2e(ADU, 'Format',Info.Format, 'GainMask',GainMask, 'Bias',[0 0], ...
+                                    'HighGain',Info.Gain(1), 'LowGain',Info.Gain(2));
+end
 
 function [OutBase, OutExt, RawBase] = outputNames(Args)
     % the output file names without extension: of the image (and the files named after it)

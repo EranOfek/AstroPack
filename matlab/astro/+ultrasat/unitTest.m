@@ -4,6 +4,7 @@ function Result = unitTest()
     % testing the ADU formats (counts2ADU, ADU2e, writeADU):
 
     testADUFormat();
+    testADUElectrons();
 
     % testing usim simulation utility:
     
@@ -83,6 +84,27 @@ function testADUFormat()
     ultrasat.writeADU(File, Value, Info.LowGain, 'Header', Info.Header);
     assert(isequal(single(FITS.read1(File)), single(Value)) && isequal(FITS.read1(File, 2) > 0, Info.LowGain), ...
            'writeADU: the file differs from the input');
+end
+
+function testADUElectrons()
+    % usim's ADUElectrons: the ADU image converted back to electrons with its bias, against the
+    % original image plus the bias (issue #1576)
+    [Col, Row] = meshgrid(1:4738);
+    Bias = {398.75 + Col./100, 412.80 + Row./100};   % maps that differ from their transposes
+    [Sim, ~, ADU, Electrons] = ultrasat.usim('Cat',[1000 2000; 3000 1500], 'Mag',13, 'Exposure',[1 300], ...
+                                             'OutType','none', 'Seed',1, 'ADUElectrons',true, 'Bias',Bias);
+    IsLow = ADU(:,:,2) > 0;
+    Diff  = Electrons - Sim.Image - (Bias{1}./1.185.*~IsLow + Bias{2}./0.074.*IsLow);
+    assert(any(IsLow, 'all') && max(abs(Diff(~IsLow))) < 0.86, 'usim: wrong electrons from ADU, high gain');
+    Nlow  = sum(IsLow, 'all');
+    assert(abs(mean(Diff(IsLow))) < 5.*28./sqrt(Nlow) && max(abs(Diff(IsLow))) < 200, 'usim: wrong electrons from ADU, low gain');
+    Failed = false;
+    try
+        ultrasat.usim('Cat',1, 'Exposure',[3 300], 'OutType','none', 'ADUElectrons',true);
+    catch ME
+        Failed = contains(ME.message, 'ADUElectrons');
+    end
+    assert(Failed, 'usim: ADUElectrons must be refused for several exposures');
 end
 
 function testCrudeSNR()
