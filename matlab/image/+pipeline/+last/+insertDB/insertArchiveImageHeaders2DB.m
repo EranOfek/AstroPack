@@ -74,6 +74,7 @@ function [Result] = insertArchiveImageHeaders2DB(RootDir, Args)
     %            'RewriteEpochPhot' - With CorrectEpochPhot: if true, the corrected epoch catalogs and
     %                                headers also replace the proc_Cat and proc_Head MAT files of the
     %                                visit (as RemoteUser), before the insertion. Not with DryRun.
+    %                                Each rewrite is recorded in the file .photcorr of the visit.
     %                                Default is false.
     %            'MaxVisits'       - Stop after this number of ingested visits. Default is Inf.
     %            'Logger'          - A MsgLogger (pipeline.last.insertDB.util.ingestLogger) for the run
