@@ -150,8 +150,10 @@ classdef AstroTransmission < Component
             %   Reads the AstroPack filter catalogue
             %   (cats.spec.filter.AstFilterCat) and converts the selected
             %   entries into AstroTransmission objects with Type='filter'.
-            %   The catalogue curves are peak-normalized, so they carry the
-            %   band SHAPE; the absolute throughput is not included.
+            %   The catalogue curves are normalized to unit integral over
+            %   wavelength (Angstrom), so the peak of an optical band is
+            %   ~1e-3; they carry the band SHAPE, not the absolute
+            %   throughput. Divide by max(Tran) for a peak-normalized curve.
             % Input  : - Filter family name (char) or a cell array of names,
             %            e.g. 'SDSS'. Matching is case-insensitive.
             %            [] matches every family. Default is [].
