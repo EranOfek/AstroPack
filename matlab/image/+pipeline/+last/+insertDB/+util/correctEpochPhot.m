@@ -3,7 +3,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     For the insertion of archived visits into the database, and to correct
     %     their files. It makes the epoch catalogs and the epoch image headers of a
     %     visit what the corrected pipeline would give:
-    %     - Aperture correction (issues #1535, #1552; lv1.0.0..lv1.4.0-52, and lv1.4.1):
+    %     - Aperture correction (issues #1535, #1552; lv1.0.0..lv1.4.0-52, and lv1.4.1, lv1.4.2):
     %       MAG_APER_1/2/4 and MAG_PSF get the surface
     %       d(x,y) = APC0 + APCX*xn + APCY*yn + APCXY*xn*yn with all four coefficients
     %       fitted on the epoch, as PhotCalibTrans.epochAperCorr does: on the
@@ -15,7 +15,7 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %       coadd's surface, with the coadd's constant up to lv1.4.0-6 and with the
     %       epoch's own constant from lv1.4.0-7. An epoch whose APCX/APCY/APCXY differ
     %       from its coadd's has its own coefficients already and is not changed.
-    %     - Relative zero point of the epoch (issue #1561; lv1.0.0..lv1.4.0-19, and lv1.4.1):
+    %     - Relative zero point of the epoch (issue #1561; lv1.0.0..lv1.4.0-19, and lv1.4.1, lv1.4.2):
     %       DeltaZP (median of MAG_epoch - MAG_ref) was added instead of subtracted.
     %       All the calibrated magnitudes and AB_ZP change by -2*DeltaZP, the Norm
     %       PT_1_V1 by a factor 10^(-0.8*DeltaZP).
@@ -264,14 +264,15 @@ end
 function Par = parameters
     % Affected versions [major minor patch commits-after-the-tag], one pair of rows (first; last)
     % per range, and the values of the pipeline's aperture correction (imProc.calib.fitPhotCalibTrans
-    % AperCorr* arguments). lv1.4.1 is a release branch (lv1.4.0 + transient-search fixes) without
-    % the photometry fixes of main, so it is affected although it ranks above lv1.4.0-19.
+    % AperCorr* arguments). lv1.4.1 and lv1.4.2 are release branches (lv1.4.0 + transient-search fixes;
+    % lv1.4.2 adds forced-photometry fixes) without the photometry fixes of main, so they are affected
+    % although they rank above lv1.4.0-19.
     Par.VerScalar     = [1 0 0 0; 1 2 7 44];               % one constant of the aperture correction per crop
     Par.VerSurface    = [1 3 0 0; 1 4 0 6; ...             % the coadd's surface and constant
-                         1 4 1 0; 1 4 1 999];
+                         1 4 1 0; 1 4 2 999];
     Par.VerConst      = [1 4 0 7; 1 4 0 52];               % the coadd's x, y and xy terms with the epoch's constant
     Par.VerWrongSign  = [1 0 0 0; 1 4 0 19; ...            % DeltaZP added instead of subtracted
-                         1 4 1 0; 1 4 1 999];
+                         1 4 1 0; 1 4 2 999];
     Par.VerOwnZP      = [1 4 0 23];                        % from here the epochs have their own PT_ZP, except in the ranges above
     Par.VerWeight     = [1e9; 1e6; 1e3; 1];
     Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]

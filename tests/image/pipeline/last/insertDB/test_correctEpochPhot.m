@@ -16,15 +16,15 @@ end
 function testEveryVersionGivesTheSame(TestCase)
     % One constant per crop, the coadd's surface, the epoch's constant with the wrong sign,
     % the epoch's constant with PT_ZP and PT_FNORM, with PT_FNORM, alone, nothing (all four
-    % coefficients of the epoch), and the lv1.4.1 release branch (lv1.4.0 + transient-search
+    % coefficients of the epoch), and the lv1.4.1 and lv1.4.2 release branches (lv1.4.0 + transient-search
     % fixes: surface and wrong sign).
     Vers   = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc", ...
-              "main:lv1.4.0-23-gabc", "main:lv1.4.0-27-gabc", "main:lv1.4.0-53-gabc", "HEAD:lv1.4.1"];
-    Aper   = [true true true true true true false true];
-    Const  = [true true false false false false false true];   % the header had the coadd's constant
-    Wrong  = [true true true false false false false true];
-    HeadZP = [true true true true false false false true];
-    FNorm  = [true true true true true false false true];
+              "main:lv1.4.0-23-gabc", "main:lv1.4.0-27-gabc", "main:lv1.4.0-53-gabc", "HEAD:lv1.4.1", "HEAD:lv1.4.2"];
+    Aper   = [true true true true true true false true true];
+    Const  = [true true false false false false false true true];   % the header had the coadd's constant
+    Wrong  = [true true true false false false false true true];
+    HeadZP = [true true true true false false false true true];
+    FNorm  = [true true true true true false false true true];
     for Iv = 1:numel(Vers)
         D = localVisit(Vers(Iv));
         [Cat, Head, Info] = localRun(D);
@@ -45,7 +45,7 @@ function testOffsetToCoadd(TestCase)
     % constant, for every version. After the correction they have the coadd's magnitudes.
     % Headers given alone get the same values. The second time nothing is done.
     Off = [0.300 0.020];
-    for Ver = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-22-gabc", "main:lv1.4.0-33-gabc", "HEAD:lv1.4.1"]
+    for Ver = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-22-gabc", "main:lv1.4.0-33-gabc", "HEAD:lv1.4.1", "HEAD:lv1.4.2"]
         D = localVisit(Ver, 60, [1 1], Off);
         [Cat, Head, Info] = localRun(D);
         localVerify(TestCase, Cat, Head, D);
@@ -167,7 +167,7 @@ end
 function testEpochWithoutRelativeZP(TestCase)
     % Epoch catalog 1 has no DeltaZP: NaN magnitudes, but MAGERR_* and the coadd's Norm. It
     % becomes blank and the others are corrected, whatever the version had already right.
-    for Ver = [":lv1.2.4", "main:lv1.4.0-6-gabc", "main:lv1.4.0-17-gabc", "main:lv1.4.0-22-gabc", "main:lv1.4.0-26-gabc", "HEAD:lv1.4.1"]
+    for Ver = [":lv1.2.4", "main:lv1.4.0-6-gabc", "main:lv1.4.0-17-gabc", "main:lv1.4.0-22-gabc", "main:lv1.4.0-26-gabc", "HEAD:lv1.4.1", "HEAD:lv1.4.2"]
         D = localNoDelta(localVisit(Ver));
         [Cat, Head, Info] = localRun(D);
         verifyEqual(TestCase, Info.Status, "corrected");
@@ -198,7 +198,7 @@ end
 function testUnlistedReleaseWithoutTheFixes(TestCase)
     % A release made without the fixes and not in the lists is an error, and its files stay. A
     % release with the fixes, whatever its number, is left as it is.
-    for Ver = [":lv1.4.2", "HEAD:lv1.5.0", "main:lv1.4.0-60-gabc"]
+    for Ver = [":lv1.4.3", "HEAD:lv1.5.0", "main:lv1.4.0-60-gabc"]
         D = localVisit(":lv1.4.0");
         D = localSetVersion(D, Ver);
         verifyError(TestCase, @() localRun(D), 'correctEpochPhot:version');
