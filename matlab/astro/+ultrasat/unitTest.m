@@ -13,6 +13,12 @@ function Result = unitTest()
     SimC = ultrasat.usim('Cat',1000, 'Tile', 'C');
     SimD = ultrasat.usim('Cat',1000, 'Tile', 'D');
 
+    % the text catalog has a line of 8 columns per source:
+    
+    TextCat = readmatrix('SimImage_tileD_InCat.txt', 'FileType','text', 'NumHeaderLines',1);
+    assert(isequal(size(TextCat), [size(SimD.CatData.Catalog,1) 8]) && ...
+           max(abs(TextCat - SimD.CatData.Catalog(:,1:8)), [], 'all') < 0.051, 'usim: wrong _InCat.txt');
+
     MergedImage = ultrasat.umergeTileImages ();
 
     % testing multiple extended-object simulation in a single call:

@@ -1994,7 +1994,7 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         OutTxtName = [OutBase '_InCat.txt'];
         fileID = fopen(OutTxtName,'w'); 
         fprintf(fileID,'# DetX DetY CPS InMag MagU CrudeSNR RA DEC\n');
-        fprintf(fileID,'%7.1f %7.1f %5.2f %.2f %.2f %.2f %.4f %.4f\n',Cat');
+        fprintf(fileID,'%7.1f %7.1f %5.2f %.2f %.2f %.2f %.4f %.4f\n',Cat(:,1:8)');   % the columns of the line above
         fclose(fileID);
         
         % an accompanying region file: 
