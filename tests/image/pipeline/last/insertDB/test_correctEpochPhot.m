@@ -191,6 +191,26 @@ function testZeroRelativeZPIsNotBlanked(TestCase)
     localVerify(TestCase, Cat, Head, D);
 end
 
+function testUnlistedReleaseWithoutTheFixes(TestCase)
+    % A release made without the fixes and not in the lists is an error, and its files stay. A
+    % release with the fixes, whatever its number, is left as it is.
+    for Ver = [":lv1.4.2", "HEAD:lv1.5.0", "main:lv1.4.0-60-gabc"]
+        D = localVisit(":lv1.4.0");
+        D = localSetVersion(D, Ver);
+        verifyError(TestCase, @() localRun(D), 'correctEpochPhot:version');
+        Dir = localWrite(TestCase, D, "object");
+        Old = localBytes(Dir);
+        verifyError(TestCase, @() pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Rewrite',true, 'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead), 'correctEpochPhot:version');
+        verifyEqual(TestCase, localBytes(Dir), Old);
+        verifyFalse(TestCase, isfile(fullfile(Dir, '.photcorr')));
+
+        D = localSetVersion(localVisit("main:lv1.4.0-43-gabc"), Ver);
+        [Cat, Head, Info] = localRun(D);
+        localVerify(TestCase, Cat, Head, D);
+        verifyEqual(TestCase, Info.Status, "corrected before");
+    end
+end
+
 function testMissingCoaddIsAnError(TestCase)
     % Without the coadd of a calibrated epoch the correction would be partial.
     D = localVisit("main:lv1.4.0-17-gabc");
@@ -335,6 +355,13 @@ end
 function [Cat, Head, Info] = localRun(D)
     [Cat, Head, Info] = pipeline.last.insertDB.util.correctEpochPhot('', 'Cat',D.Cat, 'Head',D.Head, ...
         'CoaddCat',D.CoaddCat, 'CoaddHead',D.CoaddHead);
+end
+
+function D = localSetVersion(D, Ver)
+    % The same data with another PIPEVER
+    for Ic = 1:numel(D.Head)
+        D.Head(Ic).replaceVal({'PIPEVER'}, {char(Ver)});
+    end
 end
 
 function [D, Bad] = localNoCalib(Ver, NoCoadd)

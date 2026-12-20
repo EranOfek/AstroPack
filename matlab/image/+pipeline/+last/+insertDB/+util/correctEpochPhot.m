@@ -53,6 +53,9 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     the offset to the coadd, which is recognized by the mean DeltaZP.
     %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
     %     are left as they are.
+    %     A release made without these fixes, and not yet in the lists of affected versions
+    %     (parameters, below), is an error and nothing is changed: its epochs still have the
+    %     coadd's PT_ZP, although their PT_1_V1 differs from the coadd's.
     % Input  : - Visit directory, with the *_sci_proc_Cat_1.mat and
     %            *_sci_proc_Head_1.mat files of the epochs and the coadd_Cat FITS files.
     %          * ...,key,val,...
@@ -134,6 +137,15 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     IsScalar(DoBlank)  = false;
     IsSurface(DoBlank) = false;
     [DeltaZP, CoaddZP, CoaddNorm, CoaddFNorm] = relativeZP(Head, CoaddHead, WrongSign, DoBlank, VisitDir);
+
+    % a version that should have the fixes, but does not
+    Unknown = Ver >= Par.VerOwnZP*Par.VerWeight & ~IsScalar & ~IsSurface & ~WrongSign & ...
+              abs(DeltaZP) > 10.*Par.TolZP & abs(EpochZP - CoaddZP) <= Par.TolZP;
+    if any(Unknown)
+        error('correctEpochPhot:version', ['%d epoch catalogs of %s, PIPEVER %s, have the zero point of the coadd: this version was made ', ...
+              'without the fixes of the epoch photometry. Add it to the affected versions in correctEpochPhot (parameters)'], ...
+              sum(Unknown), VisitDir, keyText(Head(find(Unknown, 1)), 'PIPEVER'));
+    end
 
     % epochs without a relative zero point: the coadd's Norm, and no magnitudes (a
     % relative zero point of 0 is possible: the only epoch of its crop that has one)
@@ -249,6 +261,7 @@ function Par = parameters
                          1 4 1 0; 1 4 1 999];
     Par.VerWrongSign  = [1 0 0 0; 1 4 0 19; ...            % DeltaZP added instead of subtracted
                          1 4 1 0; 1 4 1 999];
+    Par.VerOwnZP      = [1 4 0 23];                        % from here the epochs have their own PT_ZP, except in the ranges above
     Par.VerWeight     = [1e9; 1e6; 1e3; 1];
     Par.TolZP         = 1e-6;                              % PT_ZP is the coadd's within this [mag]
     Par.TolNorm       = 1e-9;                              % PT_1_V1 or PT_FNORM as expected within this [mag, relative]
