@@ -2,8 +2,8 @@ function tests = test_correctEpochPhot
     % Unit tests for pipeline.last.insertDB.util.correctEpochPhot (issues #1535, #1552, #1561, #1562, #1563, #1565)
     % and for the offset between the epochs and the coadd.
     %
-    % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, an
-    % epoch offset of it, and a DeltaZP per epoch catalog, all known. It is written
+    % Synthetic visit of 3 epochs x 2 crops: a bilinear aperture-correction surface, the
+    % change of its four coefficients in the epochs, and a DeltaZP per epoch catalog, all known. It is written
     % as each pipeline version wrote it, together with the values expected after the
     % correction, which are the same for all the versions.
     % Author : D. Kovaleva (Dec 2026)
@@ -14,26 +14,28 @@ end
 %% In memory
 
 function testEveryVersionGivesTheSame(TestCase)
-    % One constant per crop, the coadd's surface, the wrong sign only, PT_ZP and PT_FNORM only,
-    % PT_FNORM only, nothing, and the lv1.4.1 release branch (lv1.4.0 + transient-search
+    % One constant per crop, the coadd's surface, the epoch's constant with the wrong sign,
+    % the epoch's constant with PT_ZP and PT_FNORM, with PT_FNORM, alone, nothing (all four
+    % coefficients of the epoch), and the lv1.4.1 release branch (lv1.4.0 + transient-search
     % fixes: surface and wrong sign).
     Vers   = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "main:lv1.4.0-19-gabc", "main:lv1.4.0-20-gabc", ...
-              "main:lv1.4.0-23-gabc", "main:lv1.4.0-27-gabc", "HEAD:lv1.4.1"];
-    Aper   = [true true false false false false true];
-    Wrong  = [true true true false false false true];
-    HeadZP = [true true true true false false true];
-    FNorm  = [true true true true true false true];
+              "main:lv1.4.0-23-gabc", "main:lv1.4.0-27-gabc", "main:lv1.4.0-53-gabc", "HEAD:lv1.4.1"];
+    Aper   = [true true true true true true false true];
+    Const  = [true true false false false false false true];   % the header had the coadd's constant
+    Wrong  = [true true true false false false false true];
+    HeadZP = [true true true true false false false true];
+    FNorm  = [true true true true true false false true];
     for Iv = 1:numel(Vers)
         D = localVisit(Vers(Iv));
         [Cat, Head, Info] = localRun(D);
         localVerify(TestCase, Cat, Head, D);
         Status = ["corrected before", "corrected"];
-        verifyEqual(TestCase, Info.Status, Status(1 + FNorm(Iv)));
+        verifyEqual(TestCase, Info.Status, Status(1 + (Aper(Iv) || FNorm(Iv))));
         verifyEqual(TestCase, Info.DeltaZP, D.DZP(:), 'AbsTol', 1e-12);
         verifyEqual(TestCase, [Info.AperCorr, Info.EpochZP, Info.HeadZP, Info.FNorm], repmat([Aper(Iv), Wrong(Iv), HeadZP(Iv), FNorm(Iv)], 6, 1));
         verifyFalse(TestCase, any([Info.NoCalib; Info.NoDeltaZP]));
         if Aper(Iv)
-            verifyEqual(TestCase, Info.AperShift, repmat(D.Off, 6, 1), 'AbsTol', 1e-9);
+            verifyEqual(TestCase, Info.AperShift, repmat(reshape([Const(Iv)*D.Off; D.dSlope], 1, 4, 4), 6, 1), 'AbsTol', 1e-9);
         end
     end
 end
@@ -98,13 +100,15 @@ function testTwiceIsOnce(TestCase)
     verifyEqual(TestCase, {Head.Data}, OldH);
 end
 
-function testTooFewStarsKeepTheCoaddConstant(TestCase)
-    % Fewer than 10 stars in the selection: the surface with the coadd's constant.
+function testTooFewStarsKeepTheCoaddCoefficients(TestCase)
+    % Fewer than 10 stars in the selection: the coadd's surface.
     D = localVisit(":lv1.2.4", 8);
     [Cat, Head, Info] = localRun(D);
-    verifyEqual(TestCase, Info.AperShift, zeros(6, 4));
-    verifyEqual(TestCase, Cat(1).getCol('MAG_PSF'), D.Cat0{1}(:,14) - D.Off(4), 'AbsTol', 1e-9);
-    verifyEqual(TestCase, Head(1).getVal('APC0_PS'), D.C0(4));
+    verifyEqual(TestCase, Info.AperShift, zeros(6, 4, 4));
+    XY = Cat(1).getCol({'X','Y'});
+    xn = (XY(:,1) - 858.5)/857.5;  yn = (XY(:,2) - 858.5)/857.5;
+    verifyEqual(TestCase, Cat(1).getCol('MAG_PSF'), D.Cat0{1}(:,14) - D.Off(4) - [xn, yn, xn.*yn]*D.dSlope(:,4), 'AbsTol', 1e-9);
+    verifyEqual(TestCase, [Head(1).getVal('APC0_PS'), Head(1).getVal('APCX_PS')], [D.C0(4), D.Slope(1,4)]);
 end
 
 function testUnrelatedStarsAreNotMatched(TestCase)
@@ -114,7 +118,7 @@ function testUnrelatedStarsAreNotMatched(TestCase)
     Extra = C(1:30,:);  Extra(:,4) = Extra(:,4) + 10/3600;  Extra(:,[6 7 8 9]) = 2*Extra(:,[6 7 8 9]);
     D.Cat(1).Catalog = [C; Extra];
     [~, ~, Info] = localRun(D);
-    verifyEqual(TestCase, Info.AperShift(1,:), D.Off, 'AbsTol', 1e-9);
+    verifyEqual(TestCase, reshape(Info.AperShift(1,:,:), 4, 4), [D.Off; D.dSlope], 'AbsTol', 1e-9);
 end
 
 function testNotCalibratedAndUnknownVersion(TestCase)
@@ -182,7 +186,7 @@ end
 
 function testZeroRelativeZPIsNotBlanked(TestCase)
     % An epoch with the coadd's Norm and finite magnitudes has a DeltaZP of 0.
-    D   = localVisit("main:lv1.4.0-26-gabc", 60, [0 1]);
+    D   = localVisit("main:lv1.4.0-26-gabc", 60, [0 1], [0 0], true);
     Old = {D.Cat.Catalog};
     [Cat, Head, Info] = localRun(D);
     verifyFalse(TestCase, any(Info.NoDeltaZP));
@@ -204,7 +208,7 @@ function testUnlistedReleaseWithoutTheFixes(TestCase)
         verifyEqual(TestCase, localBytes(Dir), Old);
         verifyFalse(TestCase, isfile(fullfile(Dir, '.photcorr')));
 
-        D = localSetVersion(localVisit("main:lv1.4.0-43-gabc"), Ver);
+        D = localSetVersion(localVisit("main:lv1.4.0-53-gabc"), Ver);
         [Cat, Head, Info] = localRun(D);
         localVerify(TestCase, Cat, Head, D);
         verifyEqual(TestCase, Info.Status, "corrected before");
@@ -242,7 +246,7 @@ function testRewriteCropWithoutCalibration(TestCase)
     [D, Bad] = localNoCalib("main:lv1.4.0-17-gabc", true);
     Dir = localWrite(TestCase, D, "object");
     [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
-    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat, 'Rewrite',true);
     [Cat, Head] = pipeline.last.load.loadEpochCatMat(Dir);
     Cat  = reshape(Cat.',  1, []);
     Head = reshape(Head.', 1, []);
@@ -256,7 +260,7 @@ function testRewriteEpochWithoutRelativeZP(TestCase)
     D   = localNoDelta(localVisit("main:lv1.4.0-26-gabc"));
     Dir = localWrite(TestCase, D, "object");
     [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
-    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat, 'Rewrite',true);
     verifyEqual(TestCase, numel(Info.Rewritten), 2);
     [Cat, Head] = pipeline.last.load.loadEpochCatMat(Dir);
     Cat  = reshape(Cat.',  1, []);
@@ -264,10 +268,10 @@ function testRewriteEpochWithoutRelativeZP(TestCase)
     localVerifyNoDelta(TestCase, Cat(1), Head(1), D);
     localVerify(TestCase, Cat(2:6), Head(2:6), localSubset(D, 2:6));
 
-    D   = localVisit("main:lv1.4.0-26-gabc");
+    D   = localVisit("main:lv1.4.0-26-gabc", 60, [1 1], [0 0], true);
     Dir = localWrite(TestCase, D, "object");
     Old = localBytes(Dir);
-    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    [~, ~, Info] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat, 'Rewrite',true);
     New = localBytes(Dir);
     verifyEqual(TestCase, numel(Info.Rewritten), 1);
     verifyEqual(TestCase, New{1}, Old{1});
@@ -278,22 +282,28 @@ function testWithoutRewriteFilesStay(TestCase)
     D   = localVisit("main:lv1.4.0-17-gabc");
     Dir = localWrite(TestCase, D, "object");
     Old = localBytes(Dir);
-    [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead);
+    [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat);
     localVerify(TestCase, Cat, Head, D);
     verifyEqual(TestCase, localBytes(Dir), Old);
 end
 
 function testHeadersAlone(TestCase)
-    % As the header ingest calls it: the catalogs are read only if needed, and
-    % with Rewrite both files are corrected.
-    D   = localVisit("main:lv1.4.0-17-gabc");
+    % As the header ingest calls it: the catalogs are read only if needed (for the
+    % aperture correction), and with Rewrite both files are corrected.
+    D   = localVisit("main:lv1.4.0-17-gabc", 60, [1 1], [0 0], true);
     Dir = localWrite(TestCase, D, "object");
     [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
     [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead);
     verifyEmpty(TestCase, Cat);
     localVerify(TestCase, [], Head, D);
+    D   = localVisit("main:lv1.4.0-17-gabc");
+    Dir = localWrite(TestCase, D, "object");
     [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
-    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'Rewrite',true);
+    [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat);
+    verifyNumElements(TestCase, Cat, 6);
+    localVerify(TestCase, Cat, Head, D);
+    [~, H] = pipeline.last.load.loadEpochCatMat(Dir, 'Read',"head");
+    pipeline.last.insertDB.util.correctEpochPhot(Dir, 'Head',H.', 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat, 'Rewrite',true);
     localVerifyFiles(TestCase, Dir, D);
 end
 
@@ -339,7 +349,7 @@ function testInterruptedRewriteIsAnError(TestCase)
     D   = localVisit("main:lv1.4.0-17-gabc");
     Dir = localWrite(TestCase, D, "object");
     copyfile(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat'), fullfile(Dir, 'LAST_sci_proc_Cat_1.mat.photcorr_old'));
-    verifyError(TestCase, @() pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead), 'correctEpochPhot:interrupted');
+    verifyError(TestCase, @() pipeline.last.insertDB.util.correctEpochPhot(Dir, 'CoaddHead',D.CoaddHead, 'CoaddCat',D.CoaddCat), 'correctEpochPhot:interrupted');
 end
 
 %% Local helpers
@@ -435,6 +445,9 @@ function localVerify(TestCase, Cat, Head, D)
         Z   = D.DZP(Ic) + D.CO(Ic);
         Val = cellfun(@(K) Head(Ic).getVal(K), {'PT_ZP','BACKMAG','LIMMAG','LIMMAGER','APC0_A1','APC0_A2','APC0_A4','APC0_PS'});
         verifyEqual(TestCase, Val, [25 - Z, 20 - Z, D.Lim(Ic,:), D.C0 + D.Off], 'AbsTol', 1e-9);
+        Coef = cellfun(@(K) Head(Ic).getVal(K), {'APCX_A1','APCX_A2','APCX_A4','APCX_PS'; 'APCY_A1','APCY_A2','APCY_A4','APCY_PS'; ...
+                                                 'APCXY_A1','APCXY_A2','APCXY_A4','APCXY_PS'});
+        verifyEqual(TestCase, Coef, D.Slope + D.dSlope, 'AbsTol', 1e-9);
         verifyEqual(TestCase, Head(Ic).getVal('PT_1_V1'), D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
         verifyEqual(TestCase, Head(Ic).getVal('PT_FNORM'), 16*D.Norm0(Ic)*10^(-0.4*Z), 'RelTol', 1e-12);
     end
@@ -458,10 +471,15 @@ function B = localBytes(Dir)
     B = {fileread(fullfile(Dir, 'LAST_sci_proc_Cat_1.mat')), fileread(fullfile(Dir, 'LAST_sci_proc_Head_1.mat'))};
 end
 
-function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
+function D = localVisit(Ver, Nbright, ScaleDZP, Offset, OwnSlopes)
     % 3 epochs x 2 crops, ordered by epoch, then crop, as written by version Ver, with
     % Nbright stars in the S/N range of the aperture correction. The DeltaZP of the
-    % crops are multiplied by ScaleDZP. Offset: epochs minus coadd, per crop.
+    % crops are multiplied by ScaleDZP. Offset: epochs minus coadd, per crop. OwnSlopes:
+    % the epochs have their own x, y and xy terms of the aperture correction (default:
+    % as the version wrote them).
+    if nargin < 5
+        OwnSlopes = [];
+    end
     if nargin < 4
         Offset = [0 0];
     end
@@ -481,6 +499,9 @@ function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
     Sign     = 1 - 2*(Num(2) == 4 && Nafter >= 20);         % +1: DeltaZP added
     D.OwnZP  = Num(2) == 4 && Nafter >= 23;                 % PT_ZP and BACKMAG of the epoch
     OwnFNorm = Num(2) == 4 && Nafter >= 27;                 % PT_FNORM of the epoch
+    if isempty(OwnSlopes)
+        OwnSlopes = Num(2) == 4 && Nafter >= 53;            % all the coefficients of the epoch
+    end
 
     rng(1561);
     Nstar   = 100;  Sc = 1.25/3600;  Norm = [0.50 0.45];
@@ -490,7 +511,10 @@ function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
     D.C0    = [-0.25 -0.08 0.04 0.18];                      % A1 A2 A4 PS
     D.Off   = [-0.012 -0.004 0.003 0.009];
     Slope   = [0.05 0.02 -0.01 0.03; 0.01 -0.01 0.02 -0.02; 0 0.005 0 0.01];   % APCX, APCY, APCXY
+    D.Slope  = Slope;
+    D.dSlope = [0.006 -0.004 0.003 0.008; -0.005 0.002 0.004 -0.006; 0.002 0.001 -0.003 0.004];   % in the epochs
     Applied = [0.02 0.01 -0.01 -0.03];
+    Tags    = {'A1','A2','A4','PS'};
     for Icrop = 1:2
         X  = 1 + 1715*rand(Nstar,1);   Y  = 1 + 1715*rand(Nstar,1);
         xn = (X - 858.5)/857.5;        yn = (Y - 858.5)/857.5;
@@ -498,16 +522,25 @@ function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
         SN{Icrop}   = [40 + 400*rand(Nbright,1); 6 + 20*rand(Nstar - Nbright,1)]; %#ok<AGROW>
         Pos{Icrop}  = [X, Y, 100 + (X - 858.5)*Sc/cosd(30), 30 + (Y - 858.5)*Sc, 10.^(3 + 1.5*rand(Nstar,1))]; %#ok<AGROW>
         D.CoaddCat(Icrop)  = localCat(Pos{Icrop}, Surf{Icrop}, zeros(1,4), SN{Icrop}, 25);
-        D.CoaddHead(Icrop) = localHead({'CROPID',Icrop; 'PT_1_V1',Norm(Icrop); 'PT_FNORM',16*Norm(Icrop); 'PT_ZP',25; 'SNCHI2',0.012});
+        CoefC = {};
+        for It = 1:4
+            CoefC = [CoefC; {['APC0_' Tags{It}], D.C0(It); ['APCX_' Tags{It}], Slope(1,It); ...
+                             ['APCY_' Tags{It}], Slope(2,It); ['APCXY_' Tags{It}], Slope(3,It)}]; %#ok<AGROW>
+        end
+        D.CoaddHead(Icrop) = localHead([{'CROPID',Icrop; 'PT_1_V1',Norm(Icrop); 'PT_FNORM',16*Norm(Icrop); 'PT_ZP',25; 'SNCHI2',0.012}; CoefC]);
     end
     for Ic = 1:6
         Icrop = 2 - mod(Ic, 2);  Iep = ceil(Ic/2);  Z = D.DZP(Ic);
         CO    = D.CO(Ic);
-        Need  = Surf{Icrop} + D.Off;                        % the correction the epoch needs
+        xn    = (Pos{Icrop}(:,1) - 858.5)/857.5;   yn = (Pos{Icrop}(:,2) - 858.5)/857.5;
+        Need  = Surf{Icrop} + D.Off + [xn, yn, xn.*yn]*D.dSlope;   % the correction the epoch needs
         PosE  = Pos{Icrop};
         PosE(:,5) = PosE(:,5) .* 10.^(-0.4*(Z + CO));       % the same stars through the transparency of the epoch
         Right = localCat(PosE, Need, Need, SN{Icrop}, 25 - Z - CO);
         Given = Surf{Icrop} + HasOff*D.Off;
+        if OwnSlopes
+            Given = Need;
+        end
         if IsScalar
             Given = Applied;
         end
@@ -520,8 +553,9 @@ function D = localVisit(Ver, Nbright, ScaleDZP, Offset)
                 'PT_FNORM',16*Norm(Icrop)*10^(-OwnFNorm*0.4*Z); 'PT_ZP',25 - D.OwnZP*Z; 'BACKMAG',20 - D.OwnZP*Z; 'LIMMAG',Lim(1); 'LIMMAGER',Lim(2); 'CCDSEC','[1 1716 1 1716]'};
         Tags = {'A1','A2','A4','PS'};
         for It = 1:4
-            Keys = [Keys; {['APC0_' Tags{It}], D.C0(It) + HasOff*D.Off(It); ['APCX_' Tags{It}], Slope(1,It); ...
-                           ['APCY_' Tags{It}], Slope(2,It); ['APCXY_' Tags{It}], Slope(3,It)}]; %#ok<AGROW>
+            Own  = OwnSlopes*D.dSlope(:,It);
+            Keys = [Keys; {['APC0_' Tags{It}], D.C0(It) + HasOff*D.Off(It); ['APCX_' Tags{It}], Slope(1,It) + Own(1); ...
+                           ['APCY_' Tags{It}], Slope(2,It) + Own(2); ['APCXY_' Tags{It}], Slope(3,It) + Own(3)}]; %#ok<AGROW>
         end
         D.Head(Ic) = localHead(Keys);
     end
