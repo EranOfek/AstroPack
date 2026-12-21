@@ -108,7 +108,7 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     %                          See the Args.Inj comment in the arguments block below for the measured
     %                          speed/accuracy trade-off between 'direct' (default) and 'stampcube'.
     %       'OutType'        - 'all' or 'FITS': return the AstroImage and write the FITS image(s),
-    %                          the input-catalog text file and the region file(s);
+    %                          the source catalog and the region file(s);
     %                          'AstroImage' or 'none': return the AstroImage only. Default is 'all'.
     %       'ADUOutput'      - the ADU image(s) written for a single-exposure run (Exposure(1) = 1):
     %                          'production' - each pixel read with the gain chosen by the threshold:
@@ -150,6 +150,23 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     %       'SaveImage'      - if false, the image in electrons made before the conversion to ADU
     %                          (<OutName>_tile<Tile>.fits) is not written; the other files are, and the
     %                          image is still returned in the output AstroImage. Default is true.
+    %       'SaveCatalog'    - if true, write the source catalog of the image, <image name>_Catalog.fits
+    %                          (ultrasat.writeSimCatalog), a FITS file with two tables; read them with
+    %                          FITS.readTable1(File) and FITS.readTable1(File,'HDUnum',3):
+    %                          SOURCES - a row per source: the row of the input list, the position, the
+    %                             field radius, the input magnitude and its filter, E(B-V), the
+    %                             spectrum, the ULTRASAT magnitude, the count rate, the number of
+    %                             electrons in the image, the share of the PSF on the tile, the
+    %                             background at the source, the S/N and the PSF columns;
+    %                          BACKGROUND - a row per background and noise component (COMP1... in the
+    %                             header): the input rate and the electrons per pixel in the image.
+    %                          The electrons are the expected numbers for the whole exposure, with the
+    %                          flat field and the vignetting, before the noise, the saturation cut and
+    %                          LowCountNonLin. The header of the image is in the first HDU. With
+    %                          SaveSrcImage it is written for any OutType. Default is true.
+    %       'SaveTextCat'    - if true, write also the short text catalog <image name>_InCat.txt: X, Y,
+    %                          counts/s, input and ULTRASAT magnitudes, S/N, RA, Dec (until Dec 2026 it
+    %                          was always written). Default is false.
     %       'Bias'           - the bias level added to the ADU image(s) after the e-/ADU conversion:
     %                          [high low] [ADU], or a 1x2 cell {High, Low} of scalars or 4738 x 4738
     %                          maps in the image orientation (rows = Y); [0 0] for none. [] (default)
@@ -170,8 +187,8 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     %                          Level 'raw' (for ADUOutput = 'raw' with _HI / _LO added, for 'production'
     %                          the gain map with _GAIN added; if the image itself is Level 'raw', the ADU
     %                          names keep _ADU as with OutName). The other files keep their suffixes after
-    %                          the image name without its extension: _InCat.txt, .reg, _SrcImage.mat,
-    %                          .mat (SaveMatFile). OutName is then not used.
+    %                          the image name without its extension: _Catalog.fits, _InCat.txt, .reg,
+    %                          _SrcImage.mat, .mat (SaveMatFile). OutName is then not used.
     %       'ExtraHeader'    - an N x 3 cell {key, value, comment} (or N x 2, without comments) of
     %                          further keywords for the image header (and the ADU images), e.g. the
     %                          simulation-set keywords of ultrasat.simconfig.headerRows. A key that
@@ -191,7 +208,8 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     %                    loaded structure), added to the sources of this run before the exposure,
     %                    flat field, vignetting and noise: e.g. a star field rendered once, with
     %                    a few transients in Cat. Its Tile, RA0, Dec0 and PlaneRotation must be
-    %                    those of this run. The output catalog lists only this run's Cat.
+    %                    those of this run. The output catalog lists only this run's Cat; the
+    %                    header keyword ADDSRCAT names the catalog of the added source image.
     %                    Default is [].
     %       'Vignetting' -'none' or 'ELOP': the 2-D map of the obscured fraction of the aperture
     %                    (ELOP, 2022; the file ObscurationMapELOP.mat in the ULTRASAT data
@@ -452,6 +470,8 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         Args.ADUFormat       = 'camera';     % 'camera' or 'decimal': how the ADU values are written
         Args.ADUElectrons logical = false;   % save also the ADU image converted back to electrons (see the help)
         Args.SaveImage    logical = true;    % write the image in electrons (before the conversion to ADU)
+        Args.SaveCatalog  logical = true;    % write the source catalog with the background table, _Catalog.fits (see the help)
+        Args.SaveTextCat  logical = false;   % write also the short text catalog _InCat.txt
         Args.GainThresh      = 14000;        % [ADU] high-gain value from which the low gain is used ('camera' format)
         Args.Bias            = [];           % [high low] [ADU] or {High, Low} maps (rows = Y); [] = ultrasat.counts2ADU default
         Args.ReadNoiseADU    = [];           % [high low] [ADU] read noise after the gain; [] = ultrasat.counts2ADU default
@@ -595,6 +615,8 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         error('ReadNoiseADU must be [high low], exiting..');
     end
     [OutBase, OutExt, RawBase] = outputNames(Args);
+    WriteFiles = any(strcmp(Args.OutType, {'FITS','all'}));
+    WriteCat   = Args.SaveCatalog && (WriteFiles || Args.SaveSrcImage) && ~Args.SNROnly;
     ExtraHeader = Args.ExtraHeader;
     if size(ExtraHeader,2) == 2
         ExtraHeader(:,3) = {''};
@@ -781,6 +803,14 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     % the vignetting factors of the sources and of the photon background (1 for 'none')
     [VigSrc, VigBkg] = vignettingMaps(Args.Vignetting, ImageSizeX, ImageSizeY, X0, Y0, ...
                                       [CRPIX1 CRPIX2], PixSizeDeg, Rad, UP.obscuration);
+    if isempty(Args.FlatMatrix)
+        Flat = 1;
+    else
+        Flat = single(Args.FlatMatrix.');   % to the internal (X, Y) arrays
+    end
+    if WriteCat   % the factor of the source counts in each pixel, for the catalog
+        SrcWeight = VigSrc .* Flat .* ones(ImageSizeX, ImageSizeY, 'single');
+    end
 
     PSFWidths = [];   % filled in only with Args.MeasurePSF, for point sources
     PSFShift  = [];   % [X Y] offset of each source's PSF center from its stamp center [pix] (Args.PSFCenter)
@@ -872,6 +902,7 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
                         if sum(InEbv) > 0
                             if Args.Verbosity > 0, cprintf('blue','%s\n','Non-zero extinction requested: please, make sure, that the input magnitudes are dereddened!'); end
                         end 
+    InRow = (1:NumSrc)';   % the row of each source in the input lists
     %%% check which of the sources fall out of the tile FOV and cut the input lists
     InFOV = (CatX >= 0.5) .* (CatY >= 0.5) .* (CatX < ImageSizeX+0.5) .* (CatY < ImageSizeY+0.5);
     if NumSrc > 0 && sum(InFOV) < 1 
@@ -889,6 +920,7 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         RA      = RA(Ind);
         DEC     = DEC(Ind);
         InEbv   = InEbv(Ind);
+        InRow   = InRow(Ind);
         Args.Spec = cutSpecToFOV(Args.Spec, Args.SpecType{1}, Ind);
         if ( numel(RotAngle) ~= 1)
             RotAngle = RotAngle(Ind);   % NB: RotAngle, not Args.RotAng: it is derived above and used below
@@ -902,6 +934,10 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     PSFShift = zeros(NumSrc,2);  % filled in by injectArtSrc unless Args.PSFCenter is 'none'
     PSFShare = zeros(NumSrc,2);  % share of the counts from uncertain / folded lab PSFs (issue #1486)
     SrcRad   = zeros(NumSrc,1);  % field radius of the sources [deg]
+    SrcShare = NaN(NumSrc,2);    % share of the PSF on the tile, and of the counts left in the image (tileShare)
+    if WriteCat
+        [SpecNum, SpecPar, SpecNames, SpecModel] = spectrumColumns(Args.Spec, Args.SpecType{1}, NumSrc, InRow);
+    end
     if Args.MeasurePSF
         PSFWidths = NaN(NumSrc,3);  % [field radius (deg), R50 (pix), FWHM (pix)]
     end
@@ -1163,6 +1199,9 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         if Args.MeasurePSF
             PSFWidths(RangeG,:) = [RadSrc(Good) Widths_ch];   %#ok<AGROW> preallocated above when MeasurePSF
         end
+        if WriteCat
+            SrcShare(RangeG,:) = tileShare(PSF_ch, [CatX_ch CatY_ch] - PSFShift(RangeG,:), Args.ImRes, SrcWeight);
+        end
 
                                 if Args.Verbosity > 0, fprintf(' done\n'); end
                                 T0 = reportTime(Args.Verbosity, T0);
@@ -1206,6 +1245,15 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         PSFShift = PSFShift(Keep,:);
         PSFShare = PSFShare(Keep,:);
         SrcRad   = SrcRad(Keep);
+        SrcShare = SrcShare(Keep,:);
+        InRow    = InRow(Keep);
+        InEbv    = InEbv(Keep);
+        FiltFam  = FiltFam(Keep);
+        Filter   = Filter(Keep);
+        if WriteCat
+            SpecNum = SpecNum(Keep);
+            SpecPar = SpecPar(Keep,:);
+        end
         if KeepPSF && exist('PSF','var')
             PSF = PSF(:,:,find(Keep));   % NB: PSF may be shorter than Keep if the last sources were dropped
         end
@@ -1506,6 +1554,20 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
 
         end % end the loop over extended objects
 
+        InRow    = find(InFOVExt);       % the number of each object in the input lists
+        InEbv    = ExtEbv(InFOVExt);
+        FiltFam  = repmat({char(Args.ExtFiltFam)}, 1, numel(InRow));
+        Filter   = repmat({char(Args.ExtFilt)},    1, numel(InRow));
+        if WriteCat
+            ExtSpec = Args.ExtSpec;
+            if isa(ExtSpec,'AstroSpec') && numel(ExtSpec) > 1   % as they are used above
+                ExtSpec = ExtSpec(min(1:NumExt, numel(ExtSpec)));
+            end
+            [SpecNum, SpecPar, SpecNames, SpecModel] = spectrumColumns(ExtSpec, Args.ExtSpecType, NumExt, (1:NumExt)');
+            SpecNum = SpecNum(InFOVExt);
+            SpecPar = SpecPar(InFOVExt,:);
+        end
+
         % drop objects that fell outside the tile FOV
         CatX          = CatX(InFOVExt);
         CatY          = CatY(InFOVExt);
@@ -1521,7 +1583,8 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         PSFShare      = PSFShare(InFOVExt,:);
         SrcRad        = SrcRad(InFOVExt);
 
-        NumSrc  = numel(CatX);
+        NumSrc   = numel(CatX);
+        SrcShare = NaN(NumSrc,2);
         KeepPSF = NumSrc < Args.MaxPSFNum;
 
         %%%%%%%%%%%%%%%%%%%%% resample the convolved stamps down to the detector pixel scale, sub-pixel
@@ -1537,6 +1600,9 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
                                     'RecenterMethod', 'lanczos');
 
             ImageSrc = imUtil.art.addSources(ImageSrc, CubePSF, XYInj);
+            if WriteCat
+                SrcShare = tileShare(CubePSF, XYInj, 1, SrcWeight) ./ [ones(NumSrc,1) CatFlux];   % CubePSF is in counts/s
+            end
 
                                     if Args.Verbosity > 0, fprintf('done\n'); end
         end
@@ -1602,14 +1668,21 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     %%%%%%%%%%%%%%%%%%%%% save the source image of this run and/or add a saved one
     %%%%%%%%%%%%%%%%%%%%% (both in [counts/s], before the exposure, flat field and vignetting)
 
+    CatFile = '';
+    if WriteCat
+        CatFile = [OutBase '_Catalog.fits'];
+    end
     if Args.SaveSrcImage
+        [~, CatName, CatExt] = fileparts(CatFile);
         SrcImage = struct('ImageSrc', ImageSrc, 'Tile', Args.Tile, 'RA0', Args.RA0, 'Dec0', Args.Dec0, ...
-                          'PlaneRotation', Args.PlaneRotation, 'ImRes', Args.ImRes, 'PSFCenter', Args.PSFCenter);
+                          'PlaneRotation', Args.PlaneRotation, 'ImRes', Args.ImRes, 'PSFCenter', Args.PSFCenter, ...
+                          'Catalog', [CatName CatExt]);
         SrcFile  = [OutBase '_SrcImage.mat'];
         save(SrcFile, 'SrcImage', '-v7.3');
                                 if Args.Verbosity > 0, fprintf('The source image is saved in %s\n', SrcFile); end
     end
     AddSrcName = '';
+    AddSrcCat  = '';
     if ~isempty(Args.AddSrcImage)
         if ischar(Args.AddSrcImage) || isstring(Args.AddSrcImage)
             [~, AddSrcName, AddSrcExt] = fileparts(char(Args.AddSrcImage));
@@ -1637,6 +1710,9 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
                   SavedCenter, Args.PSFCenter);
         end
         ImageSrc = ImageSrc + Saved.ImageSrc;
+        if isfield(Saved, 'Catalog')   % saved since Dec 2026
+            AddSrcCat = Saved.Catalog;
+        end
         clear Saved
     end
 
@@ -1649,11 +1725,6 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     % the flat field scales the expected photon counts (sources, zodiacal, Cherenkov and
     % stray light), as does the vignetting; the internal arrays are (X, Y), the transpose
     % of the image orientation
-    if isempty(Args.FlatMatrix)
-        Flat = 1;
-    else
-        Flat = single(Args.FlatMatrix.');
-    end
     SkyPhot   = BackPhot .* VigBkg;                                                      % the vignetted photon background
     BackMean  = (SkyPhot .* Flat + BackDark) .* ones(ImageSizeX,ImageSizeY,'single');   % the expected background
     ExpCounts = (ImageSrc .* Exposure) .* Flat .* VigSrc + BackMean;                     % the expected counts
@@ -1896,6 +1967,9 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     if ~isempty(Args.AddSrcImage)
         SimRows(end+1,:) = {'ADDSRCF', AddSrcName(1:min(end,68)), 'the added source image'};
     end
+    if ~isempty(AddSrcCat)
+        SimRows(end+1,:) = {'ADDSRCAT', AddSrcCat, 'the catalog of the added source image'};
+    end
     if ~isempty(Args.Seed)
         SimRows(end+1,:) = {'SIMSEED', mat2str(Args.Seed), 'random number generator seed'};
     end
@@ -1908,9 +1982,40 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
     end
     usimImage.HeaderData.insertKey([HeaderRows; SimRows; PSFNote; ExtraHeader]);
 
+    % the source catalog and the background table
+    if WriteCat
+        Pix  = sub2ind([ImageSizeX ImageSizeY], min(max(round(CatX),1),ImageSizeX), min(max(round(CatY),1),ImageSizeY));
+        [~, Zone] = min( abs(min(SrcRad, Rad(end)) - Rad), [], 2);       % the radial zone filter, as in the chunk loop
+        OutMagU = MagU;
+        OutSNR  = CrudeSNR;
+        if ~Args.CalculateULTRASATMag
+            OutMagU(:) = NaN;
+        end
+        if ~Args.CalculateCrudeSNR
+            OutSNR(:)  = NaN;
+        end
+        [SrcTable, FiltKeys] = sourceTable(InRow, RA, DEC, [CatX CatY SrcRad], InMag, FiltFam, Filter, InEbv, SpecNum, SpecPar, ...
+                                           OutMagU, Zone, CatFlux, CatFlux .* Exposure .* SrcShare(:,2), SrcShare(:,1), ...
+                                           BackMean(Pix), OutSNR, PSFShift, PSFUnc, PSFFlag);
+        [BackTable, BackKeys] = backgroundTable([Args.NoiseZody*ZodiRate, Args.NoiseCher*Args.Cherenkov, Args.NoiseStray*Args.Stray], ...
+                                           Args.NoiseDark .* DarkRate, VigBkg .* Flat, BackMean, ...
+                                           mean(ReadNoise.^2,'all'), Args.NoiseCross .* Args.CrossTalk, Args.Exposure);
+        SrcKeys = [{'EXPTIME',  Exposure,         '[s] total exposure'; ...
+                    'NEXP',     Args.Exposure(1), 'number of exposures'; ...
+                    'SPECTYPE', SpecModel,        'kind of the input spectra'; ...
+                    'SNRMETH',  Args.SNRMethod,   'how SNR is computed (SNRMethod of usim)'}; FiltKeys; ...
+                   arrayfun(@(K) sprintf('SPEC%d',K), (1:numel(SpecNames))', 'UniformOutput',false), SpecNames(:), ...
+                   repmat({'name of the spectrum with this SpecNum'}, numel(SpecNames), 1)];
+        if ~isempty(Args.ExtProfileType)
+            SrcKeys(end+1,:) = {'EXTPROF', Args.ExtProfileType, 'profile of the extended objects'};
+        end
+        ultrasat.writeSimCatalog(CatFile, SrcTable, BackTable, 'Header',usimImage.HeaderData.Data, ...
+                                 'SourceKeys',SrcKeys, 'BackgroundKeys',BackKeys);
+    end
+
     % write the image to a FITS file 
     % if you do not wish to write any files, use 'OutType','none'
-    if strcmp( Args.OutType,'FITS') || strcmp( Args.OutType,'all')
+    if WriteFiles
 
         % save the AstroImage object in a .mat file for a future usage (if requested):
         if Args.SaveMatFile 
@@ -1991,18 +2096,20 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
         end
                
         % make a text file with the input catalog:
-        OutTxtName = [OutBase '_InCat.txt'];
-        fileID = fopen(OutTxtName,'w'); 
-        fprintf(fileID,'# DetX DetY CPS InMag MagU CrudeSNR RA DEC\n');
-        fprintf(fileID,'%7.1f %7.1f %5.2f %.2f %.2f %.2f %.4f %.4f\n',Cat(:,1:8)');   % the columns of the line above
-        fclose(fileID);
+        if Args.SaveTextCat
+            OutTxtName = [OutBase '_InCat.txt'];
+            fileID = fopen(OutTxtName,'w'); 
+            fprintf(fileID,'# DetX DetY CPS InMag MagU CrudeSNR RA DEC\n');
+            fprintf(fileID,'%7.1f %7.1f %5.2f %.2f %.2f %.2f %.4f %.4f\n',Cat(:,1:8)');   % the columns of the line above
+            fclose(fileID);
+        end
         
         % an accompanying region file: 
         OutRegName  = [OutBase '.reg'];
         DS9_new.regionWrite([CatX CatY],'FileName',OutRegName,'Color','blue','Marker','b','Size',1,'Width',4,...
                             'Precision','%.2f','PrintIndividualProp',0); 
         
-        % optional region files for various parts of the source distribution (these can be also extracted later from *InCat.txt):
+        % optional region files for various parts of the source distribution (these can be also extracted later from *_Catalog.fits):
         if Args.SaveRegionsBySourceMag
             idx = Cat(:,4) > 24.5 & Cat(:,4) < 25.5;      % faintest sources
             CatFaint = Cat(idx,:);  
@@ -2056,6 +2163,149 @@ function Electrons = electronsFromADU(ADU, Info, ADUOutput)
     end
     [~, Electrons] = ultrasat.ADU2e(ADU, 'Format',Info.Format, 'GainMask',GainMask, 'Bias',[0 0], ...
                                     'HighGain',Info.Gain(1), 'LowGain',Info.Gain(2));
+end
+
+function Share = tileShare(Stamps, XY, Scaling, Weight)
+    % The part of each source that is in the image of the tile
+    % Input  : - the source stamps in the internal orientation (X, Y): a cube or a cell array
+    %          - [X Y] of the stamp centres [pix]
+    %          - oversampling of the stamps
+    %          - the factor of the source counts in each pixel (flat field x vignetting), (X, Y)
+    % Output : - [NumSrc 2]: the share of the stamp on the tile; the sum of the stamp times Weight
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    NumSrc = size(XY,1);
+    Share  = zeros(NumSrc,2);
+    for Isrc = 1:NumSrc
+        if iscell(Stamps)
+            Stamp = Stamps{Isrc};
+        else
+            Stamp = Stamps(:,:,Isrc);
+        end
+        % the oversampled pixels of the stamp, placed as in imUtil.art.addSources
+        CornEx = Scaling.*(XY(Isrc,:) - 0.5) + 0.5 - (size(Stamp) - 1)./2;
+        Corn   = round(CornEx);
+        PixX   = ceil((Corn(1) + (0:size(Stamp,1)-1)) ./ Scaling);
+        PixY   = ceil((Corn(2) + (0:size(Stamp,2)-1)) ./ Scaling);
+        InX    = PixX >= 1 & PixX <= size(Weight,1);
+        InY    = PixY >= 1 & PixY <= size(Weight,2);
+        if ~(all(InX) && all(InY)) && any(CornEx ~= Corn)   % cut by the tile edge: the remaining shift matters
+            Total = sum(Stamp, 'all');
+            Stamp = imUtil.trans.shift_lanczos(Stamp, fliplr(CornEx - Corn));
+            Stamp = Stamp .* (Total ./ sum(Stamp, 'all'));
+        end
+        Cut           = Stamp(InX,InY);
+        Share(Isrc,1) = sum(Cut, 'all') ./ sum(Stamp, 'all');
+        Share(Isrc,2) = sum(Cut .* Weight(PixX(InX),PixY(InY)), 'all');
+    end
+end
+
+function [SpecNum, SpecPar, Names, Model] = spectrumColumns(Spec, SpecType, NumSrc, InRow)
+    % The spectrum of each source for the output catalog
+    % Input  : - 'Spec' and 'SpecType' of usim, the number of sources, their rows in the input lists
+    % Output : - the number of the spectrum: of its name in Names, or (no names) of the input spectrum;
+    %            0 for the models with parameters
+    %          - [NumSrc 2] the parameters of the models, NaN if none
+    %          - the names of the spectra (ObjName of the AstroSpec objects), {} if not all have names
+    %          - the kind of the spectra
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    SpecNum = zeros(NumSrc,1);
+    SpecPar = NaN(NumSrc,2);
+    Names   = {};
+    Model   = upper(SpecType);
+    if isa(Spec,'AstroSpec')
+        Model = 'AstroSpec';
+        [Names, ~, Num] = unique(cellstr(string({Spec.ObjName})), 'stable');
+        if any(strcmp(Names,'')) || numel(Names) > 9999
+            Names = {};
+            Num   = InRow;
+            if isscalar(Spec)
+                Num = 1;
+            end
+        end
+        SpecNum(:) = Num;
+    else
+        switch lower(SpecType)
+            case 'tab'
+                SpecNum = InRow;
+            case {'bb','pl'}
+                SpecPar(:,1) = Spec(:);
+            otherwise     % 'pickles', 'phoenix'
+                SpecPar = Spec(:,1:2) .* ones(NumSrc,2);
+        end
+    end
+end
+
+function [T, FiltKeys] = sourceTable(InRow, RA, Dec, XYR, InMag, FiltFam, Filter, Ebv, SpecNum, SpecPar, ...
+                                     MagU, Zone, CountRate, Electrons, TileFrac, Back, SNR, PSFShift, PSFUnc, PSFFlag)
+    % The table SOURCES of the output catalog and the header keywords with the names of the input filters
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    FiltName = {};
+    FiltNum  = zeros(0,1);
+    if ~isempty(InRow)
+        [FiltName, ~, FiltNum] = unique(regexprep(strcat(FiltFam, '/', Filter), '/$', ''), 'stable');
+    end
+    Nfilt    = numel(FiltName);
+    FiltKeys = [arrayfun(@(K) sprintf('FILT%d',K), (1:Nfilt)', 'UniformOutput',false), FiltName(:), ...
+                repmat({'the filter with this FiltNum'}, Nfilt, 1)];
+    Def = { ... % column, values, unit, description
+        'InRow',     int32(InRow),         '',         'row of the source in the input lists'; ...
+        'RA',        RA,                   'deg',      'right ascension'; ...
+        'Dec',       Dec,                  'deg',      'declination'; ...
+        'X',         single(XYR(:,1)),     'pix',      'position on the tile'; ...
+        'Y',         single(XYR(:,2)),     'pix',      'position on the tile'; ...
+        'FieldRad',  single(XYR(:,3)),     'deg',      'distance from the inner corner of the tile'; ...
+        'InMag',     single(InMag),        'mag',      'input magnitude, before extinction'; ...
+        'FiltNum',   int16(FiltNum(:)),    '',         'filter of InMag: its name is in FILTn'; ...
+        'Ebv',       single(Ebv),          'mag',      'E(B-V) applied to the source'; ...
+        'SpecNum',   int32(SpecNum),       '',         'spectrum: name in SPECn or input number'; ...
+        'SpecPar1',  single(SpecPar(:,1)), '',         'Teff [K]; power-law index for PL'; ...
+        'SpecPar2',  single(SpecPar(:,2)), '',         'log(g) (Pickles, Phoenix)'; ...
+        'MagU',      single(MagU),         'mag',      'ULTRASAT AB magnitude, with extinction'; ...
+        'FiltZone',  int16(Zone),          '',         'radial zone (1-25) of the filter of MagU'; ...
+        'CountRate', single(CountRate),    'e-/s',     'before flat field and 2-D vignetting'; ...
+        'Electrons', single(Electrons),    'e-',       'expected total in the image'; ...
+        'TileFrac',  single(TileFrac),     '',         'share of the source image on the tile'; ...
+        'Back',      single(Back),         'e-/pix',   'expected background at the source'; ...
+        'SNR',       single(SNR),          '',         'estimated S/N'; ...
+        'PSF_DX',    single(PSFShift(:,1)), 'pix',     'PSF center offset (PSFCenter of usim)'; ...
+        'PSF_DY',    single(PSFShift(:,2)), 'pix',     'PSF center offset (PSFCenter of usim)'; ...
+        'PSF_UNC',   single(PSFUnc),       '',         'share of counts from uncertain lab PSFs'; ...
+        'PSF_FLAG',  int16(PSFFlag),       '',         '0 good, 1 uncertain, 2 folded, 3 both'};
+    T = definedTable(Def);
+end
+
+function [T, Keys] = backgroundTable(PhotRate, DarkRate, PhotFactor, BackMean, VarRead, VarCross, Exposure)
+    % The table BACKGROUND of the output catalog and the header keywords with the names of its rows
+    % Input  : - [zodiacal, Cherenkov, stray light] rates [e-/pix/s]
+    %          - the dark current [e-/pix/s], a scalar or a map
+    %          - the factor of the photon background in each pixel (flat field x vignetting)
+    %          - the expected background image [e-/pix]
+    %          - the mean variances of the read-out and the cross-talk noise of one exposure [e-^2/pix]
+    %          - [number, duration] of the exposures
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Names = {'zodiacal light'; 'Cherenkov'; 'stray light'; 'dark current'; 'read-out noise'; 'cross-talk noise'; 'total'};
+    levels = @(M) double([mean(M,'all','double'), min(M,[],'all'), max(M,[],'all')]);
+    Time  = prod(Exposure);
+    Rate  = [PhotRate(:); mean(DarkRate,'all','double')];
+    Level = [PhotRate(:) .* Time .* levels(PhotFactor); Time .* levels(DarkRate); zeros(2,3); levels(BackMean)];
+    Var   = [Level(1:4,1); double([VarRead; VarCross]) .* Exposure(1)];
+    Def = { ...
+        'Component', int16((1:7)'),                        '',          'its name is in COMPn'; ...
+        'Rate',      [Rate; NaN; NaN; sum(Rate)],          'e-/pix/s',  'input rate (mean of a map)'; ...
+        'Mean',      Level(:,1),                           'e-/pix',    'expected level, mean of the tile'; ...
+        'Min',       Level(:,2),                           'e-/pix',    'lowest pixel'; ...
+        'Max',       Level(:,3),                           'e-/pix',    'highest pixel'; ...
+        'Variance',  [Var; sum(Var)],                      'e-^2/pix',  'noise variance, mean of the tile'};
+    T    = definedTable(Def);
+    Keys = [arrayfun(@(K) sprintf('COMP%d',K), (1:7)', 'UniformOutput',false), Names, repmat({'name of this Component'}, 7, 1); ...
+            {'EXPTIME', Time, '[s] total exposure'; 'NEXP', Exposure(1), 'number of exposures'}];
+end
+
+function T = definedTable(Def)
+    % a table from a cell array of columns: name, values, unit, description
+    T = table(Def{:,2}, 'VariableNames', Def(:,1)');
+    T.Properties.VariableUnits        = Def(:,3)';
+    T.Properties.VariableDescriptions = Def(:,4)';
 end
 
 function [OutBase, OutExt, RawBase] = outputNames(Args)

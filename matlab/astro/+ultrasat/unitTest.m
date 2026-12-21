@@ -6,12 +6,16 @@ function Result = unitTest()
     testADUFormat();
     testADUElectrons();
 
+    % testing the source catalog file of usim:
+
+    testSimCatalog();
+
     % testing usim simulation utility:
     
     SimA = ultrasat.usim('Cat',1000, 'Tile', 'A');
     SimB = ultrasat.usim('Cat',1000, 'Tile', 'B');
     SimC = ultrasat.usim('Cat',1000, 'Tile', 'C');
-    SimD = ultrasat.usim('Cat',1000, 'Tile', 'D');
+    SimD = ultrasat.usim('Cat',1000, 'Tile', 'D', 'SaveTextCat',true);
 
     % the text catalog has a line of 8 columns per source:
     
@@ -111,6 +115,35 @@ function testADUElectrons()
         Failed = contains(ME.message, 'ADUElectrons');
     end
     assert(Failed, 'usim: ADUElectrons must be refused for several exposures');
+end
+
+function testSimCatalog()
+    % usim's _Catalog.fits against the noiseless image: the electrons of isolated sources (one of
+    % them cut by the tile edge, one off the tile) and the background table (issue #1576)
+    Dir    = tempname;
+    mkdir(Dir);
+    Remove = onCleanup(@() rmdir(Dir, 's'));
+    [Col, Row] = meshgrid(1:4738);
+    Flat   = 1 + 0.1.*sin(Col./7) + 0.05.*cos(Row./300);      % differs from its transpose
+    Sim    = ultrasat.usim('Cat',[1000.3 3000.6; 5000 100; 3500 700; 2000.2 4738.1], 'Mag',[15 15 16 14], 'Ebv',[0 0 0.1 0], ...
+                           'FiltFam','GAIA', 'Filt','G', 'SpecType','Pickles', 'Spec',[5800 4.4; 5800 4.4; 9600 4.1; 5800 4.4], ...
+                           'Exposure',[2 300], 'FlatMatrix',Flat, 'NoisePoisson',false, 'OutDir',Dir);
+    File   = fullfile(Dir, 'SimImage_tileB_Catalog.fits');
+    [Src, Head] = FITS.readTable1(File);
+    Back   = FITS.readTable1(File, 'HDUnum',3);
+    Excess = Sim.Image - Sim.Back;
+    Sum    = zeros(3,1);
+    for Isrc = 1:3
+        Sum(Isrc) = sum(Excess(abs(Row - Src.Y(Isrc)) < 100 & abs(Col - Src.X(Isrc)) < 100), 'double');
+    end
+    assert(isequal(Src.InRow, [1; 3; 4]) && all(abs(Src.Electrons./Sum - 1) < 2e-3), 'usim: wrong electrons in the catalog');
+    assert(all(abs(Src.TileFrac(1:2) - 1) < 1e-6) && Src.TileFrac(3) > 0.3 && Src.TileFrac(3) < 0.7, 'usim: wrong TileFrac');
+    assert(isequal(Src.SpecPar1, [5800; 9600; 5800]) && max(abs(Src.Ebv - [0; 0.1; 0])) < 1e-6 && ...
+           strcmp(Head{strcmp(Head(:,1),'FILT1'),2}, 'GAIA/G'), 'usim: wrong input columns in the catalog');
+    assert(abs(Src.Back(1) - Sim.Back(3001,1000)) < 1e-3, 'usim: wrong background of a source');
+    assert(abs(Back.Mean(7)./mean(Sim.Back,'all','double') - 1) < 1e-5 && abs(sum(Back.Mean(1:4))./Back.Mean(7) - 1) < 1e-5 && ...
+           abs(Back.Variance(7) - Back.Mean(7) - 16) < 1e-2, 'usim: wrong background table');
+    assert(~isfile(fullfile(Dir, 'SimImage_tileB_InCat.txt')), 'usim: the text catalog must be off by default');
 end
 
 function testCrudeSNR()
