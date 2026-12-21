@@ -139,6 +139,39 @@ function testSingleCatalogueVisit(testCase)
     testCase.verifySize(R.Proc.bjd, [3 1]);
 end
 
+function testImageProcRowsAreThoseOfTheImageFunction(testCase)
+    % with ImageProcTable the epoch image headers give the rows insertArchiveImageHeaders2DB builds
+    makeVisit(testCase, '101010v1', 'fits');
+    R = ingest(testCase, 'ImageProcTable',"image_proc_c", 'CorrectEpochPhot',false);
+    testCase.verifyEqual([R.Nvisit, R.Nproc, R.NimageProc], [3, 5, 2]);
+    Logger = pipeline.last.insertDB.util.ingestLogger('LogDir',tempname(testCase.TestData.Root), 'ChLog',false, 'Console',false);
+    RI = pipeline.last.insertDB.insertArchiveImageHeaders2DB(testCase.TestData.Root, 'DryRun',true, 'Tables',"image_proc", 'Logger',Logger);
+    testCase.verifyEqual(rmfield(R.ImageProc, 'ingestion_time_jd'), rmfield(RI.Proc, 'ingestion_time_jd'));
+end
+
+function testVisitWithoutCoaddsGivesImageRowsOnly(testCase)
+    NoCoadd = makeVisit(testCase, '101010v1', 'fits');
+    delete(fullfile(NoCoadd, '*coadd_Cat_1.fits'));
+    [R, LogText] = ingest(testCase, 'ImageProcTable',"image_proc_c");
+    testCase.verifyTrue(R.NoCoadd);
+    testCase.verifyEqual([R.Nvisit, R.Nproc, R.NimageProc], [0, 0, 2]);
+    testCase.verifyEqual(R.ImageProc.id_coadd, zeros(2, 1, 'uint64'));
+    testCase.verifySubstring(LogText, '(no coadds: image headers only)');
+    testCase.verifySubstring(LogText, '0 without coadds; 0 coadd + 0 epoch + 2 image header rows (1 visits without coadds)');
+end
+
+function testImageProcStamp(testCase)
+    % the stamp of the image headers names image_proc, whatever the table; old stamps do not count
+    Dir = makeVisit(testCase, '101010v1', 'fits');
+    writelines(["Injected into last1.src_visit"; "Injected into last1.src_proc"; "Injected into last_test.image_proc"], fullfile(Dir, '.ingested'));
+    R = ingest(testCase, 'ImageProcTable',"image_proc_c");
+    testCase.verifyEqual([R.Nvisit, R.Nproc, R.NimageProc], [0, 0, 2]);
+    writelines("Corrected epoch headers injected into last_test.image_proc", fullfile(Dir, '.ingested'), 'WriteMode','append');
+    [R, LogText] = ingest(testCase, 'ImageProcTable',"image_proc_c");
+    testCase.verifyEmpty(R);
+    testCase.verifySubstring(LogText, '1 done before');
+end
+
 function testDiscussionTextAsSpec(testCase)
     % the frozen columns file and an explicit .csv path give the same tables
     makeVisit(testCase, '101010v1', 'fits');

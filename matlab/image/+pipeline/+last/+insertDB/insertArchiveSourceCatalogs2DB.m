@@ -14,9 +14,14 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %     table columns; (2) find the visit dirs; (3) per visit: gate on .status
     %     and the stamps, read, convert, add bjd/baryvel, send, stamp; (4) log
     %     the totals.
-    %     A visit without coadd catalogues is skipped and not stamped: its epochs have
-    %     no photometric calibration and no coadd sources to be matched to. It is
-    %     counted in the totals, and taken when it has coadds (after a reprocessing).
+    %     A visit without coadd catalogues is skipped for the source tables and not
+    %     stamped for them: its epochs have no photometric calibration and no coadd
+    %     sources to be matched to. It is counted in the totals, and taken when it has
+    %     coadds (after a reprocessing).
+    %     With 'ImageProcTable' the corrected epoch image headers of every visit, also of
+    %     a visit without coadds, are inserted into that table of DbName (a table with the
+    %     columns of image_proc), with the same rows as insertArchiveImageHeaders2DB
+    %     builds (util.imageProcRows), directly into ClickHouse, not through the matcher.
     %     An error while reading a visit skips that visit; a DB or stamp error
     %     stops the run.
     %     - src_visit: the coadd catalogues (*coadd_Cat_1.fits), header from HDU 3
@@ -45,7 +50,17 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                Only the dirs of reduction N = Version are used; other
     %                                reductions of a visit are skipped. Default is 1.
     %            'ExcludeFolder'   - Skip visit dirs whose folder contains it. Default is '_re'.
-    %            'Tables'          - Tables to fill. Default is ["src_visit", "src_proc"].
+    %            'Tables'          - Source tables to fill. Default is ["src_visit", "src_proc"].
+    %            'ImageProcTable'  - If not empty, also insert the epoch image headers, corrected
+    %                                with CorrectEpochPhot, into this table of DbName (e.g. a
+    %                                clone of image_proc, "image_proc_c"; the Db* arguments are
+    %                                used with either Route). Default is "" (not done).
+    %            'ImageProcSpec'   - Columns of ImageProcTable: [] - the columns file
+    %                                config/image_tables_columns.csv of this package (table
+    %                                image_proc), or another source as in 'Spec'. Default is [].
+    %            'CoaddImageTemplate' - File template of the coadd images, whose headers give
+    %                                id_coadd of ImageProcTable. Default is 'LAST*coadd_Image_1.fits'.
+    %            'CoaddImageHDU'   - HDU of the coadd image header. Default is 1.
     %            'Spec'            - Source of the columns of the two tables:
     %                                [] - production: the columns file
     %                                     config/src_tables_columns.csv of this package;
@@ -74,6 +89,10 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %            'StatusStamp*'    - Stamp lines of the two tables. If empty,
     %                                "Injected into <DbName>.src_visit" / ".src_proc"
     %                                (<MatcherDomain> instead of <DbName> with "matcher"). Default is "".
+    %            'StatusStampImageProc' - Stamp line of ImageProcTable. If empty,
+    %                                "Corrected epoch headers injected into <DbName>.image_proc",
+    %                                whatever the name of ImageProcTable, so that it stays true
+    %                                when a clone replaces image_proc. Default is "".
     %            'StampFile'       - File in the visit dir where the stamps are written and looked
     %                                for. Not .status: the daily last-backup --remove on the
     %                                nodes replaces the archive .status with the node's copy.
@@ -131,11 +150,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                'insertSourceCatalogs.<stage>', corr_id = visit dir), with row
     %                                numbers and the answer of the matcher in attrs.
     %                                Default is [].
-    % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc
-    %            (numbers of rows), .Status, .Time (seconds per stage: ReadVisit, ReadProc, EpochPhot
-    %            (correctEpochPhot),
-    %            ConvertVisit, ConvertProc, BjdVisit, BjdProc, InsertVisit, InsertProc, Stamp),
-    %            and with DryRun or KeepTables also .Visit and .Proc (the tables built).
+    % Output : - Structure array, one element per processed visit: .Dir, .Nvisit, .Nproc,
+    %            .NimageProc (numbers of rows), .NoCoadd (true for a visit without coadd
+    %            catalogues), .Status, .Time (seconds per stage: ReadVisit, ReadProc, EpochPhot
+    %            (correctEpochPhot), ConvertVisit, ConvertProc, BjdVisit, BjdProc,
+    %            ReadCoaddImage, ConvertImageProc, InsertVisit, InsertProc, InsertImageProc, Stamp),
+    %            and with DryRun or KeepTables also .Visit, .Proc and .ImageProc (the tables built).
     %            With Route "matcher" .Matcher.Visit and .Matcher.Proc are the answers of
     %            the manager (batch_id, status, n_rows, n_new, n_matched, n_unmatched, ...).
     % Author : A.M. Krassilchtchikov (2026 Oct)
@@ -149,6 +169,10 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.Version           = 1;
         Args.ExcludeFolder     = '_re';
         Args.Tables            = ["src_visit", "src_proc"];
+        Args.ImageProcTable    = "";
+        Args.ImageProcSpec     = [];
+        Args.CoaddImageTemplate = 'LAST*coadd_Image_1.fits';
+        Args.CoaddImageHDU     = 1;
 
         Args.Spec              = [];
         Args.VisitTemplate     = 'LAST*coadd_Cat_1.fits';
@@ -169,6 +193,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
 
         Args.StatusStampVisit  = "";
         Args.StatusStampProc   = "";
+        Args.StatusStampImageProc = "";
         Args.StampFile         = '.ingested';
         Args.RemoteUser        = '';
         Args.TransferStamp     = "transfered";
@@ -196,6 +221,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     % which of the two tables this run fills
     DoVisit = ismember("src_visit", Args.Tables);
     DoProc  = ismember("src_proc",  Args.Tables);
+    % the corrected epoch image headers into a table with the columns of image_proc
+    DoImage = strlength(string(Args.ImageProcTable)) > 0;
     % rows go to the object matcher queue instead of ClickHouse
     UseMatcher = strcmpi(Args.Route, "matcher");
 
@@ -226,6 +253,12 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     if strlength(Args.StatusStampProc) == 0
         Args.StatusStampProc  = "Injected into " + StampDb + ".src_proc";
     end
+    if strlength(Args.StatusStampImageProc) == 0
+        Args.StatusStampImageProc = "Corrected epoch headers injected into " + string(Args.DbName) + ".image_proc";
+    end
+    if isempty(Args.ImageProcSpec)
+        Args.ImageProcSpec = fullfile(fileparts(mfilename('fullpath')), 'config', 'image_tables_columns.csv');
+    end
     % computed columns this function knows how to build
     Known   = ["id_coadd", "id_proc", "id_visit_src", "id_proc_src", "jd", "bjd", "baryvel", ...
                "ingestion_time_jd", "poisson_bias_mag"];
@@ -234,9 +267,9 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.Logger = pipeline.last.insertDB.util.ingestLogger;
     end
     Log  = @(Level, Fmt, varargin) pipeline.last.insertDB.util.ingestLog(Args.Logger, Level, [FnName ' ' Fmt], varargin{:});
-    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s; spec %s; DryRun %d, StampStatus %d, MaxVisits %g', ...
+    Log(LogLevel.Info, 'start on %s: RootDir %s, ProcDirTemplate %s; tables %s in %s; spec %s; image headers into "%s"; CorrectEpochPhot %d, DryRun %d, StampStatus %d, MaxVisits %g', ...
         hostName, RootDir, Args.ProcDirTemplate, strjoin(Args.Tables, ','), Target, ...
-        string(Args.Spec), Args.DryRun, Args.StampStatus, Args.MaxVisits);
+        string(Args.Spec), string(Args.ImageProcTable), Args.CorrectEpochPhot, Args.DryRun, Args.StampStatus, Args.MaxVisits);
     perfLog(Perf, sprintf('START RootDir=%s route=%s target=%s DryRun=%d Version=%d MaxVisits=%g', ...
         RootDir, Args.Route, Target, Args.DryRun, Args.Version, Args.MaxVisits));
 
@@ -244,7 +277,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         if ~ismember(lower(string(Args.Route)), ["db", "matcher"])
             error('insertArchiveSourceCatalogs2DB:route', 'Unknown Route "%s" (db or matcher)', Args.Route);
         end
-        if ~UseMatcher && ~ismember(lower(string(Args.DbConnector)), ["mex", "http"])
+        if (~UseMatcher || DoImage) && ~ismember(lower(string(Args.DbConnector)), ["mex", "http"])
             error('insertArchiveSourceCatalogs2DB:connector', 'Unknown DbConnector "%s" (mex or http)', Args.DbConnector);
         end
 
@@ -259,6 +292,11 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             [SpecProc, InfoProc] = pipeline.last.insertDB.util.loadColumnSpec(Args.Spec, 'TableName',"src_proc", ...
                                             'TableTag',"proc", 'DbName',Args.DbName, 'Log',Log);
             checkComputed(SpecProc, Known);
+        end
+        if DoImage
+            SpecImage = pipeline.last.insertDB.util.loadColumnSpec(Args.ImageProcSpec, 'TableName',"image_proc", ...
+                                            'DbName',Args.DbName, 'Log',Log);
+            checkComputed(SpecImage, ["ingestion_time_jd", "id_coadd"]);
         end
         perfLog(Perf, 'loadSpec', toc(T0));
 
@@ -285,7 +323,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         end
 
         % connect to the DB
-        if ~Args.DryRun && ~UseMatcher
+        if ~Args.DryRun && (~UseMatcher || DoImage)
             T0 = tic;
             Pwd = Args.DbPass;
             if strlength(Pwd) == 0
@@ -299,13 +337,18 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             if DoVisit, InfoVisit.TableName = sprintf('%s.%s', Args.DbName, InfoVisit.TableName); end
             if DoProc,  InfoProc.TableName  = sprintf('%s.%s', Args.DbName, InfoProc.TableName);  end
             % the table columns must be those of the specification
-            if DoVisit
+            if DoVisit && ~UseMatcher
                 SchemaVisit = DB.describe(InfoVisit.TableName);
                 checkSchema(SpecVisit, SchemaVisit, InfoVisit.TableName);
             end
-            if DoProc
+            if DoProc && ~UseMatcher
                 SchemaProc  = DB.describe(InfoProc.TableName);
                 checkSchema(SpecProc, SchemaProc, InfoProc.TableName);
+            end
+            if DoImage
+                ImageTable  = sprintf('%s.%s', Args.DbName, Args.ImageProcTable);
+                SchemaImage = DB.describe(ImageTable);
+                checkSchema(SpecImage, SchemaImage, ImageTable);
             end
             Log(LogLevel.Info, 'connected to %s:%d (%s) and checked the table columns, %.1f s', ...
                 Args.DbHost, Args.DbPort, Args.DbConnector, toc(T0));
@@ -328,7 +371,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     perfLog(Perf, sprintf('findDirs n=%d otherVersions=%d', numel(Dirs), Nother), toc(T0));
     Log(LogLevel.Info, '%d visit dirs (v%d); %d dirs of other reductions skipped', numel(Dirs), Args.Version, Nother);
 
-    Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'Status',{}, 'Time',{}, 'Visit',{}, 'Proc',{}, 'Matcher',{});
+    Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'NimageProc',{}, 'NoCoadd',{}, 'Status',{}, 'Time',{}, ...
+                    'Visit',{}, 'Proc',{}, 'ImageProc',{}, 'Matcher',{});
     Ndone  = 0;
     Count  = struct('NoStatus',0, 'Already',0, 'NotTransferred',0, 'NoCoadd',0);
     for Idir = 1:numel(Dirs)
@@ -349,7 +393,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         StampText = readStamps(DataDir, Args.StampFile);
         NeedVisit = DoVisit && ~contains(StampText, Args.StatusStampVisit);
         NeedProc  = DoProc  && ~contains(StampText, Args.StatusStampProc);
-        if ~NeedVisit && ~NeedProc
+        NeedImage = DoImage && ~contains(StampText, Args.StatusStampImageProc);
+        if ~NeedVisit && ~NeedProc && ~NeedImage
             Count.Already = Count.Already + 1;
             continue
         end
@@ -358,15 +403,22 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             Count.NotTransferred = Count.NotTransferred + 1;
             continue
         end
-        if isempty(dir(fullfile(DataDir, Args.VisitTemplate)))
-            Log(LogLevel.Verbose, 'skipped %s: no coadd catalogues', DataDir);
-            Count.NoCoadd = Count.NoCoadd + 1;
-            continue
+        % without coadd catalogues: no source tables, but the image headers
+        NoCoadd = isempty(dir(fullfile(DataDir, Args.VisitTemplate)));
+        if NoCoadd
+            NeedVisit = false;
+            NeedProc  = false;
+            if ~NeedImage
+                Log(LogLevel.Verbose, 'skipped %s: no coadd catalogues', DataDir);
+                Count.NoCoadd = Count.NoCoadd + 1;
+                continue
+            end
         end
 
         Time = struct('ReadVisit',0, 'ReadProc',0, 'EpochPhot',0, 'ConvertVisit',0, 'ConvertProc',0, 'BjdVisit',0, 'BjdProc',0, ...
-                      'InsertVisit',0, 'InsertProc',0, 'Stamp',0);
-        R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'Status',"", 'Time',Time, 'Visit',[], 'Proc',[], 'Matcher',[]);
+                      'ReadCoaddImage',0, 'ConvertImageProc',0, 'InsertVisit',0, 'InsertProc',0, 'InsertImageProc',0, 'Stamp',0);
+        R = struct('Dir',DataDir, 'Nvisit',0, 'Nproc',0, 'NimageProc',0, 'NoCoadd',NoCoadd, 'Status',"", 'Time',Time, ...
+                   'Visit',[], 'Proc',[], 'ImageProc',[], 'Matcher',[]);
         perfLog(Perf, sprintf('visitStart %s', DataDir));
 
         % read and convert: an error here skips this visit only
@@ -391,7 +443,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                 perfLog(Perf, sprintf('convertVisit rows=%d', R.Nvisit), R.Time.ConvertVisit);
                 perfLog(Perf, sprintf('bjdVisit rows=%d', R.Nvisit), R.Time.BjdVisit);
             end
-            if NeedProc
+            if NeedProc || NeedImage
                 T0 = tic;
                 [CatP, HeadP, Source] = readEpochCatalogs(DataDir, Args);
                 R.Time.ReadProc = toc(T0);
@@ -419,6 +471,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                             DataDir, sum(InfoP.NoVersion));
                     end
                 end
+            end
+            if NeedProc
                 T0 = tic;
                 [TP, Missing] = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
                 R.Time.ConvertProc = toc(T0);
@@ -429,6 +483,17 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                 logMissing(Log, DataDir, 'src_proc', "ID_PROC", Missing);
                 perfLog(Perf, sprintf('convertProc rows=%d', R.Nproc), R.Time.ConvertProc);
                 perfLog(Perf, sprintf('bjdProc rows=%d', R.Nproc), R.Time.BjdProc);
+            end
+            if NeedImage
+                % the coadd image headers give id_coadd, as in insertArchiveImageHeaders2DB
+                T0 = tic;
+                HeadI = readFitsHeaders(DataDir, Args.CoaddImageTemplate, Args.CoaddImageHDU);
+                R.Time.ReadCoaddImage = toc(T0);
+                T0 = tic;
+                TI = pipeline.last.insertDB.util.imageProcRows(HeadP, HeadI, SpecImage, JDnow);
+                R.Time.ConvertImageProc = toc(T0);
+                R.NimageProc = numel(HeadP);
+                perfLog(Perf, sprintf('convertImageProc rows=%d coaddImages=%d', R.NimageProc, numel(HeadI)), R.Time.ConvertImageProc);
             end
         catch ME
             perfLog(Perf, sprintf('visitEnd readError %s %s', DataDir, ME.message), toc(TVisit));
@@ -442,6 +507,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         if Args.DryRun || Args.KeepTables
             if NeedVisit, R.Visit = TV; end
             if NeedProc,  R.Proc  = TP; end
+            if NeedImage, R.ImageProc = TI; end
         end
         if Args.DryRun
             R.Status = "dry run";
@@ -482,6 +548,18 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                         Log(LogLevel.Verbose, 'stamped %s: %s', DataDir, Args.StatusStampProc);
                     end
                 end
+                if NeedImage
+                    T0 = tic;
+                    DB.insert(ImageTable, pipeline.last.insertDB.util.dropEmptyText(TI), SchemaImage);
+                    R.Time.InsertImageProc = toc(T0);
+                    perfLog(Perf, sprintf('insertImageProc rows=%d', R.NimageProc), R.Time.InsertImageProc);
+                    if Args.StampStatus
+                        T0 = tic;
+                        appendStamp(DataDir, Args.StampFile, Args.StatusStampImageProc, Args.RemoteUser);
+                        R.Time.Stamp = R.Time.Stamp + toc(T0);
+                        Log(LogLevel.Verbose, 'stamped %s: %s', DataDir, Args.StatusStampImageProc);
+                    end
+                end
             catch ME
                 Log(LogLevel.Error, 'stopped at %s: %s%s', DataDir, strtrim(ME.message), errWhere(ME));
                 perfLog(Perf, sprintf('visitEnd dbError %s %s', DataDir, ME.message), toc(TVisit));
@@ -491,10 +569,14 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
             end
             R.Status = "injected";
         end
-        Log(LogLevel.Info, ['%s %s: %d coadd, %d epoch rows; read %.2f+%.2f s, convert %.2f+%.2f s, bjd %.2f+%.2f s, ' ...
-            'insert %.2f+%.2f s (%.0f+%.0f rows/s), stamp %.2f s, total %.2f s'], R.Status, DataDir, R.Nvisit, R.Nproc, ...
-            R.Time.ReadVisit, R.Time.ReadProc, R.Time.ConvertVisit, R.Time.ConvertProc, R.Time.BjdVisit, R.Time.BjdProc, ...
-            R.Time.InsertVisit, R.Time.InsertProc, rowRate(R.Nvisit, R.Time.InsertVisit), rowRate(R.Nproc, R.Time.InsertProc), ...
+        NoCoaddText = '';
+        if R.NoCoadd
+            NoCoaddText = ' (no coadds: image headers only)';
+        end
+        Log(LogLevel.Info, ['%s %s: %d coadd, %d epoch, %d image header rows%s; read %.2f+%.2f s, epoch photometry %.2f s, convert %.2f+%.2f+%.2f s, bjd %.2f+%.2f s, ' ...
+            'insert %.2f+%.2f+%.2f s (%.0f+%.0f rows/s), stamp %.2f s, total %.2f s'], R.Status, DataDir, R.Nvisit, R.Nproc, R.NimageProc, NoCoaddText, ...
+            R.Time.ReadVisit, R.Time.ReadProc, R.Time.EpochPhot, R.Time.ConvertVisit, R.Time.ConvertProc, R.Time.ConvertImageProc, R.Time.BjdVisit, R.Time.BjdProc, ...
+            R.Time.InsertVisit, R.Time.InsertProc, R.Time.InsertImageProc, rowRate(R.Nvisit, R.Time.InsertVisit), rowRate(R.Nproc, R.Time.InsertProc), ...
             R.Time.Stamp, toc(TVisit));
         perfLog(Perf, sprintf('visitEnd %s %s', R.Status, DataDir), toc(TVisit));
         chPerfVisit(Args, DataDir, R, char(R.Status), toc(TVisit));
@@ -503,7 +585,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     end
     logSummary(Log, Perf, Result, Count, toc(TRun), Args.Logger);
 
-    if ~Args.DryRun && ~UseMatcher
+    if ~Args.DryRun && (~UseMatcher || DoImage)
         DB.delete;
     end
 end
@@ -595,15 +677,15 @@ function logSummary(Log, Perf, Result, Count, Seconds, Logger)
     % Log the totals of the run, and send them to the ClickHouse log at once
     St = string({Result.Status});
     Ok = ismember(St, ["injected", "dry run"]);
-    Log(LogLevel.Info, 'end: %d visits injected, %d dry run, %d skipped (read errors), %d without .status, %d transfer not finished, %d done before, %d without coadds; %d coadd + %d epoch rows; %.1f s', ...
+    Log(LogLevel.Info, 'end: %d visits injected, %d dry run, %d skipped (read errors), %d without .status, %d transfer not finished, %d done before, %d without coadds; %d coadd + %d epoch + %d image header rows (%d visits without coadds); %.1f s', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, Count.Already, ...
-        Count.NoCoadd, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc]), Seconds);
+        Count.NoCoadd, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc]), sum([Result(Ok).NimageProc]), sum([Result(Ok).NoCoadd]), Seconds);
     perfLog(Perf, sprintf('SUMMARY injected=%d dryRun=%d readError=%d noStatus=%d notTransferred=%d already=%d noCoadd=%d visitRows=%d procRows=%d', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, ...
         Count.Already, Count.NoCoadd, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc])), Seconds);
     chPerf(Logger, 'run', Seconds, '', struct('visits_injected', sum(St == "injected"), 'visits_dry_run', sum(St == "dry run"), ...
         'visits_read_error', sum(startsWith(St, "read error")), 'visits_no_coadd', Count.NoCoadd, 'visit_rows', sum([Result(Ok).Nvisit]), ...
-        'proc_rows', sum([Result(Ok).Nproc])));
+        'proc_rows', sum([Result(Ok).Nproc]), 'image_proc_rows', sum([Result(Ok).NimageProc])));
     if ~isempty(Logger) && ~isempty(Logger.ChLog)
         Logger.ChLog.flush();
     end
@@ -619,7 +701,9 @@ function chPerfVisit(Args, DataDir, R, Status, Seconds)
     Stages = {'ReadVisit','readVisit','Nvisit'; 'ReadProc','readProc','Nproc'; ...
               'ConvertVisit','convertVisit','Nvisit'; 'ConvertProc','convertProc','Nproc'; ...
               'BjdVisit','bjdVisit','Nvisit'; 'BjdProc','bjdProc','Nproc'; ...
-              'InsertVisit','insertVisit','Nvisit'; 'InsertProc','insertProc','Nproc'; 'Stamp','stamp',''};
+              'ReadCoaddImage','readCoaddImage',''; 'ConvertImageProc','convertImageProc','NimageProc'; ...
+              'InsertVisit','insertVisit','Nvisit'; 'InsertProc','insertProc','Nproc'; 'InsertImageProc','insertImageProc','NimageProc'; ...
+              'Stamp','stamp',''};
     for I = 1:size(Stages, 1)
         T = R.Time.(Stages{I,1});
         if T <= 0
@@ -631,6 +715,9 @@ function chPerfVisit(Args, DataDir, R, Status, Seconds)
         end
         if startsWith(Stages{I,2}, 'insert')
             Attrs.route = lower(char(Args.Route));
+            if strcmp(Stages{I,2}, 'insertImageProc')
+                Attrs.route = 'db';
+            end
             Attrs.rows_per_s = round(rowRate(R.(Stages{I,3}), T));
             Table = extractAfter(Stages{I,2}, 'insert');   % 'Visit' or 'Proc'
             if isfield(R.Matcher, Table)
@@ -640,7 +727,7 @@ function chPerfVisit(Args, DataDir, R, Status, Seconds)
         chPerf(Args.Logger, Stages{I,2}, T, DataDir, Attrs);
     end
     chPerf(Args.Logger, 'visit', Seconds, DataDir, struct('status', Status, 'visit_rows', R.Nvisit, ...
-        'proc_rows', R.Nproc, 'rows_per_s', round(rowRate(R.Nvisit + R.Nproc, Seconds))));
+        'proc_rows', R.Nproc, 'image_proc_rows', R.NimageProc, 'rows_per_s', round(rowRate(R.Nvisit + R.Nproc, Seconds))));
 end
 
 function Attrs = addAnswer(Attrs, Answer)
@@ -710,6 +797,16 @@ function [Cat, Head] = readFitsCatalogs(DataDir, Template, HDU)
     Files = fullfile(DataDir, {List.name});
     Cat   = AstroCatalog(Files);
     Head  = AstroHeader(Files, HDU);
+end
+
+function Head = readFitsHeaders(DataDir, Template, HDU)
+    % The headers of the FITS files of a visit matching the template (empty if there are none)
+    List = dir(fullfile(DataDir, Template));
+    if isempty(List)
+        Head = AstroHeader.empty;
+    else
+        Head = AstroHeader(fullfile(DataDir, {List.name}), HDU);
+    end
 end
 
 function [Cat, Head, Source] = readEpochCatalogs(DataDir, Args)
