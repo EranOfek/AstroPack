@@ -79,8 +79,9 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                nodes replaces the archive .status with the node's copy.
     %                                Default is '.ingested'.
     %            'RemoteUser'      - User with write permission to the archive dirs (stamps are
-    %                                written with su - RemoteUser). If empty, write directly.
-    %                                Default is 'euclid'.
+    %                                written with su - RemoteUser). If empty, write directly, as
+    %                                the user running this function (on euclid: euclid, the owner
+    %                                of the archive). Default is ''.
     %            'TransferStamp'   - Use only visits whose .status contains this text, written by
     %                                the transfer when all the files of the visit have arrived
     %                                (the .status arrives before the other files). Other visits
@@ -108,7 +109,8 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                BACKMAG (#1562), epochs without calibration or relative zero
     %                                point (#1563, #1565), offset between the epochs and the coadd in
     %                                visits with changing transparency; see util.correctEpochPhot. Use the same value in
-    %                                insertArchiveImageHeaders2DB. Default is false.
+    %                                insertArchiveImageHeaders2DB. Default is true: the source tables
+    %                                are filled with corrected epoch photometry only; false is for tests.
     %            'RewriteEpochPhot' - With CorrectEpochPhot: if true, the corrected epoch catalogs and
     %                                headers also replace the proc_Cat and proc_Head MAT files of the
     %                                visit (as RemoteUser), before the insertion. Not with DryRun.
@@ -168,7 +170,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.StatusStampVisit  = "";
         Args.StatusStampProc   = "";
         Args.StampFile         = '.ingested';
-        Args.RemoteUser        = 'euclid';
+        Args.RemoteUser        = '';
         Args.TransferStamp     = "transfered";
         Args.StampStatus logical = true;
         Args.DryRun logical    = false;
@@ -177,7 +179,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.MatcherQueue      = "auto";
         Args.MatcherTimeout    = 600;
         Args.MatcherBatchSuffix = "";
-        Args.CorrectEpochPhot logical = false;
+        Args.CorrectEpochPhot logical = true;
         Args.RewriteEpochPhot logical = false;
         Args.KeepTables logical = false;
         Args.MaxVisits         = Inf;
@@ -770,11 +772,12 @@ function [T, Missing] = catalogs2columns(Cat, Head, Spec, IdCol, IdKey, RowCol, 
     Missing = struct('Columns',reshape(Spec.Keyword(IsCat(Nabsent > 0)), [], 1), 'Ncat',Nabsent(Nabsent > 0), ...
                      'NoId',sum(ID(Used) == 0), 'NoJd',sum(isnan(JD(Used))));
     T = pipeline.last.insertDB.util.wrapRaUpix(T);   % for old visits, issue #1564
+    % a column also for a single catalog (repelem of a scalar gives a row)
     if isfield(T, IdCol)
-        T.(IdCol) = repelem(ID, Nrow);
+        T.(IdCol) = reshape(repelem(ID, Nrow), [], 1);
     end
     if isfield(T, 'jd')
-        T.jd = repelem(JD, Nrow);
+        T.jd = reshape(repelem(JD, Nrow), [], 1);
     end
     if isfield(T, 'ingestion_time_jd')
         T.ingestion_time_jd(:) = JDnow;

@@ -48,6 +48,8 @@ function testDryRunFitsVisit(testCase)
     testCase.verifySubstring(LogText, 'src_visit: 61 columns from columns file');
     testCase.verifySubstring(LogText, 'catalogue column(s) missing in some catalogs');
     testCase.verifySubstring(LogText, 'mag_psf (2)');
+    % the epoch photometry correction runs by default (these epochs have no PIPEVER)
+    testCase.verifySubstring(LogText, '2 epoch catalogs have no version, also not in the coadd: not corrected');
 end
 
 function testMatEpochCataloguesGiveTheSameRows(testCase)
@@ -122,6 +124,21 @@ function testVisitWithoutCoaddsIsSkipped(testCase)
     testCase.verifyFalse(isfile(fullfile(NoCoadd, '.ingested')));
 end
 
+function testSingleCatalogueVisit(testCase)
+    % a visit with one coadd and one epoch catalogue gives column vectors
+    Dir = makeVisit(testCase, '101010v1', 'fits');
+    delete(fullfile(Dir, '*_002_sci_coadd_Cat_1.fits'));
+    delete(fullfile(Dir, '*101030.000*proc_Cat_1.fits'));
+    R = ingest(testCase);
+    testCase.verifyEqual(R.Status, "dry run");
+    testCase.verifyEqual([R.Nvisit, R.Nproc], [2, 3]);
+    First = sscanf('1234567890123456789', '%lu');
+    testCase.verifyEqual(R.Visit.id_coadd, [First; First]);
+    testCase.verifyEqual(R.Visit.jd, [2461000.5; 2461000.5]);
+    testCase.verifyEqual(R.Proc.id_proc, uint64([11; 11; 11]));
+    testCase.verifySize(R.Proc.bjd, [3 1]);
+end
+
 function testDiscussionTextAsSpec(testCase)
     % the frozen columns file and an explicit .csv path give the same tables
     makeVisit(testCase, '101010v1', 'fits');
@@ -189,7 +206,6 @@ end
 
 function Dir = makeVisit(testCase, Name, EpochForm, Args)
     % One visit dir: 2 coadd catalogues (2 and 1 sources) and 2 epoch catalogues (3 and 2 sources).
-    % A table built from a single catalogue is not covered: the conversion fails on it.
     arguments
         testCase
         Name
