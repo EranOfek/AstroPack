@@ -14,6 +14,9 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %     table columns; (2) find the visit dirs; (3) per visit: gate on .status
     %     and the stamps, read, convert, add bjd/baryvel, send, stamp; (4) log
     %     the totals.
+    %     A visit without coadd catalogues is skipped and not stamped: its epochs have
+    %     no photometric calibration and no coadd sources to be matched to. It is
+    %     counted in the totals, and taken when it has coadds (after a reprocessing).
     %     An error while reading a visit skips that visit; a DB or stamp error
     %     stops the run.
     %     - src_visit: the coadd catalogues (*coadd_Cat_1.fits), header from HDU 3
@@ -325,7 +328,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
 
     Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'Status',{}, 'Time',{}, 'Visit',{}, 'Proc',{}, 'Matcher',{});
     Ndone  = 0;
-    Count  = struct('NoStatus',0, 'Already',0, 'NotTransferred',0);
+    Count  = struct('NoStatus',0, 'Already',0, 'NotTransferred',0, 'NoCoadd',0);
     for Idir = 1:numel(Dirs)
         if Ndone >= Args.MaxVisits
             break
@@ -351,6 +354,11 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         if strlength(Args.TransferStamp) > 0 && ~contains(StatusText, Args.TransferStamp)
             Log(LogLevel.Verbose, 'skipped %s: transfer not finished (no "%s" in .status)', DataDir, Args.TransferStamp);
             Count.NotTransferred = Count.NotTransferred + 1;
+            continue
+        end
+        if isempty(dir(fullfile(DataDir, Args.VisitTemplate)))
+            Log(LogLevel.Verbose, 'skipped %s: no coadd catalogues', DataDir);
+            Count.NoCoadd = Count.NoCoadd + 1;
             continue
         end
 
@@ -400,6 +408,14 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
                         'CoaddCat',CatV, 'CoaddHead',HeadV, 'Rewrite',Args.RewriteEpochPhot && ~Args.DryRun, 'RemoteUser',Args.RemoteUser);
                     R.Time.EpochPhot = toc(T0);
                     perfLog(Perf, sprintf('epochPhot catalogs=%d files=%d', numel(CatP), numel(InfoP.Rewritten)), R.Time.EpochPhot);
+                    if any(InfoP.VerFromCoadd)
+                        Log(LogLevel.Info, '%s: %d epoch catalogs without a readable PIPEVER have the version of the coadd', ...
+                            DataDir, sum(InfoP.VerFromCoadd));
+                    end
+                    if any(InfoP.NoVersion)
+                        Log(LogLevel.Warning, '%s: %d epoch catalogs have no version, also not in the coadd: not corrected', ...
+                            DataDir, sum(InfoP.NoVersion));
+                    end
                 end
                 T0 = tic;
                 [TP, Missing] = catalogs2columns(CatP, HeadP, SpecProc, "id_proc", "ID_PROC", "id_proc_src", JDnow);
@@ -577,14 +593,14 @@ function logSummary(Log, Perf, Result, Count, Seconds, Logger)
     % Log the totals of the run, and send them to the ClickHouse log at once
     St = string({Result.Status});
     Ok = ismember(St, ["injected", "dry run"]);
-    Log(LogLevel.Info, 'end: %d visits injected, %d dry run, %d skipped (read errors), %d without .status, %d transfer not finished, %d done before; %d coadd + %d epoch rows; %.1f s', ...
+    Log(LogLevel.Info, 'end: %d visits injected, %d dry run, %d skipped (read errors), %d without .status, %d transfer not finished, %d done before, %d without coadds; %d coadd + %d epoch rows; %.1f s', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, Count.Already, ...
-        sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc]), Seconds);
-    perfLog(Perf, sprintf('SUMMARY injected=%d dryRun=%d readError=%d noStatus=%d notTransferred=%d already=%d visitRows=%d procRows=%d', ...
+        Count.NoCoadd, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc]), Seconds);
+    perfLog(Perf, sprintf('SUMMARY injected=%d dryRun=%d readError=%d noStatus=%d notTransferred=%d already=%d noCoadd=%d visitRows=%d procRows=%d', ...
         sum(St == "injected"), sum(St == "dry run"), sum(startsWith(St, "read error")), Count.NoStatus, Count.NotTransferred, ...
-        Count.Already, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc])), Seconds);
+        Count.Already, Count.NoCoadd, sum([Result(Ok).Nvisit]), sum([Result(Ok).Nproc])), Seconds);
     chPerf(Logger, 'run', Seconds, '', struct('visits_injected', sum(St == "injected"), 'visits_dry_run', sum(St == "dry run"), ...
-        'visits_read_error', sum(startsWith(St, "read error")), 'visit_rows', sum([Result(Ok).Nvisit]), ...
+        'visits_read_error', sum(startsWith(St, "read error")), 'visits_no_coadd', Count.NoCoadd, 'visit_rows', sum([Result(Ok).Nvisit]), ...
         'proc_rows', sum([Result(Ok).Nproc])));
     if ~isempty(Logger) && ~isempty(Logger.ChLog)
         Logger.ChLog.flush();

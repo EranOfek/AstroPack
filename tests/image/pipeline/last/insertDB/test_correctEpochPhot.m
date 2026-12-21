@@ -134,6 +134,41 @@ function testNotCalibratedAndUnknownVersion(TestCase)
     verifyEqual(TestCase, {Head(1:2).Data}, OldH);
 end
 
+function testVersionFromCoadd(TestCase)
+    % Epoch headers with the git error text instead of PIPEVER (issue #1489) have the version
+    % of the coadd of their crop: the same result as with their own PIPEVER. Without a version
+    % in the coadd either, a warning, and the epochs are left as they are.
+    Git = 'fatal: detected dubious ownership in repository at ''/home/ocs/matlab/AstroPack''';
+    for Ver = [":lv1.2.4", "main:lv1.4.0-6-g46e16f2b5", "HEAD:lv1.4.2"]
+        D = localSetVersion(localVisit(Ver), Git);
+        for Ik = 1:2
+            D.CoaddHead(Ik).Data(end+1,:) = {'PIPEVER', char(Ver), ''};
+        end
+        [Cat, Head, Info] = localRun(D);
+        localVerify(TestCase, Cat, Head, D);
+        verifyEqual(TestCase, Info.Status, "corrected");
+        verifyEqual(TestCase, [Info.VerFromCoadd, Info.NoVersion], [true(6,1), false(6,1)]);
+    end
+
+    D   = localSetVersion(localVisit(":lv1.2.4"), Git);
+    Old = {D.Cat.Catalog};
+    verifyWarning(TestCase, @() localRun(D), 'correctEpochPhot:noVersion');
+    verifyEqual(TestCase, {D.Cat.Catalog}, Old);
+end
+
+function testVersionFromCoaddOfOtherCrops(TestCase)
+    % Crop 2 has no coadd and no calibration; its epoch headers have the git error text. They
+    % get the version of the coadd of crop 1, and are blanked as with their own PIPEVER.
+    [D, Bad] = localNoCalib(":lv1.2.4", true);
+    D = localSetVersion(D, 'fatal: detected dubious ownership');
+    D.CoaddHead(1).Data(end+1,:) = {'PIPEVER', ':lv1.2.4', ''};
+    [Cat, Head, Info] = localRun(D);
+    verifyEqual(TestCase, Info.NoCalib, Bad(:));
+    verifyTrue(TestCase, all(Info.VerFromCoadd));
+    localVerifyBlank(TestCase, Cat(Bad), Head(Bad), D);
+    localVerify(TestCase, Cat(~Bad), Head(~Bad), localSubset(D, ~Bad));
+end
+
 function testCropWithoutCalibration(TestCase)
     % Crop 2 has no calibration: no coadd, or a coadd with blank calibration keywords.
     % Its epochs, written from the unfitted model, become blank; crop 1 is corrected.

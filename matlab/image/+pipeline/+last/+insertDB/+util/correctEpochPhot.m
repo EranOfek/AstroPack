@@ -55,8 +55,12 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %     the x, y and xy terms of the aperture correction, which are recognized by the
     %     coefficients of the coadd in the epoch header, and the offset to the coadd,
     %     which is recognized by the mean DeltaZP.
-    %     Epochs without a readable PIPEVER, and epochs that were not calibrated,
-    %     are left as they are.
+    %     An epoch header whose PIPEVER is not readable (the git error text written on
+    %     some reprocessing computers, issue #1489) has the version of the coadd of the same
+    %     CROPID, whose FITS header was repaired (issue #1491); in a crop without a coadd, that
+    %     of the other coadds if they all have the same. Epochs whose version is not found
+    %     this way either (with a warning), and epochs that were not calibrated, are left as
+    %     they are.
     %     A release made without these fixes, and not yet in the lists of affected versions
     %     (parameters, below), is an error and nothing is changed: its epochs still have the
     %     coadd's PT_ZP, although their PT_1_V1 differs from the coadd's.
@@ -94,7 +98,9 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     %            .NoCalib, .NoDeltaZP, .FNorm (true where this correction was made),
     %            .AperShift (Ncat x 4 x 4: the epoch's APC0, APCX, APCY, APCXY minus those
     %            in its header before the correction, for A1, A2, A4, PS [mag]),
-    %            .Offset (epochs minus coadd, as subtracted [mag]; 0 where it was not corrected).
+    %            .Offset (epochs minus coadd, as subtracted [mag]; 0 where it was not corrected),
+    %            .VerFromCoadd (the version was taken from the coadd), .NoVersion (no
+    %            version found: not corrected).
     % Author : D. Kovaleva (Dec 2026)
     % Example: [Cat, Head] = pipeline.last.insertDB.util.correctEpochPhot(VisitDir);   % in memory only
     %          pipeline.last.insertDB.util.correctEpochPhot(VisitDir, 'Rewrite',true);  % also the files
@@ -132,6 +138,14 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
 
     % which epochs are affected, from the data as the pipeline wrote them
     Ver = arrayfun(@(H) verValue(keyValue(H, 'PIPEVER'), Par.VerWeight), Head(:));
+    % an epoch whose PIPEVER is not readable (the git error text of issue #1489) has the version of
+    % the coadd of its crop (PIPEVER of the coadd FITS files, repaired by issue #1491)
+    [Ver, VerFromCoadd] = coaddVersion(Ver, Head, CoaddHead, Par);
+    NoVersion = isnan(Ver);
+    if any(NoVersion)
+        warning('correctEpochPhot:noVersion', '%d epoch catalogs of %s have no readable PIPEVER, also not in their coadd: they are not corrected', ...
+                sum(NoVersion), VisitDir);
+    end
     In  = @(Range) any(Ver >= (Range(1:2:end,:)*Par.VerWeight).' & Ver <= (Range(2:2:end,:)*Par.VerWeight).', 2);
     IsScalar  = In(Par.VerScalar);
     IsSurface = In(Par.VerSurface);
@@ -182,7 +196,8 @@ function [Cat, Head, Info] = correctEpochPhot(VisitDir, Args)
     Ncat = numel(Head);
     Info = struct('Status',"not affected", 'Rewritten',strings(1,0), 'DeltaZP',DeltaZP, 'AperCorr',false(Ncat,1), ...
                   'EpochZP',false(Ncat,1), 'HeadZP',false(Ncat,1), 'NoCalib',DoBlank, ...
-                  'NoDeltaZP',NoDelta, 'FNorm',false(Ncat,1), 'AperShift',nan(Ncat, 4, numel(Par.Tags)), 'Offset',zeros(Ncat,1));
+                  'NoDeltaZP',NoDelta, 'FNorm',false(Ncat,1), 'AperShift',nan(Ncat, 4, numel(Par.Tags)), 'Offset',zeros(Ncat,1), ...
+                  'VerFromCoadd',VerFromCoadd, 'NoVersion',NoVersion);
     DoHead = isfinite(DeltaZP) & isfinite(EpochZP) & Ver >= Par.VerScalar(1,:)*Par.VerWeight;
     DoZP   = isfinite(DeltaZP) & WrongSign;
     % the aperture correction: epochs with a relative zero point whose x, y and xy terms
@@ -337,6 +352,31 @@ function N = verValue(Val, Weight)
             end
             N = Num * Weight;
         end
+    end
+end
+
+function [Ver, FromCoadd] = coaddVersion(Ver, Head, CoaddHead, Par)
+    % Version of the coadd of the same CROPID for the epochs whose own PIPEVER is not readable;
+    % for an epoch of a crop without a coadd, the version of the other coadds if they all have
+    % the same. FromCoadd: the epochs that got it.
+    FromCoadd = false(numel(Head), 1);
+    NoVer     = isnan(Ver);
+    if ~any(NoVer) || isempty(CoaddHead)
+        return
+    end
+    VerC  = arrayfun(@(H) verValue(keyValue(H, 'PIPEVER'), Par.VerWeight), CoaddHead(:));
+    CropC = arrayfun(@(H) numValue(keyValue(H, 'CROPID')), CoaddHead(:));
+    CropE = arrayfun(@(H) numValue(keyValue(H, 'CROPID')), Head(:));
+    [Has, Loc] = ismember(CropE, CropC);
+    Has(Has)   = isfinite(VerC(Loc(Has)));
+    Get        = NoVer & Has;
+    Ver(Get)   = VerC(Loc(Get));
+    FromCoadd(Get) = true;
+    Single = unique(VerC(isfinite(VerC)));
+    if isscalar(Single)
+        Get = NoVer & ~Has;
+        Ver(Get) = Single;
+        FromCoadd(Get) = true;
     end
 end
 

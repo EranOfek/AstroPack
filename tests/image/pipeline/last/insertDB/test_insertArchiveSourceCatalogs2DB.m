@@ -103,11 +103,23 @@ end
 
 function testReadErrorSkipsTheVisit(testCase)
     Bad = makeVisit(testCase, '101010v1', 'fits');
-    delete(fullfile(Bad, '*coadd_Cat_1.fits'));
+    delete(fullfile(Bad, '*proc_Cat_1.fits'));
     makeVisit(testCase, '111111v1', 'fits');
     R = ingest(testCase);
-    testCase.verifyTrue(startsWith(R(1).Status, "read error: no coadd catalogues"));
+    testCase.verifyTrue(startsWith(R(1).Status, "read error: no epoch catalogues"));
     testCase.verifyEqual(R(2).Status, "dry run");
+end
+
+function testVisitWithoutCoaddsIsSkipped(testCase)
+    % skipped before reading, counted, and not stamped
+    NoCoadd = makeVisit(testCase, '101010v1', 'fits');
+    delete(fullfile(NoCoadd, '*coadd_Cat_1.fits'));
+    makeVisit(testCase, '111111v1', 'fits');
+    [R, LogText] = ingest(testCase);
+    testCase.verifyEqual(numel(R), 1);
+    testCase.verifyEqual(R.Status, "dry run");
+    testCase.verifySubstring(LogText, '0 done before, 1 without coadds');
+    testCase.verifyFalse(isfile(fullfile(NoCoadd, '.ingested')));
 end
 
 function testDiscussionTextAsSpec(testCase)
