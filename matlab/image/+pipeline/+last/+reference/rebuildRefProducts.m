@@ -404,6 +404,13 @@ function [I, AI] = i_rebuildOne(InFile, OutFile, DoWrite, Args, I)
     AI = imProc.calib.backmag(AI, 'KeyZP','PT_ZP', 'IsBackSub',Args.IsBackSub);
     AI = imProc.header.writeStat2Header(AI, 'WriteBack',false);
 
+    % the rebuilt reference is a new product: give it its own ID_REF (issue
+    % #1555). Only for references of buildRefImages: the v4 ones have no
+    % ID_REF and no REFID
+    if AI.HeaderData.isKeyExist('ID_REF')
+        AI = pipeline.last.reference.generateRefImageID(AI);
+    end
+
     % 9. quality-control numbers
     H = AI.HeaderData;
     I.PT_ZP   = H.getVal('PT_ZP');

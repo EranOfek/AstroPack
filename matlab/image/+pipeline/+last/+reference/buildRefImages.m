@@ -205,7 +205,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %          'MaxEpochFWHM' and 'MaxNepoch' used, 0 for no limit); REFGRID (the name
     %          of 'RefTableName', blank for a 'RefTable' or an ad hoc sky point) (issue #1499);
     %          NAXIS1, NAXIS2, already in the header in memory, from which the DB row is
-    %          written (issue #1498).
+    %          written (issue #1498);
+    %          ID_REF, the unique ID of the reference: REFID and the build time (see
+    %          generateRefImageID; issue #1555).
     %
     % Output : - an AstroImage array of the reference images, one row per field and one column
     %            per stack method (an empty AstroImage for a skipped field)
@@ -982,7 +984,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         % the DB row is written from the header in memory (issue #1498)
                         RefImage.HeaderData = replaceVal(RefImage.HeaderData, {'NAXIS1','NAXIS2'}, ...
                             {size(RefImage.Image,2), size(RefImage.Image,1)});
-                        RefImage = imProc.db.generateImageID(RefImage,'KeyID','ID_REF','JD',JD);
+                        RefImage = pipeline.last.reference.generateRefImageID(RefImage);   % REFID + build time (issue #1555)
                 
                         % 6. save the new reference image and its catalog, mask, and PSF to the disk
                         if Args.Write2Disk
