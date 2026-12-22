@@ -50,6 +50,12 @@ function [Image] = normalize(Image, Args)
     %            'IfChi2_Sq' - A logical indicating if to square the input,
     %                   if PreDef is some of the 'chi2' options.
     %                   Default is true.
+    %            'UsePix' - A logical array of the size of the input
+    %                   array: the pixels on which AddFun and MultFun are
+    %                   computed (e.g., the pixels without a bad-pixel mask
+    %                   bit). The whole array is normalized. If empty, or if
+    %                   it selects no pixel, all pixels are used.
+    %                   Default is [].
     % Output : - A normalized array.
     % Author : Eran Ofek (2024 Jan) 
     % Example: %Set mean to zero and ribust std to 1:
@@ -72,7 +78,10 @@ function [Image] = normalize(Image, Args)
         Args.Fun2Prob           = [];     % @chi2cdf
         Args.Prob2Sig logical   = true;
         Args.IfChi2_Sq logical = true;
+        Args.UsePix            = [];
     end
+
+    UseAll = isempty(Args.UsePix) || ~any(Args.UsePix(:)) || all(Args.UsePix(:));
     
     if ~isempty(Args.PreDef)
         % overrid input argumnets
@@ -145,12 +154,12 @@ function [Image] = normalize(Image, Args)
     end
     
     if ~isempty(Args.AddFun)
-        AddFunVal = Args.AddFun(Image(:), Args.AddFunArgs{:});
+        AddFunVal = Args.AddFun(selectPix(Image, Args.UsePix, UseAll), Args.AddFunArgs{:});
         Image     = Image - AddFunVal + Args.AddVal;
     end
     
     if ~isempty(Args.MultFun)
-        MultFunVal = Args.MultFun(Image(:), Args.MultFunArgs{:});
+        MultFunVal = Args.MultFun(selectPix(Image, Args.UsePix, UseAll), Args.MultFunArgs{:});
         Image      = Args.MultVal .* Image./MultFunVal;
     end
     
@@ -165,5 +174,15 @@ function [Image] = normalize(Image, Args)
             % convert to Gaussian significance
             Image = norminv(Image, 0, 1);
         end
+    end
+end
+
+function V = selectPix(Image, UsePix, UseAll)
+    % The pixels on which the normalization is computed, as a column
+    if UseAll
+        V = Image(:);
+    else
+        V = Image(UsePix);
+        V = V(:);
     end
 end
