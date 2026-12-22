@@ -524,7 +524,9 @@ rows = [
  ('PRNU, pixel to pixel', f"{u(100*float(IN['PRNU']), 100*ERR_PRNU, 2)} %",
   f'{BLOCK}x{BLOCK} detrended, fit noise removed'),
  ('DSNU, pixel to pixel', ('not measured &mdash; no dark ladder' if _NODARK else
-   f"{u(100*float(D['Local']['DC']['RelIntr']), 100*ERR_DSNU, 2)} % of the dark current"),
+   (f"{u(100*float(D['Local']['DC']['RelIntr']), 100*ERR_DSNU, 2)} % of the dark current"
+    if D['Local']['DC'].get('RelIntr') is not None else
+    'not measurable &mdash; the dark level is zero, so a spread relative to it is undefined')),
   ('&mdash;' if _NODARK else 'same method')),
  ('Offset fixed pattern', ('not measured &mdash; no dark ladder' if _NODARK else
    f"{u(float(IN['SigmaTdark_ADU'])/G, ERR_TOFF/G, 2)} e-"),
@@ -945,7 +947,8 @@ of its median — but the map shows why.
     fig('fig_dark_dc_map.png', 'Dark current per pixel. The spread over the die is a 2:1 ramp along the readout columns plus banding and a hot row, not pixel-to-pixel variation.')
     w(f"""A noise budget asks what varies between *neighbouring* pixels, because a slow ramp is removed
 by any flat field. Taking the residual to a {BLOCK}x{BLOCK} block median and removing the fit noise in
-quadrature leaves **{100*float(dloc['RelIntr']):.2f} %**. On run 32 W04_D07, where the same
+quadrature leaves {('**%.2f %%**' % (100*float(dloc['RelIntr']))) if dloc.get('RelIntr') is not None else
+'nothing to quote here: the dark level of this unit is zero, so a spread relative to it is undefined'}. On run 32 W04_D07, where the same
 quantity was measured independently inside the DESY 100x100 analysis region, the two agreed
 (5.62 % local against 5.72 % in the region) — that agreement is the check that the detrending
 removes structure rather than signal. Every fixed-pattern number in this report is the local one.
