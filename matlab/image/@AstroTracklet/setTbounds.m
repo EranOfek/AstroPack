@@ -26,6 +26,7 @@ for s=S
             else
                 s.Tbounds(2,extent)=s.JDExtremes(1);
             end
+        else
             s.Tbounds(2,extent)= lint+TimeTolerance;
         end
     end
