@@ -967,7 +967,11 @@ classdef PTCAnalysis < Component
             %            NaN where fewer than 3 points were used.
             % Example: Fit = ultrasat.lab.PTCAnalysis.solveFit(S)
             D   = S.Sw.*S.Swxx - S.Swx.^2;
-            Bad = S.Nok<3 | ~isfinite(D) | D<=0;
+            % A fit whose abscissa is the same at every point (a pixel whose mean signal is
+            % identical at every step: dead pixels, short dark ladders) has D = 0 up to rounding,
+            % and rounding alone would decide whether it is dropped or kept with a meaningless
+            % slope. Such a fit is not made (python port ruling, user 2026-12-22).
+            Bad = S.Nok<3 | ~isfinite(D) | D<=0 | D <= 1e-9.*S.Sw.*S.Swxx;
             D(Bad) = NaN;
             Fit = struct();
             Fit.Slope             = (S.Sw.*S.Swxy - S.Swx.*S.Swy)./D;
