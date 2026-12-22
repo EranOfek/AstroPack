@@ -34,7 +34,7 @@ ROOT/
     ├── work/
     │   └── yyyy/mm/dd/
     │       └── <request_id>/
-    └── <type>.watchdog
+    └── workers/                 # <host>.watchdog, <host>.json
 ```
 
 `<type>` is a lowercase identifier matching the primary `action` (`forced_photometry`, `custom_coadd`).
@@ -136,6 +136,8 @@ If `now - claimed_at > ClaimTimeoutSec` on a `*.claimed.*` file still in `inbox/
 
 Reclaim MUST NOT run if workdir `status.json` is `running` and `heartbeat_at` is newer than `ClaimTimeoutSec` (optional future: worker touches heartbeat during long jobs).
 
+A job longer than `WATCHDOG_MAX_AGE` (deploy default 3600 s) is restarted by the watchdog, because the heartbeat is not refreshed during a calculation. Proposed remedy: [PARALLEL.md](PARALLEL.md).
+
 ### 5.5 Multiple workers per type
 
 Allowed: N processes poll the same `ROOT/<type>/inbox/`. Claim rules prevent duplicate processing.
@@ -167,6 +169,12 @@ Handlers:
 - On failure: `status: error`, `message` with reason; workdir `status.state: error`.
 
 Injected fields on callback input: `IpcInputJsonFilename`, `IpcOriginalTriggerBasename` (when claimed).
+
+---
+
+## 6a. Parallel execution (proposed, not implemented)
+
+One worker process running several jobs through a thread or process pool: [PARALLEL.md](PARALLEL.md). Forced photometry request extensions, result schema and splitting: [FORCED_PHOTOMETRY.md](FORCED_PHOTOMETRY.md). Until implemented, sections 5 and 6 apply unchanged.
 
 ---
 
@@ -336,3 +344,4 @@ Success minimum:
 | 2026-11-19 | MATLAB IPC + dry_run handlers |
 | 2026-12-11 | Request id includes the date and a random suffix |
 | 2026-12-11 | Per-host heartbeat and state files; claim age from claim time; path check; millisecond times, host and code commit in `status.json` |
+| 2026-12-22 | Links to proposals for parallel execution and forced photometry; layout shows `workers/` |
