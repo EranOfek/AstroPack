@@ -2,7 +2,8 @@ function [pole, crossTrackDeg, RAExtremes, DecExtremes, alongTrackDeg] = ...
     fitGreatCircle(raDeg, decDeg)
 % Fit a great circle to RA/Dec points.
 % Inputs are in degrees. Each row of endpoints is [RA, Dec] in degrees.
-% pole is a unit Cartesian vector; its sign is arbitrary.
+% pole is a unit Cartesian vector, oriented from the first extreme toward
+% the second extreme. alongTrackDeg is measured from the first extreme.
 
     raDeg = raDeg(:);
     decDeg = decDeg(:);
@@ -58,7 +59,9 @@ function [pole, crossTrackDeg, RAExtremes, DecExtremes, alongTrackDeg] = ...
     end
     P = P ./ pNorm;
 
-    % Use the normalized mean projected direction as the along-track origin.
+    % Use the normalized mean projected direction as a temporary origin to
+    % identify the along-track extremes. The final along-track origin is
+    % reset to the first returned extreme below.
     x = sum(P, 1);
     if norm(x) < 1e-12
         error('Could not determine an along-track reference direction.');
@@ -67,26 +70,39 @@ function [pole, crossTrackDeg, RAExtremes, DecExtremes, alongTrackDeg] = ...
     y = cross(pole.', x);
     y = y / norm(y);
 
-    % Signed angle from x around the pole. The assumed sector span < pi
-    % makes the extrema meaningful without an angle-unwrapping step.
+    % Signed angle from the temporary x around the pole. The assumed sector
+    % span < pi makes the extrema meaningful without angle unwrapping.
     alongTrackDeg = atan2d(P * y.', P * x.');
 
     [thetaMin, iMin] = min(alongTrackDeg);
     [thetaMax, iMax] = max(alongTrackDeg);
 
-    % The projected positions of the two along-track extreme points.
+    % Projected positions of the two along-track extreme points.
     Q = [x*cosd(thetaMin) + y*sind(thetaMin); ...
          x*cosd(thetaMax) + y*sind(thetaMax)];
 
-    RAExtremes= mod(atan2d(Q(:,2), Q(:,1)), 360)';
-    DecExtremes= asind(max(-1, min(1, Q(:,3))))';
+    RAExtremes = mod(atan2d(Q(:,2), Q(:,1)), 360).';
+    DecExtremes = asind(max(-1, min(1, Q(:,3)))).';
 
-    % iMin and iMax identify the original points defining the endpoints.
-    % Usually the points are passed in increasing time order, at least of streaklet
-    % Invert the two extremes if iMin>iMax; that could work in most cases
-
-    if iMax<iMin
-        RAExtremes=RAExtremes([2,1]);
-        DecExtremes=DecExtremes([2,1]);
+    % Keep the extreme points in the order in which they occur in the input.
+    if iMax < iMin
+        Q = Q([2,1],:);
+        RAExtremes = RAExtremes([2,1]);
+        DecExtremes = DecExtremes([2,1]);
     end
+
+    % Match crossTrackAngularDistance: its pole is cross(start, end), so
+    % orient this fitted pole from the first extreme toward the second.
+    endpointPole = cross(Q(1,:), Q(2,:));
+    if dot(pole, endpointPole(:)) < 0
+        pole = -pole;
+        crossTrackDeg = -crossTrackDeg;
+    end
+
+    % Measure along-track angle from the first returned extreme, positive
+    % toward the second, matching at1 from crossTrackAngularDistance.
+    x = Q(1,:);
+    y = cross(pole.', x);
+    y = y ./ norm(y);
+    alongTrackDeg = atan2d(P * y.', P * x.');
 end
