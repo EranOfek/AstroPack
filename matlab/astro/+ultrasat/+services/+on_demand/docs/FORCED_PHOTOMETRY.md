@@ -2,8 +2,9 @@
 
 Author: Chen Tishler <chen@tishler.dev>. Created: 2026-12-22.
 
-**Status: proposal.** The handler today validates the request and supports `dry_run` only.
-The science code is still being developed and is treated here as a black box.
+**Status: first iteration implemented with a mock calculator** (`+forced_photometry/`).
+The science function is still being developed and is treated here as a black box. Parallel
+work (section 4) is left for the last stage.
 See also [PARALLEL.md](PARALLEL.md) and [SPEC.md](SPEC.md) section 10.1.
 Storage in ClickHouse and reuse of earlier results: [DATABASE.md](DATABASE.md). A request
 gives one sky position and a JD range; the science function finds the images.

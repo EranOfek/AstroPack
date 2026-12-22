@@ -1,9 +1,9 @@
 %==========================================================================
 % Project     : ULTRASAT SOC
 % Filename    : ultrasat.services.on_demand.processRequest
-% Author      : Chen Tishler
-% Created     : 19/11/2026
-% Modified    : 19/11/2026
+% Author      : Chen Tishler <chen@tishler.dev>
+% Created     : 2026-11-19
+% Modified    : 2026-12-22
 % Description : Dispatch on-demand inbox actions (flat JSON API).
 %==========================================================================
 
@@ -35,7 +35,7 @@ function Output = processRequest(Input)
             Output.message = 'health: OK';
             ultrasat.services.on_demand.logOnDemand('INF', 'health: OK', 'CorrId', CorrId);
         elseif strcmp(Action, 'forced_photometry')
-            Output = ultrasat.services.on_demand.processForcedPhotometry(Input);
+            Output = ultrasat.services.on_demand.forced_photometry.handleRequest(Input);
         elseif strcmp(Action, 'custom_coadd') || strcmp(Action, 'custom_coaddition')
             Output = ultrasat.services.on_demand.processCustomCoadd(Input);
         else

@@ -1,0 +1,4 @@
+# Forced photometry Python client (python -m pip install -r requirements.txt)
+clickhouse-connect>=0.7
+pyarrow>=14
+pytest>=8

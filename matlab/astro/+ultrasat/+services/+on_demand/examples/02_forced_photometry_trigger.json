@@ -1,7 +1,7 @@
 {
   "action": "forced_photometry",
-  "request_id": "14-32-01-0007",
-  "request_file": "//euclid/share/on_demand/forced_photometry/work/2026/11/19/14-32-01-0007/request.json",
-  "work_folder": "//euclid/share/on_demand/forced_photometry/work/2026/11/19/14-32-01-0007",
+  "request_id": "3f2b8c1e-9d4a-4f6e-8b1a-2c5d7e9f0a13",
+  "request_file": "//euclid/share/on_demand/forced_photometry/work/2026/11/19/3f2b8c1e-9d4a-4f6e-8b1a-2c5d7e9f0a13/request.json",
+  "work_folder": "//euclid/share/on_demand/forced_photometry/work/2026/11/19/3f2b8c1e-9d4a-4f6e-8b1a-2c5d7e9f0a13",
   "timeout_sec": 3600
 }

@@ -1,8 +1,9 @@
 %==========================================================================
 % Project     : ULTRASAT SOC
 % Filename    : ultrasat.services.on_demand.writeWorkerState
-% Author      : Chen Tishler
-% Created     : 11/12/2026
+% Author      : Chen Tishler <chen@tishler.dev>
+% Created     : 2026-12-11
+% Modified    : 2026-12-22
 % Description : Write the state file of one worker, <type>/workers/<host>.json.
 %==========================================================================
 
@@ -30,6 +31,8 @@ function writeWorkerState(FileName, State, Args)
         'state', char(State), ...
         'request_id', char(Args.RequestId), ...
         'timeout_sec', Args.TimeoutSec, ...
+        'algo_versions', struct('forced_photometry', ...
+            ultrasat.services.on_demand.forced_photometry.algoVersion()), ...
         'code_version', ultrasat.services.on_demand.onDemandCodeVersion(), ...
         'updated_at', ultrasat.services.on_demand.onDemandUtcNow());
 

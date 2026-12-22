@@ -2,9 +2,9 @@
 # ***************************************************************************
 # Project     : AstroPack / on_demand
 # Filename    : +on_demand/python_client/demo_on_demand_client.py
-# Author      : Chen Tishler
-# Created     : 19/11/2026
-# Modified    : 19/11/2026
+# Author      : Chen Tishler <chen@tishler.dev>
+# Created     : 2026-11-19
+# Modified    : 2026-12-22
 # Description : Demo CLI for OnDemandClient (health + dry_run job).
 # ***************************************************************************
 
@@ -53,8 +53,10 @@ def main() -> int:
             "action": args.type,
             "request_id": allocate_request_id(),
             "dry_run": True,
-            "image_file": "//euclid/share/demo/reference.fits",
-            "sources": [{"name": "demo", "ra_deg": 1.0, "dec_deg": 2.0}],
+            "ra_deg": 1.0,
+            "dec_deg": 2.0,
+            "jd_start": 2460000.5,
+            "jd_end": 2460003.5,
         }
         if args.type == "custom_coadd":
             work = {

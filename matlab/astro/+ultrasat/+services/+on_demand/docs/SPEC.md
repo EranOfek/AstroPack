@@ -120,7 +120,7 @@ In `inbox/`, consider only files matching `*.json` EXCEPT:
 
 ### 5.3 Completion
 
-1. Run handler (`processForcedPhotometry` / `processCustomCoadd`).
+1. Run handler (`forced_photometry.handleRequest` / `processCustomCoadd`).
 2. Write `result.json`, final `status.json`.
 3. Write `T.out.json` via temp file in `inbox/`.
 4. Move `T.claimed.W.json` to `processed/yyyy/mm/dd/` (UTC). If move fails, log and add to skip-list; do not reprocess indefinitely.
@@ -157,7 +157,7 @@ Entry: `on_demand_service(Args)` with `Args.Type` determining inbox under `ON_DE
 | `action` | Behavior |
 |----------|----------|
 | `health` | `status: ok`, `message: health: OK` |
-| `forced_photometry` | Load `request.json` from paths in trigger; call `processForcedPhotometry` |
+| `forced_photometry` | Load `request.json` from paths in trigger; call `forced_photometry.handleRequest` |
 | `custom_coadd` | Load workdir spec; call `processCustomCoadd` |
 | `custom_coaddition` | Same as `custom_coadd` |
 
@@ -248,18 +248,23 @@ Fields may evolve; handlers MUST reject unknown required missing fields with cle
 
 ### 10.1 `forced_photometry`
 
+One position and a JD range. The science function finds the images itself.
+
 | Field | Required | Description |
 |-------|----------|-------------|
 | `action` | yes | `forced_photometry` |
-| `request_id` | yes | Matches folder name |
-| `image_file` | yes | Reference image (FITS or `AstroImage` path) |
-| `psf_file` | no | PSF model; default from image header/calib |
-| `sources` | yes | Array of `{ "ra_deg", "dec_deg", "radius_pix"?, "name"? }` |
-| `mask_file` | no | Bad-pixel / source mask |
-| `output_folder` | no | Subfolder under workdir; default `.` |
+| `request_id` | yes | Matches folder name; the Python client uses a UUID |
+| `ra_deg`, `dec_deg` | yes | J2000 position |
+| `jd_start`, `jd_end` | yes | Range of image times; shorter than 500 days |
+| `params` | no | Science options (none defined yet) |
+| `requester` | no | Who asked |
 | `retention_days` | no | Override TTL |
-| `dry_run` | no | If true, mock success without science |
-| `params` | no | Handler-specific struct (gain, aperture, …) |
+| `dry_run` | no | If true, IPC test without calculation |
+
+Outputs in the workdir: `forced_photometry.parquet` and `result.json`. The calculation is
+currently a mock. Storage and reuse: [DATABASE.md](DATABASE.md).
+
+---
 
 ### 10.2 `custom_coadd`
 
@@ -329,7 +334,8 @@ Success minimum:
 
 - [x] `OnDemandFileIpc` with claim/reclaim/TTL
 - [x] `on_demand_service.m`, `processRequest.m`
-- [x] `processForcedPhotometry.m`, `processCustomCoadd.m` (validate + `dry_run` only)
+- [x] `+forced_photometry/` (validate, mock calculator, result table), `processCustomCoadd.m` (validate + `dry_run` only)
+- [x] `python_client/forced_photometry/` (ClickHouse storage and reuse)
 - [x] `+on_demand/+debug` scripts
 - [ ] Python bridge (optional; clients may write triggers directly)
 - [ ] Science: `imProc` forced photometry and custom coadd pipelines
@@ -345,3 +351,4 @@ Success minimum:
 | 2026-12-11 | Request id includes the date and a random suffix |
 | 2026-12-11 | Per-host heartbeat and state files; claim age from claim time; path check; millisecond times, host and code commit in `status.json` |
 | 2026-12-22 | Links to proposals for parallel execution and forced photometry; layout shows `workers/` |
+| 2026-12-22 | Forced photometry request is one position and a JD range; mock calculator; Python storage in ClickHouse |

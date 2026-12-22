@@ -107,8 +107,10 @@ health = client.health_check("forced_photometry")
 work = {
     "action": "forced_photometry",
     "request_id": "...",  # optional; client can allocate
-    "image_file": "//euclid/share/.../reference.fits",
-    "sources": [{"ra_deg": 12.3, "dec_deg": -4.5, "name": "s1"}],
+    "ra_deg": 12.3,
+    "dec_deg": -4.5,
+    "jd_start": 2460000.5,
+    "jd_end": 2460003.5,
 }
 handle = client.submit_job("forced_photometry", work, timeout_sec=3600)
 result = client.wait_for_job(handle, timeout_sec=3600)
@@ -147,7 +149,7 @@ You only need to maintain **science logic** in these two files:
 
 | File (under `+on_demand/`) | Job type |
 |------------------------------|----------|
-| `processForcedPhotometry.m` | `forced_photometry` |
+| `+forced_photometry/handleRequest.m` | `forced_photometry` |
 | `processCustomCoadd.m` | `custom_coadd` |
 
 Do **not** need to change: `on_demand_service.m`, `OnDemandFileIpc.m`, `processRequest.m`, validators, status/result writers, or the Python client. The platform owns those.
@@ -218,7 +220,7 @@ A **watchdog** file on the share is touched while the worker is alive; operation
 | Role | Responsibility |
 |------|----------------|
 | Science Portal (Python) | Submit jobs via `OnDemandClient`; poll results; optional portal DB |
-| MATLAB scientists | Implement `processForcedPhotometry.m` and `processCustomCoadd.m` |
+| MATLAB scientists | Replace the mock in `+forced_photometry/calculateMock.m`; implement `processCustomCoadd.m` |
 | Platform / SOC | Workers, share layout, bridge, deployment, `ON_DEMAND_PATH` |
 | Operations | Keep workers running, mount share on DMZ and worker hosts |
 

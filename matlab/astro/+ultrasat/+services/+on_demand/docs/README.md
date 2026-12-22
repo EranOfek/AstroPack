@@ -53,7 +53,7 @@ Here the date + `request_id` folder holds all inputs, `request.json`, outputs, a
 | `action` | Handler | Worker inbox |
 |----------|---------|----------------|
 | `health` | inline in `processRequest` | any configured type |
-| `forced_photometry` | `processForcedPhotometry.m` | `forced_photometry/inbox/` |
+| `forced_photometry` | `+forced_photometry/handleRequest.m` | `forced_photometry/inbox/` |
 | `custom_coadd` | `processCustomCoadd.m` | `custom_coadd/inbox/` |
 | `custom_coaddition` | alias of `custom_coadd` | same |
 
@@ -84,7 +84,7 @@ No MATLAB database: history and orchestration beyond the folder tree are optiona
 | `on_demand_service.m` | Entry; `Type` selects inbox; claim + IPC loop |
 | `OnDemandFileIpc.m` | `JsonFileIpc` subclass with claim / reclaim / work TTL |
 | `processRequest.m` | Dispatch `health`, `forced_photometry`, `custom_coadd` |
-| `processForcedPhotometry.m` | Validate + `dry_run`; science TBD |
+| `+forced_photometry/` | Handler, validation, mock calculator, `algo_version` |
 | `processCustomCoadd.m` | Validate + `dry_run`; science TBD |
 
 ---

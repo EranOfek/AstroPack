@@ -2,8 +2,9 @@
 
 Author: Chen Tishler <chen@tishler.dev>. Created: 2026-12-22.
 
-**Status: proposal for review. No code and no tables exist yet.** Column names are
-placeholders until the science function and its inputs are defined.
+**Status: first iteration implemented with a mock calculator** in
+`python_client/forced_photometry/`. Requests run one at a time. Column names are placeholders
+until the science function is defined. The open questions in section 10 still apply.
 
 Decided: one position and a JD range per request; the science function finds the images; a new
 algorithm version recalculates; equal means equal after rounding; **Python owns ClickHouse and

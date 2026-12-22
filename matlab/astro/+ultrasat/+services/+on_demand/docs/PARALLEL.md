@@ -2,8 +2,8 @@
 
 Author: Chen Tishler <chen@tishler.dev>. Created: 2026-12-22.
 
-**Status: proposal. Nothing here is implemented or measured.** The normative contract stays
-[SPEC.md](SPEC.md) until this design passes the feasibility test (section 7).
+**Status: deferred to the last stage (decided 2026-12-22).** Requests run one at a time.
+Nothing here is implemented or measured. The normative contract stays [SPEC.md](SPEC.md).
 
 ## 1. Question and short answer
 

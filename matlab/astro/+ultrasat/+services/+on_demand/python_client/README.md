@@ -9,6 +9,7 @@ Single-file producer for [`ON_DEMAND_PATH`](../docs/SPEC.md) file-IPC. Pattern m
 | **`on_demand_client.py`** | Copy or import this for the Science Portal |
 | `demo_on_demand_client.py` | Local smoke test |
 | `test_on_demand_client.py` | `pytest` (mock worker, no MATLAB) |
+| [`forced_photometry/`](forced_photometry/README.md) | Forced photometry: reuse of results and ClickHouse storage |
 
 ## Environment
 
@@ -31,8 +32,10 @@ print(result.status, result.message)
 work = {
     "action": "forced_photometry",
     "dry_run": True,
-    "image_file": "//euclid/share/on_demand/.../reference.fits",
-    "sources": [{"ra_deg": 12.3, "dec_deg": -4.5, "name": "s1"}],
+    "ra_deg": 12.3,
+    "dec_deg": -4.5,
+    "jd_start": 2460000.5,
+    "jd_end": 2460003.5,
 }
 handle = client.submit_job("forced_photometry", work, timeout_sec=3600)
 outcome = client.wait_for_job(handle, timeout_sec=3600)

@@ -6,6 +6,7 @@ MATLAB file-IPC workers rooted at **`ON_DEMAND_PATH`** (not `$SOC_PATH/runtime/e
 - **Documentation:** [docs/README.md](docs/README.md) · [docs/SPEC.md](docs/SPEC.md)
 - **Python client:** [python_client/on_demand_client.py](python_client/on_demand_client.py) (single file for portal)
 - **Run:** one worker per processing type (`forced_photometry` or `custom_coadd`)
+- **Forced photometry:** MATLAB mock in [+forced_photometry/](+forced_photometry/); storage and reuse in [python_client/forced_photometry/](python_client/forced_photometry/README.md)
 
 ```bat
 set SOC_PATH=c:\soc

@@ -1,10 +1,10 @@
 %==========================================================================
 % Project     : ULTRASAT SOC
 % Filename    : ultrasat.services.on_demand.debug.debug_processRequest
-% Author      : Chen Tishler
-% Created     : 19/11/2026
-% Modified    : 19/11/2026
-% Description : Debug processRequest health and dry_run forced photometry.
+% Author      : Chen Tishler <chen@tishler.dev>
+% Created     : 2026-11-19
+% Modified    : 2026-12-22
+% Description : Debug processRequest health and mock forced photometry.
 %
 % Run by      : ultrasat.services.on_demand.debug.debug_processRequest()
 %==========================================================================
@@ -31,13 +31,15 @@ function debug_processRequest()
     Input.work_folder = WorkFolderJson;
     Input.IpcWorkerId = 'debug_worker';
 
-    fprintf('\n--- forced_photometry dry_run ---\n');
+    fprintf('\n--- forced_photometry (mock) ---\n');
     Output = ultrasat.services.on_demand.processRequest(Input);
     fprintf('status  : %s\n', Output.status);
     fprintf('message : %s\n', Output.message);
-    if isfield(Output, 'result_file')
-        fprintf('result  : %s\n', Output.result_file);
+    if ~strcmp(Output.status, 'ok')
+        error('debug_processRequest:Failed', 'forced_photometry expected ok');
     end
+    fprintf('result  : %s\n', Output.result_file);
+    disp(parquetread(fullfile(WorkDir, 'forced_photometry.parquet')));
 
     fprintf('========== DEBUG ON_DEMAND processRequest DONE ==========\n');
 end
