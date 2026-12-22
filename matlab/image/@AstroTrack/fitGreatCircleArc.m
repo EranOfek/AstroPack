@@ -31,6 +31,7 @@ function fitGreatCircleArc(S)
                % set JDExtremes and AngSpeed
                s.Streaklets(i).setAngSpeed(s.Directions(i))
            end
+           s.Streaklets.setTbounds
        end
    end
 
