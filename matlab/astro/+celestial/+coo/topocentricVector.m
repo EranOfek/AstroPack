@@ -7,7 +7,8 @@ function [G, Gdot] = topocentricVector(JD_UT1, GeoPos, Args)
     %          * ...,key,val,...
     %            'RefEllipsoid' - Reference ellipsoid. Default is 'WGS84'.
     %            'Convert2ecliptic' - A logical indicating if to convert
-    %                   the results to eclitic coordinates.
+    %                   the results to eclitic coordinates (J2000 ecliptic
+    %                   for 'J2000', true ecliptic of date for 'date').
     %                   Otherwise, the output is in equatorial coordinates.
     %            'Equinox' - Equinox of output: 'date' | 'J2000'.
     %                   Default is 'date'.
@@ -41,63 +42,60 @@ function [G, Gdot] = topocentricVector(JD_UT1, GeoPos, Args)
         Gdot = zeros(3,1);
     else
     
-        N    = numel(JD_UT1);
-        G    = zeros(3,N);
-        Gdot = zeros(3,N);
-        LAST = zeros(1,N);
-        for I=1:1:N
-            
-            [~,GeocCart] = celestial.earth.geod2geoc(GeoPos, Args.RefEllipsoid);
-
-            LAST(I) = celestial.time.lst(JD_UT1(I), 0, 'a');     % calculate app. sidereal time at Greenwich
-            LAST(I) = LAST(I).*2.*pi;             % convert to radians
-
-            RotMat = tools.math.geometry.rotm(LAST(I),3);   % and not -LAST !!!
-            if ~isempty(Args.Xp) && ~isempty(Args.Yp)
-                RotXY = tools.math.geometry.rotm(Args.Yp,1)*tools.math.geometry.rotm(Args.Xp,2);
-            else
-                RotXY = diag(ones(1,3));
-            end
-
-            G(:,I) = RotMat*RotXY*GeocCart.';
-        end
-        
-        if Args.Convert2ecliptic
-            RotMatEq2Ec = celestial.coo.rotm_coo('e');
-            G= RotMatEq2Ec * G;
-        end
-
         switch lower(Args.Equinox)
             case 'date'
-                % do nothing
+                IsJ2000 = false;
             case 'j2000'
-                RotP = celestial.coo.rotm_coo('pd', 2451545.5);
-                G    = RotP * G;
+                IsJ2000 = true;
             otherwise
                 error('Unknown Equinox option');
         end
 
-        if nargout>1
-            W = 7.2921151467e-5;  % [rad/s]
-            for I=1:1:N
-                RotRot    = [-sin(LAST(I)), -cos(LAST(I)), 0; cos(LAST(I)), -sin(LAST(I)), 0; 0, 0, 0];
-                Gdot(:,I) = W.*RotRot*RotXY*GeocCart.';  % [m/s]
+        W    = 7.2921151467e-5;  % [rad/s]
+        N    = numel(JD_UT1);
+        G    = zeros(3,N);
+        Gdot = zeros(3,N);
 
+        [~,GeocCart] = celestial.earth.geod2geoc(GeoPos, Args.RefEllipsoid);
+        if ~isempty(Args.Xp) && ~isempty(Args.Yp)
+            RotXY = tools.math.geometry.rotm(Args.Yp,1)*tools.math.geometry.rotm(Args.Xp,2);
+        else
+            RotXY = diag(ones(1,3));
+        end
+        PosEarth = RotXY*GeocCart.';
+
+        for I=1:1:N
+            LAST = celestial.time.lst(JD_UT1(I), 0, 'a');     % calculate app. sidereal time at Greenwich
+            LAST = LAST.*2.*pi;             % convert to radians
+
+            % rotation from the true equator and equinox of date to the
+            % output frame: first precession+nutation, then the ecliptic.
+            % (UT1 instead of TT changes the matrix by <1e-4 arcsec)
+            RotOut = diag(ones(1,3));
+            if IsJ2000
+                RotOut = celestial.coo.rotm_coo('pd', JD_UT1(I));
             end
             if Args.Convert2ecliptic
-                %G    = RotMatEq2Ec * G; - already done
-                Gdot = RotMatEq2Ec * Gdot;
+                if IsJ2000
+                    RotOut = celestial.coo.rotm_coo('e')*RotOut;
+                else
+                    % true obliquity of date
+                    Nut    = celestial.convert.nutation(JD_UT1(I));
+                    Obl    = celestial.coo.obliquity(JD_UT1(I)) + Nut(2);
+                    RotOut = tools.math.geometry.rotm(-Obl,1);
+                end
             end
 
-            switch lower(Args.Equinox)
-                case 'date'
-                    % do nothing
-                case 'j2000'
-                    RotP = celestial.coo.rotm_coo('pd', 2451545.5); % check if correct!
-                    Gdot    = RotP * Gdot;
-                otherwise
-                    error('Unknown Equinox option');
+            RotMat = tools.math.geometry.rotm(LAST,3);   % and not -LAST !!!
+            G(:,I) = RotOut*RotMat*PosEarth;
+
+            if nargout>1
+                RotRot    = [-sin(LAST), -cos(LAST), 0; cos(LAST), -sin(LAST), 0; 0, 0, 0];
+                Gdot(:,I) = W.*RotOut*RotRot*PosEarth;  % [m/s]
             end
+        end
+
+        if nargout>1
             Gdot = convert.length('m',Args.OutUnits, Gdot);
             Gdot = convert.timeUnits(Args.TimeOutUnits, 's', Gdot);  % divide by time
         end

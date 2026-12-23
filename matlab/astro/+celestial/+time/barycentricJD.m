@@ -71,7 +71,8 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
         IP = Args.INPOP;
     end
 
-    
+    JDin   = JD;
+    JD_UT1 = JD;   % UT1 is needed only for the observer position
     switch Args.InTimeScale
         case 'TDB'
             % do nothing - already in TDB time scale.
@@ -83,7 +84,8 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
             JD       = JD - (TTmTDB)./SECOND_DAY;             
 
         case 'UTC'
-            [TTmUTC] = celestial.time.tt_utc(JD);  % [s]
+            [TTmUTC, ~, ~, UT1mUTC] = celestial.time.tt_utc(JD);  % [s]
+            JD_UT1   = JD + UT1mUTC(:)./SECOND_DAY;
             if isnan(TTmUTC)
                 error('TT - UTC is not available, need to update via I = Installer; I.Install("Time")');
             end
@@ -94,6 +96,11 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
             
         otherwise
             error('Unknown InTimeScale option');
+    end
+
+    if ~isempty(Args.GeoPos) && ~strcmp(Args.InTimeScale,'UTC')
+        % TT/TDB to UT1 (TT-TDB is negligible here)
+        JD_UT1 = JDin - ttMinusUT1(JDin)./SECOND_DAY;
     end
     
     ConvFactor = convert.angular(Args.CooUnits, 'rad');
@@ -114,7 +121,7 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
     Pos = IP.getPos(Args.Object, JD, 'OutUnits','au', 'IsEclipticOut',false);  % [au]   Equoatorial
     Vel = IP.getVel(Args.Object, JD, 'OutUnits','au', 'IsEclipticOut',false);  % [au/day]   Equoatorial
     
-    [G, Gdot] = celestial.coo.topocentricVector(JD, Args.GeoPos, 'OutUnits','au',...
+    [G, Gdot] = celestial.coo.topocentricVector(JD_UT1, Args.GeoPos, 'OutUnits','au',...
                                                              'TimeOutUnits','day',...
                                                              'RefEllipsoid',Args.RefEllipsoid,...
                                                              'Convert2ecliptic',false,...
@@ -136,4 +143,17 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
         BVel = convert.velocity('cm/s',Args.VelOutUnits, BVel);
     end
     
+end
+
+function TTmUT1 = ttMinusUT1(JD)
+    % TT-UT1 [s] for a column vector of JD
+    % The table used by tt_utc has no valid UT1-TAI for the early dates, so
+    % before 1961 use the polynomials of delta_t.
+    JD_1961      = 2437300.5;
+    [~, TTmUT1]  = celestial.time.tt_utc(JD);
+    TTmUT1       = TTmUT1(:);
+    Early        = JD<JD_1961;
+    if any(Early)
+        TTmUT1(Early) = celestial.time.delta_t(JD(Early));
+    end
 end
