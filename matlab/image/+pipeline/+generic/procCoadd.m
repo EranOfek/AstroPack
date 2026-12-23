@@ -84,13 +84,13 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
     %                   at the positions of the Gaia stars of 'AddColorRefCat'
     %                   as PSF stars of the coadd. This removes the false
     %                   sources in the halo of a very bright star (issue
-    %                   #1514). Requires 'AddColorRefCat' to be an
-    %                   AstroCatalog; for a sub image without a catalog Gaia is
-    %                   searched ('PsfRefCatName'), and a sub image without
-    %                   WCS is processed without this selection.
+    %                   #1514). If 'AddColorRefCat' is not an AstroCatalog, or
+    %                   is empty for a sub image, Gaia is searched
+    %                   ('PsfRefCatName'). A sub image without WCS is
+    %                   processed without this selection.
     %                   Default is false.
     %            'PsfRefCatName' - catsHTM catalog searched by 'PsfRefStars'
-    %                   for a sub image with an empty 'AddColorRefCat'.
+    %                   for a sub image with no catalog in 'AddColorRefCat'.
     %                   Default is 'GAIADR3'.
     %            'PsfRefMaxMag' - Faint G magnitude limit of the Gaia stars
     %                   used by 'PsfRefStars'. The halo of a bright star
@@ -354,7 +354,7 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
         Args.CatName                          = 'GAIADR3';
         Args.AddColor logical                 = false;  % attach the Gaia colour BP_RP to the coadd catalog (issue #1289) - passed on to astrometryRefine
         Args.AddColorArgs                     = {};     % extra args for imProc.cat.addColor
-        Args.PsfRefStars logical              = false;  % coadd PSF only from sources at Gaia positions (AddColorRefCat must be an AstroCatalog) - issue #1514
+        Args.PsfRefStars logical              = false;  % coadd PSF only from sources at Gaia positions - issue #1514
         Args.PsfRefCatName                    = 'GAIADR3'; % searched by PsfRefStars if the sub image has no catalog in AddColorRefCat
         Args.PsfRefMaxMag                     = 18;     % [G mag] faint limit of the Gaia stars used by PsfRefStars
         Args.AddColorRefCat                   = 'astrometric'; % 'astrometric' | [] | AstroCatalog per sub image (issue #1348)
@@ -773,8 +773,13 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
                 % blind zone and a ring of false detections around every
                 % bright star (issue #1394).
                 PsfRefArgs = {};
-                if Args.PsfRefStars && isa(Args.AddColorRefCat, 'AstroCatalog')
-                    PsfRefArgs = {'PsfRefXY', i_refStarsXY(Coadd(Ifields), Args.AddColorRefCat(Ifields), Args.PsfRefMaxMag, Args.PsfRefCatName)};
+                if Args.PsfRefStars
+                    if isa(Args.AddColorRefCat, 'AstroCatalog')
+                        PsfRefCat = Args.AddColorRefCat(Ifields);
+                    else
+                        PsfRefCat = AstroCatalog;   % empty - searched
+                    end
+                    PsfRefArgs = {'PsfRefXY', i_refStarsXY(Coadd(Ifields), PsfRefCat, Args.PsfRefMaxMag, Args.PsfRefCatName)};
                 end
                 [Coadd(Ifields)] = imProc.sources.multiIterExtractor(Coadd(Ifields), ...
                                                     Args.multiIterExtractorArgs{:},...
