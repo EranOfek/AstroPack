@@ -124,6 +124,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   (def. {'Method',@imUtil.background.modeVar_LogHist, 'Block',[512 512], 'MethodArgs',{{},{}}})
     %         'multiIterExtractorArgs' - extra arguments of imProc.sources.multiIterExtractor, which finds and
     %                   measures the sources of the reference (def. {})
+    %         'psfFitPhotArgs'       - arguments of imProc.sources.psfFitPhot for the PSF fit of the sources. As in
+    %                   pipelineI, the fit takes its background from the ring of the aperture photometry and its
+    %                   noise from the variance image (issues #1442, #1578). A 'psfFitPhotArgs' in multiIterExtractorArgs
+    %                   overrides it; {} - background from the background image
+    %                   (def. {'BackFromAnnulus',true, 'BackAnnulus',[10 12]})
     %         'Threshold'            - detection thresholds of the source extraction iterations, in units of
     %                   sigma, from the brightest to the faintest sources (def. [500 100 50 20 4])
     %         'FlagCR'               - flag cosmic rays in the source extraction (def. true)
@@ -278,6 +283,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.backVarIndivArgs   =  {'Method',@imUtil.background.modeVar_LogHist, 'Block',[512 512], 'MethodArgs',{{},{}}};
 
         Args.multiIterExtractorArgs = {};
+        % the background image is above the local sky, as it includes the halos of the bright stars, so that
+        % the PSF fit takes the background from the ring of the aperture photometry, as in pipelineI (issues #1442, #1578)
+        Args.psfFitPhotArgs cell    = {'BackFromAnnulus',true, 'BackAnnulus',[10 12]};
         Args.FlagCR                 = true;
 
         Args.GainFrom           = [];   % [] - by InputVersion: 'ncoadd' for v0, 'gain' for v1 (issue #1558)
@@ -931,7 +939,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                                                     'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight});
 
                         RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
-                                            'multiIterExtractorArgs',Args.multiIterExtractorArgs,...
+                                            'multiIterExtractorArgs',[{'psfFitPhotArgs',Args.psfFitPhotArgs}, Args.multiIterExtractorArgs(:).'],...
                                             'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
                                             'FlagCR',Args.FlagCR,...
                                             'SubBack',Args.SubBack,...
