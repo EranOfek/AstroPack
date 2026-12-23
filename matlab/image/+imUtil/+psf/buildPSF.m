@@ -123,6 +123,18 @@ function [Result, MeanPSF, VarPSF, Nsrc, ExtendedPSF, DetectionPSF] = buildPSF(I
     %            'MinEdgeDist' - [pix] Reject PSF stars closer than this to
     %                   the image border, on every path (including a
     %                   caller-supplied X/Y list). Default is 13.
+    %            'RefXY' - Two column matrix of [X,Y] pixel positions of real
+    %                   stars (e.g., of the Gaia catalog). If given, only
+    %                   sources with a reference position within
+    %                   'RefMatchRadius' are used as PSF stars. This removes
+    %                   the false sources in the halo of a very bright star
+    %                   (issue #1514). If fewer than 'MinNumRefPsf' sources
+    %                   are matched, the selection is not applied. Used only
+    %                   for a 2D image input. Default is [] (not used).
+    %            'RefMatchRadius' - [pix] Match radius for 'RefXY'.
+    %                   Default is 2.
+    %            'MinNumRefPsf' - Minimum number of matched sources required
+    %                   in order to use the 'RefXY' selection. Default is 20.
     %            'MinNumGoodPsf' - Minimum number of PSF stars surviving all
     %                   selections; below it an empty PSF is returned.
     %                   Default is 5.
@@ -238,6 +250,9 @@ function [Result, MeanPSF, VarPSF, Nsrc, ExtendedPSF, DetectionPSF] = buildPSF(I
         Args.SuppressFunPars           = 3; % or # from edge
 
         Args.MinEdgeDist               = 13;  % [pix] reject PSF stars closer than this to the image border, on EVERY path (issue #1276). The PSF CORE of such a star is truncated by the image edge and the cutout is NaN-padded there; the lanczos3 recentering shift then smears the NaN ~3 pix further inward. Unlike cleanSourcesArgs' MinEdgeDist (applied only when buildPSF finds the sources itself) this screen also applies to a caller-supplied X/Y list, which is what the pipeline uses. The background annulus may extend beyond the border - annulus_median tolerates a partial (sector) annulus - so the distance is set by RadiusPSF + shift margin, not by the annulus radius. [] or 0 disables.
+        Args.RefXY                     = [];  % [X,Y] of real stars; if given, only sources matched to them are PSF stars (issue #1514)
+        Args.RefMatchRadius            = 2;   % [pix]
+        Args.MinNumRefPsf              = 20;  % with fewer matched sources the RefXY selection is not applied
         Args.MinNumGoodPsf             = 5;   % minimum number of PSF stars surviving all selections; below it no master PSF is built (empty PSF returned, as when no stars are found) instead of stacking a meaningless 1-2 star PSF (issue #1276)
 
         Args.SaturatedMask             = []; % logical/numeric, true where a pixel is saturated; used only by WingsMethod='empirical'
@@ -299,6 +314,21 @@ function [Result, MeanPSF, VarPSF, Nsrc, ExtendedPSF, DetectionPSF] = buildPSF(I
             FlagEdge = Args.X(:)>Args.MinEdgeDist & Args.X(:)<(SizeIm(2)-Args.MinEdgeDist+1) & ...
                        Args.Y(:)>Args.MinEdgeDist & Args.Y(:)<(SizeIm(1)-Args.MinEdgeDist+1);
             FlagSN   = FlagSN(:) & FlagEdge;
+        end
+
+        % Keep only the sources at the positions of real stars (issue #1514).
+        % Done before the neighbor and quantile selections, so that false
+        % sources do not affect them.
+        if ~isempty(Args.RefXY)
+            FlagSN  = FlagSN(:);
+            FlagRef = false(size(FlagSN));
+            if any(FlagSN)
+                [~, DistRef]    = knnsearch(double(Args.RefXY), double([Args.X(FlagSN), Args.Y(FlagSN)]));
+                FlagRef(FlagSN) = DistRef<=Args.RefMatchRadius;
+            end
+            if sum(FlagRef)>=Args.MinNumRefPsf
+                FlagSN = FlagRef;
+            end
         end
 
         X  = Args.X(FlagSN);

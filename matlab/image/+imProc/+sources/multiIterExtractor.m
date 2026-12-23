@@ -129,6 +129,18 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %                   brighter one get negative FLUX_APER and a too low
     %                   FLUX_PSF (issue #1553).
     %                   Default is false.
+    %            'BrightAnnulusFlux' - Sources with FLUX_APER_<last radius>
+    %                   above this value get the background of their
+    %                   aperture photometry from the wider annulus
+    %                   'BrightAnnulus' (issue #1514): the light of a
+    %                   bright star in 'Annulus' biases the background
+    %                   high. Changes BACK_ANNULUS and the FLUX_APER,
+    %                   FLUXERR_APER, MAG_APER, MAGERR_APER columns only
+    %                   (not STD_ANNULUS, the moments, or the PSF fit,
+    %                   which does not use the annulus).
+    %                   Default is Inf (off).
+    %            'BrightAnnulus' - [Rin, Rout] of the wider annulus [pix].
+    %                   Default is [40 50].
     %            'MomPar' - Extra key/val cell forwarded to the moments
     %                   step of findMeasureSources (in addition to the
     %                   per-iteration MomRadius value). Default is {}.
@@ -142,6 +154,11 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %            'RangeSN' - [SNmin, SNmax] PSF-filter S/N window for
     %                   stars used by PSF construction.
     %                   Default is [50 1000].
+    %            'PsfRefXY' - Two column matrix of [X,Y] pixel positions of
+    %                   real stars (e.g., Gaia). If given, only sources at
+    %                   these positions are used as PSF stars; see 'RefXY' of
+    %                   imUtil.psf.buildPSF (issue #1514). The same positions
+    %                   are used for all the images. Default is [] (not used).
     %            'InitPsf' - Function handle producing the initial-guess
     %                   PSF model used by populatePSF.
     %                   Default is @imUtil.kernel2.gauss.
@@ -470,12 +487,15 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
         Args.MomentsMethod             = 'mex';  %'legacy'|'mex'
         Args.AperPhotMethod            = 'interp';  % 'simple'|'interp'
         Args.PhotBackNoMoat(1,1) logical = false;  % measure iterations >1 on Back without the models of the earlier iterations (issue #1553)
+        Args.BrightAnnulusFlux         = Inf;      % aperture background from BrightAnnulus for sources above this aperture flux; Inf - off (issue #1514)
+        Args.BrightAnnulus             = [40 50];  % [Rin, Rout] of the annulus for the sources above BrightAnnulusFlux
         Args.momentsArgs cell          = {}; % pass-through to imUtil.sources.moments (MomentsMethod='mex'): e.g. 'SigmaWidth','MaxRadiusM2','HalfSize','TruncateSigma'. Default {} = moments.m defaults (tuned for LAST ~2px FWHM). For an oversampled PSF (e.g. PAST) scale SigmaWidth/MaxRadiusM2/HalfSize to the PSF size, else the weighted centroid and 2nd moments truncate the PSF.
         Args.MomPar                    = {};
         Args.MomRadius                 = [4];  % [pix] for each iteration % recommended MomRadius = 1.7 * FWHM ~ 3.8 (for LAST!) - used in MomentsMethod='legacy'
 
         Args.ThresholdPSF              = 100;
         Args.RangeSN                   = [50 1000];
+        Args.PsfRefXY                  = [];         % [X,Y] of real stars for the PSF star selection (issue #1514)
         Args.InitPsf                   = @imUtil.kernel2.gauss
         Args.InitPsfArgs cell          = {[0.1; 1.5]}; %{[0.1;1.0;1.5]};  
         Args.ConvFunExtendedPSF        = []; %@imUtil.kernel2.sersic;
@@ -731,6 +751,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                                                    'Annulus',Args.PsfAnnulus,...
                                                    'WingProfile',Args.WingProfile,...
                                                    'ThresholdPSF',Args.ThresholdPSF,...
+                                                   'RefXY',Args.PsfRefXY,...
                                                    'RangeSN',Args.RangeSN,...
                                                    'InitPsf',Args.InitPsf,...
                                                    'InitPsfArgs',Args.InitPsfArgs,...
@@ -981,6 +1002,16 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                     ColSN = 'SN_2';
                 end % if Args.FindWithEmpiricalPSF
 
+                % background of the bright stars from a wider annulus (issue #1514)
+                if isfinite(Args.BrightAnnulusFlux)
+                    if isempty(BackPhot)
+                        ImageBS = AI.ImageData.Image - AI.BackData.Image;
+                    else
+                        ImageBS = AI.ImageData.Image - BackPhot;
+                    end
+                    AI.CatData = i_brightAnnulusBack(AI.CatData, ImageBS, Gain, Args);
+                end
+
                 % first-iteration S/N map of the detection template (the SN_2
                 % layer), kept to test later-iteration sources (issue #1113)
                 if Iiter==1 && ~isempty(Args.ColSNIter1)
@@ -1016,6 +1047,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                     AI = imProc.psf.populatePSF(AI,Args.populatePSFArgs{:},...
                                                     'Method',Args.MethodPSF,...
                                                     'Annulus',Args.PsfAnnulus,...
+                                                    'RefXY',Args.PsfRefXY,...
                                                     'WingProfile',WingProfIter,...
                                                     'WingsMethod',Args.WingsMethod,...
                                                     'BuildDetectionPSF',Args.BuildDetectionPSF);
@@ -1787,4 +1819,72 @@ function [ProfApplied, ShapeAnchor] = i_buildHaloProfile(WingProf, MaxR, CutR, R
     t = min(max((R - CutR)./TaperW, 0), 1);
     S = t.^3 .* (t.*(t.*6 - 15) + 10);      % 0 at CutR -> 1 at CutR+TaperW
     ProfApplied = Shape .* S;
+end
+
+
+function Cat = i_brightAnnulusBack(Cat, ImageBS, Gain, Args)
+    % Aperture photometry of the bright sources with the background of a wider annulus (issue #1514)
+    % Input  : - An AstroCatalog with the columns of findMeasureSources.
+    %          - The background-subtracted image of the measurement.
+    %          - The gain used for the flux errors.
+    %          - The arguments of multiIterExtractor.
+    % Output : - The catalog, with BACK_ANNULUS and the aperture columns of the
+    %            sources above Args.BrightAnnulusFlux updated. Sources with no
+    %            valid pixels in the wider annulus are not changed.
+    % Author : Dana Kovaleva (Dec 2026)
+
+    Naper   = numel(Args.AperRadius);
+    ColFlux = tools.cell.cellNumericSuffix('FLUX_APER', 1:Naper);
+    if isemptyCatalog(Cat) || ~all(ismember([ColFlux, {'X1','Y1','BACK_IM','BACK_ANNULUS'}], Cat.ColNames))
+        return
+    end
+
+    Flux = Cat.getCol(ColFlux);
+    Ind  = find(Flux(:,end) > Args.BrightAnnulusFlux);
+    if isempty(Ind)
+        return
+    end
+
+    XY      = Cat.getCol({'X1','Y1'});
+    Back    = Cat.getCol({'BACK_IM','BACK_ANNULUS'});
+    BackNew = nan(size(Back,1), 1);
+    BackNew(Ind) = double(imUtil.sources.mex.fluxAtRadius(ImageBS, double(XY(Ind,:)), Args.BrightAnnulus));
+    Ind     = Ind(isfinite(BackNew(Ind)));
+
+    % the background change per pixel, relative to the annulus already subtracted
+    Delta   = BackNew(Ind) - (Back(Ind,2) - Back(Ind,1));
+    FluxOld = Flux(Ind,:);
+    FluxNew = FluxOld - Delta.*pi.*(Args.AperRadius(:).').^2;
+
+    Cat = i_setRows(Cat, 'BACK_ANNULUS', Ind, Back(Ind,1) + BackNew(Ind));
+    Cat = i_setRows(Cat, ColFlux, Ind, FluxNew);
+
+    % relative error: the annulus noise is kept, the source noise follows the flux
+    ColErr = tools.cell.cellNumericSuffix('FLUXERR_APER', 1:Naper);
+    ColMagErr = tools.cell.cellNumericSuffix('MAGERR_APER', 1:Naper);
+    for Col = {ColErr, ColMagErr; 1, 1.086}
+        if all(ismember(Col{1}, Cat.ColNames))
+            Err    = Cat.getCol(Col{1})./Col{2};
+            ErrNew = sqrt(max((Err(Ind,:).*FluxOld).^2 + (max(FluxNew,0) - max(FluxOld,0))./Gain, 0))./FluxNew;
+            ErrNew(~(FluxNew>0)) = NaN;
+            Cat    = i_setRows(Cat, Col{1}, Ind, ErrNew.*Col{2});
+        end
+    end
+
+    ColMag = tools.cell.cellNumericSuffix('MAG_APER', 1:Naper);
+    if all(ismember(ColMag, Cat.ColNames))
+        if strcmp(Args.MagType, 'mag')
+            Mag = convert.magnitude(FluxNew, 10.^(0.4.*Args.ZP));
+        else
+            Mag = convert.luptitude(FluxNew, 10.^(0.4.*Args.ZP));
+        end
+        Cat = i_setRows(Cat, ColMag, Ind, Mag);
+    end
+end
+
+
+function Cat = i_setRows(Cat, ColNames, Ind, Val)
+    % Replace the values of some rows in the given columns of a catalog
+    ColInd = Cat.colname2ind(ColNames);
+    Cat.Catalog(Ind, ColInd) = Val;
 end

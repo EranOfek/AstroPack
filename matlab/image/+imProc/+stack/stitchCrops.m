@@ -35,8 +35,21 @@ function [Result, AstrometricCat, PhotCat] = stitchCrops(AI, Args)
     %                                stamp grid are populated; the derived quantities
     %                                (FWHM, FluxContainmentRadius, SuppressRad, the
     %                                extended PSF) are left empty.
+    %                    'wmeanclip' - as 'wmean', but without the crops whose PSF has too
+    %                                much light at the edge of its stamp (issue #1514), as a
+    %                                PSF built from false sources in the halo of a very
+    %                                bright star. The crops are compared with each other,
+    %                                so an epoch with a wide PSF in all the crops keeps
+    %                                them all; the best crop is always kept. The pixels of
+    %                                the crops left out stay in the stitched image.
     %                    Crops with an empty or non-finite PSF are ignored. If no crop
     %                    carries a usable PSF, the stitched PSF is left empty.
+    %         'PSFMaxEdgeRatio' - for PSFMethod 'wmeanclip': a crop is left out if the fraction
+    %                    of its PSF flux in the outer frame of the stamp is above this number
+    %                    times the smallest one of the crops. Default is 2.
+    %         'PSFMinEdgeFrac' - for PSFMethod 'wmeanclip': smaller edge fractions are taken as
+    %                    this one, so that the noise in good PSFs is ignored. Default is 0.005.
+    %         'PSFEdgeWidth' - width of the outer frame [pix]. Default is 3.
     %         'RecoverKeysFromProjName' - two-column cell array of the ID keys copied
     %                    from the first crop which, when NaN there (old headers lack
     %                    e.g. NODENUMB), are recovered from its project name keyword.
@@ -73,7 +86,10 @@ function [Result, AstrometricCat, PhotCat] = stitchCrops(AI, Args)
         Args.PhotZPMethod            = 'photometricZP';  % 'photometricZP'|'header'
         Args.KeyZP                   = {'PH_ZP','PT_ZP'};
         Args.BitDict                 = [];
-        Args.PSFMethod               = 'none';  % 'none'|'central'|'wmean'
+        Args.PSFMethod               = 'none';  % 'none'|'central'|'wmean'|'wmeanclip'
+        Args.PSFMaxEdgeRatio         = 2;       % 'wmeanclip' only (issue #1514)
+        Args.PSFMinEdgeFrac          = 0.005;
+        Args.PSFEdgeWidth            = 3;       % [pix]
         Args.RecoverKeysFromProjName = {'NODENUMB',2; 'MOUNTNUM',3; 'CAMNUM',4};
         Args.KeyProjName             = 'PROJNAME';
 
@@ -249,7 +265,7 @@ function [Result, AstrometricCat, PhotCat] = stitchCrops(AI, Args)
 
     % propagate the PSF of the crops
     if ~strcmpi(Args.PSFMethod,'none')
-        Result.PSFData = stitchPSF(AI, CropArea, CropReg, [Nx Ny], Args.PSFMethod);
+        Result.PSFData = stitchPSF(AI, CropArea, CropReg, [Nx Ny], Args.PSFMethod, Args);
     end
 
     % merge the catalogs of the crops which contribute sources (issue #1279)
@@ -435,14 +451,15 @@ function Success = cropFitSuccess(WCS, CropReg, Args)
 end
 
 
-function Result = stitchPSF(AI, CropArea, CropReg, StitchSize, Method)
+function Result = stitchPSF(AI, CropArea, CropReg, StitchSize, Method, Args)
     % Build the PSF of a stitched image out of the PSFs of its crops
     % Input  : - the array of crop AstroImages.
     %          - a vector with the area each crop contributes to the stitch.
     %          - an [Ncrop, 4] matrix with the [Xmin Xmax Ymin Ymax] region each
     %            crop contributes, in the pixel coordinates of the stitched image.
     %          - the [Nx, Ny] size of the stitched image.
-    %          - 'central' | 'wmean', see the PSFMethod argument of stitchCrops.
+    %          - 'central' | 'wmean' | 'wmeanclip', see the PSFMethod argument of stitchCrops.
+    %          - the arguments of stitchCrops (PSFMaxEdgeRatio, PSFMinEdgeFrac, PSFEdgeWidth).
     % Output : - an AstroPSF object (empty if no crop carries a usable PSF).
     % Author : A.M. Krassilchtchikov (Aug 2026)
 
@@ -460,6 +477,15 @@ function Result = stitchPSF(AI, CropArea, CropReg, StitchSize, Method)
     end
     if ~any(Good)
         return
+    end
+    % leave out the crops with too much light at the edge of the PSF stamp (issue #1514)
+    if strcmpi(Method,'wmeanclip')
+        EdgeFrac = Inf(Ncrop,1);
+        for Icrop = find(Good).'
+            EdgeFrac(Icrop) = max(psfEdgeFrac(AI(Icrop).PSFData.DataPSF(:,:,1), Args.PSFEdgeWidth), Args.PSFMinEdgeFrac);
+        end
+        Good   = Good & EdgeFrac <= Args.PSFMaxEdgeRatio.*min(EdgeFrac);
+        Method = 'wmean';
     end
     Ind = find(Good);
 
@@ -517,4 +543,16 @@ function Result = stitchPSF(AI, CropArea, CropReg, StitchSize, Method)
         otherwise
             error('Unknown PSFMethod: %s', Method);
     end
+end
+
+
+function Frac = psfEdgeFrac(Stamp, Width)
+    % Fraction of the flux of a PSF stamp in its outer frame
+    % Input  : - a 2D PSF stamp.
+    %          - the width of the frame [pix].
+    % Output : - the fraction of the flux.
+    % Author : Dana Kovaleva (Dec 2026)
+
+    Inner = Stamp(1+Width:end-Width, 1+Width:end-Width);
+    Frac  = 1 - sum(Inner,'all')./sum(Stamp,'all');
 end

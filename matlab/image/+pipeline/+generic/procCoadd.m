@@ -80,6 +80,22 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
     %                   Gaia cones kept by the astrometry (issue #1348); an
     %                   empty element makes addColor search.
     %                   Default is 'astrometric'.
+    %            'PsfRefStars' - A logical indicating if to use only sources
+    %                   at the positions of the Gaia stars of 'AddColorRefCat'
+    %                   as PSF stars of the coadd. This removes the false
+    %                   sources in the halo of a very bright star (issue
+    %                   #1514). Requires 'AddColorRefCat' to be an
+    %                   AstroCatalog; for a sub image without a catalog Gaia is
+    %                   searched ('PsfRefCatName'), and a sub image without
+    %                   WCS is processed without this selection.
+    %                   Default is false.
+    %            'PsfRefCatName' - catsHTM catalog searched by 'PsfRefStars'
+    %                   for a sub image with an empty 'AddColorRefCat'.
+    %                   Default is 'GAIADR3'.
+    %            'PsfRefMaxMag' - Faint G magnitude limit of the Gaia stars
+    %                   used by 'PsfRefStars'. The halo of a bright star
+    %                   raises also the S/N of faint real stars, and faint
+    %                   stars add chance matches. Default is 18.
     %            'MinFracIsolated' - Minimum fraction of the reference
     %                   catalog sources that must survive the neighboors
     %                   rejection. In a crowded field a deep reference
@@ -338,6 +354,9 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
         Args.CatName                          = 'GAIADR3';
         Args.AddColor logical                 = false;  % attach the Gaia colour BP_RP to the coadd catalog (issue #1289) - passed on to astrometryRefine
         Args.AddColorArgs                     = {};     % extra args for imProc.cat.addColor
+        Args.PsfRefStars logical              = false;  % coadd PSF only from sources at Gaia positions (AddColorRefCat must be an AstroCatalog) - issue #1514
+        Args.PsfRefCatName                    = 'GAIADR3'; % searched by PsfRefStars if the sub image has no catalog in AddColorRefCat
+        Args.PsfRefMaxMag                     = 18;     % [G mag] faint limit of the Gaia stars used by PsfRefStars
         Args.AddColorRefCat                   = 'astrometric'; % 'astrometric' | [] | AstroCatalog per sub image (issue #1348)
 
         Args.fitPhotCalibTransArgs            = {};
@@ -753,8 +772,13 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
                 % subtracts a halo profile from the variance map, creating a
                 % blind zone and a ring of false detections around every
                 % bright star (issue #1394).
+                PsfRefArgs = {};
+                if Args.PsfRefStars && isa(Args.AddColorRefCat, 'AstroCatalog')
+                    PsfRefArgs = {'PsfRefXY', i_refStarsXY(Coadd(Ifields), Args.AddColorRefCat(Ifields), Args.PsfRefMaxMag, Args.PsfRefCatName)};
+                end
                 [Coadd(Ifields)] = imProc.sources.multiIterExtractor(Coadd(Ifields), ...
                                                     Args.multiIterExtractorArgs{:},...
+                                                    PsfRefArgs{:},...
                                                     'Gain',Gain,...
                                                     'FlagCR',Args.FlagCR,...
                                                     'maskCR_Args',Args.maskCR_Args,...
@@ -889,4 +913,30 @@ function [Coadd,ResultCoadd]=procCoadd(AllSI, Args)
 
     
 
+end
+
+function XY = i_refStarsXY(AI, RefCat, MaxMag, CatName)
+    % Pixel positions of the reference catalog stars inside an image (issue #1514)
+    % Input  : - A single element AstroImage with a WCS.
+    %          - A single element AstroCatalog with RA/Dec and phot_g_mean_mag.
+    %            If empty, the catalog is searched.
+    %          - Faint limit of phot_g_mean_mag.
+    %          - Name of the catsHTM catalog to search.
+    % Output : - Two column matrix of [X,Y], or [] if there is no WCS.
+    % Author : Dana Kovaleva (Dec 2026)
+
+    XY = [];
+    if imProc.astrometry.isSuccessWCS(AI)
+        [SizeY, SizeX] = size(AI.Image);
+        if isemptyCatalog(RefCat)
+            % no catalog, e.g., the astrometry of some epochs failed
+            [CRA, CDec] = AI.WCS.xy2sky([SizeX.*0.5; 1; SizeX], [SizeY.*0.5; 1; SizeY], 'OutUnits','rad');
+            Radius      = max(celestial.coo.sphere_dist_fast(CRA(1), CDec(1), CRA(2:3), CDec(2:3)));
+            RefCat      = catsHTM.cone_search(CatName, CRA(1), CDec(1), 1.05.*Radius, 'RadiusUnits','rad', 'OutType','AstroCatalog');
+        end
+        [RA, Dec] = getLonLat(RefCat, 'deg');
+        [X, Y]    = AI.WCS.sky2xy(RA, Dec, 'InUnits','deg');
+        Flag      = X>=1 & X<=SizeX & Y>=1 & Y<=SizeY & RefCat.getCol('phot_g_mean_mag')<MaxMag;
+        XY        = [X(Flag), Y(Flag)];
+    end
 end
