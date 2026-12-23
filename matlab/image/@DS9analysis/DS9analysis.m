@@ -605,7 +605,7 @@ classdef DS9analysis < handle
             CooCenter = imProc.astrometry.getCooCenter(Obj.Images(FrameInd), 'OutCooUnits','deg');
             JD        = Obj.Images(FrameInd).julday;
 
-            [Result] = searchMinorPlanetsNearPosition(OrbEl, JD, CooCenter(1), CooCenter(2), CooCenter(3), 'INPOP',Args.INPOP, 'CooUnits','deg', 'SearchRadiusUnits','deg', 'MagLimit',Args.MagLimit);
+            [Result] = searchMinorPlanetsNearPosition(OrbEl, JD, CooCenter(1), CooCenter(2), CooCenter(3), 'TimeScale','UTC', 'INPOP',Args.INPOP, 'CooUnits','deg', 'SearchRadiusUnits','deg', 'MagLimit',Args.MagLimit);
 
             if ~isemptyCatalog(Result)
                 DesigCell = Result.Catalog.Desig;

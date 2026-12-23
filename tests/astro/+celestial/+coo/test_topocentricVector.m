@@ -1,5 +1,6 @@
 % AstroPack Unit-Test
-% Target Functions: celestial/coo/topocentricVector.m, celestial/time/barycentricJD.m
+% Target Functions: celestial/coo/topocentricVector.m, celestial/time/barycentricJD.m,
+%                   celestial/SolarSys/earthObserverPos.m, celestial/ephem/ephemKepler.m
 %
 % Brief Description:
 % Compares the position and velocity of an observer relative to the Earth
@@ -86,14 +87,54 @@ function testEarlyDates(testCase)
     verifyEqual(testCase, VelTopo - VelGeo, Expected, 'AbsTol',0.05);
 end
 
+function testEarthObserverPos(testCase)
+    % the observer relative to the Earth center, for TDB input
+    Ref   = refData;
+    IP    = populatedINPOP;
+    AU    = IP.Constant.AU.*1000;   % [m]
+    Frame = {'eq',2; 'ec',3};       % row in Ref.Frames
+    for I=1:1:numel(Ref)
+        TDB = Ref(I).JD + celestial.time.ttOffsets(Ref(I).JD)./86400;
+        for K=1:1:size(Frame,1)
+            Arg = {'RefFrame',Frame{K,1}, 'INPOP',IP};
+            [PosTopo, VelTopo] = celestial.SolarSys.earthObserverPos(TDB, Arg{:}, 'GeoPos',Ref(I).GeoPos);
+            [PosGeo, VelGeo]   = celestial.SolarSys.earthObserverPos(TDB, Arg{:});
+            Pos = Ref(I).Frames{Frame{K,2},3}(:);
+            Vel = Ref(I).Frames{Frame{K,2},4}(:);
+            verifyLessThan(testCase, norm((PosTopo - PosGeo).*AU - Pos), 5, Frame{K,1});                % [m]
+            verifyLessThan(testCase, norm((VelTopo - VelGeo).*AU./86400 - Vel), 1e-3, Frame{K,1});      % [m/s]
+        end
+    end
+end
+
+function testKeplerObserver(testCase)
+    % ephemKepler must use the observer position: the topocentric direction
+    % is the geocentric one shifted by the vector of the observer
+    Ref   = refData;
+    IP    = populatedINPOP;
+    AU    = IP.Constant.AU.*1000;   % [m]
+    OrbEl = celestial.OrbitalEl.loadSolarSystem('num', [1; 433; 9804]);
+    TDB   = Ref(1).JD + celestial.time.ttOffsets(Ref(1).JD)./86400;
+    Arg   = {'INPOP',IP, 'OutUnitsDeg',false};
+    Topo  = celestial.ephem.ephemKepler(OrbEl, TDB, Arg{:}, 'GeoPos',Ref(1).GeoPos);
+    Geo   = celestial.ephem.ephemKepler(OrbEl, TDB, Arg{:});
+    Cat   = Geo.Catalog;
+    Dir   = [cos(Cat.Dec).*cos(Cat.RA), cos(Cat.Dec).*sin(Cat.RA), sin(Cat.Dec)];
+    Vec   = Dir.*Cat.Delta - Ref(1).Frames{2,3}./AU;
+    Vec   = Vec./sqrt(sum(Vec.^2, 2));
+    Cat   = Topo.Catalog;
+    Dir   = [cos(Cat.Dec).*cos(Cat.RA), cos(Cat.Dec).*sin(Cat.RA), sin(Cat.Dec)];
+    verifyLessThan(testCase, max(sqrt(sum((Dir - Vec).^2, 2))).*180./pi.*3600, 0.01);    % [arcsec]
+end
+
 %--------------------------------------------------------------------------
 % Helper Functions
 %--------------------------------------------------------------------------
 
 function IP = populatedINPOP
     IP = celestial.INPOP;
-    IP.populateTables('Ear', 'FileData','pos');
-    IP.populateTables('Ear', 'FileData','vel');
+    IP.populateTables({'Ear','Sun'}, 'FileData','pos');
+    IP.populateTables({'Ear','Sun'}, 'FileData','vel');
     IP.populateTables('TT');
 end
 

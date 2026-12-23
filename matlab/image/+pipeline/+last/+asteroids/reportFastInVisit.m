@@ -121,7 +121,7 @@ function OutTable=reportFastInVisit(Args)
     
         Telescope((IunV-1).*Nt+1:(IunV-1).*Nt+Nt) = T.projname(IndUnV(1));
 
-        [Result] = searchMinorPlanetsNearPosition(OrbEl,FitGC.ModelTime(1) + FitGC.RefT, FitGC.ModelLon0(1), FitGC.ModelLat0(1), 3, 'INPOP',IN, 'ConeSearch',true);                    
+        [Result] = searchMinorPlanetsNearPosition(OrbEl,FitGC.ModelTime(1) + FitGC.RefT, FitGC.ModelLon0(1), FitGC.ModelLat0(1), 3, 'TimeScale','UTC', 'INPOP',IN, 'ConeSearch',true);
         if Result.sizeCatalog==1
             Desig((IunV-1).*Nt+1:(IunV-1).*Nt+Nt) = Result.Catalog.Desig;
         end

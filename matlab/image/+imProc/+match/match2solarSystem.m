@@ -21,6 +21,8 @@ function [SourcesWhichAreMP, AstCat, Obj] = match2solarSystem(Obj, Args)
     %                   will attempt to read the JD from the image header,
     %                   or AstroCatalog JD property.
     %                   Default is [].
+    %            'TimeScale' - Time scale of the JD: 'UTC' | 'TDB'.
+    %                   Default is 'UTC' (the JD of images is in UTC).
     %            'OrbEl' - An OrbitalEl class with the orbital elements of
     %                   all the minor planets to match against the sources.
     %                   If empty, (and 'AstCat' is empty) then will load the JPL orbital elements
@@ -151,11 +153,12 @@ function [SourcesWhichAreMP, AstCat, Obj] = match2solarSystem(Obj, Args)
     %           AC.JD = JD;
     %           % search using OrbitalEl object
     %           AC1 = AC.copy;
-    %           [OnlyMP, AstCat, AC1] = imProc.match.match2solarSystem(AC1, 'JD',JD, 'GeoPos',[], 'OrbEl',OrbEl, 'SearchRadius',1, 'INPOP',IN);
+    %           [OnlyMP, AstCat, AC1] = imProc.match.match2solarSystem(AC1, 'JD',JD, 'TimeScale','TDB', 'GeoPos',[], 'OrbEl',OrbEl, 'SearchRadius',1, 'INPOP',IN);
     
     arguments
         Obj                                              % AstroCatalog | AstroImage
         Args.JD                            = [];         % [] - take from header
+        Args.TimeScale                     = 'UTC';      % 'UTC' | 'TDB'
         Args.OrbEl                         = [];
         Args.AstCat                        = [];   % catalog of asteroids
         Args.INPOP                         = [];
@@ -262,6 +265,7 @@ function [SourcesWhichAreMP, AstCat, Obj] = match2solarSystem(Obj, Args)
             
                 % Generate catalog of asteroids around search coordinates
                 [AstCat] = searchMinorPlanetsNearPosition(Args.OrbEl, Cat.JD, CatCoo(1), CatCoo(2), CatCoo(3),...
+                                                                             'TimeScale',Args.TimeScale,...
                                                                              'INPOP',Args.INPOP,...
                                                                              'CooUnits','rad',...
                                                                              'SearchRadiusUnits','rad',...

@@ -116,7 +116,7 @@ function Result = unitTest
     % search using OrbitalEl object
     AC1 = AC.copy;
     tic;
-    [OnlyMP, AstCat, AC1] = imProc.match.match2solarSystem(AC1, 'JD',JD, 'GeoPos',[], 'OrbEl',OrbEl, 'SearchRadius',1, 'INPOP',IN);
+    [OnlyMP, AstCat, AC1] = imProc.match.match2solarSystem(AC1, 'JD',JD, 'TimeScale','TDB', 'GeoPos',[], 'OrbEl',OrbEl, 'SearchRadius',1, 'INPOP',IN);
     toc
     
     % search using AstroCatalog containing known asteroids (in AstCat)

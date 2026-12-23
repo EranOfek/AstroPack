@@ -232,7 +232,7 @@ function [Cand] = analyzedMerged(Args)
 
     
                             % asteroids
-                            [AstTable] = searchMinorPlanetsNearPosition(OrbEl, MeanJD, RA, Dec, 10, 'INPOP',INPOP, 'ConeSearch',true);
+                            [AstTable] = searchMinorPlanetsNearPosition(OrbEl, MeanJD, RA, Dec, 10, 'TimeScale','UTC', 'INPOP',INPOP, 'ConeSearch',true);
                             if AstTable.sizeCatalog>0 || any([StdRA.*3600, StdDec.*3600]>0.1)
                                 fprintf('Asteroid found or astrometric jitter\n');
                                 %AstTable.Table

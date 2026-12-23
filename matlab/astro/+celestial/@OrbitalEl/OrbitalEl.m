@@ -1787,7 +1787,9 @@ classdef OrbitalEl < Base
             %                   in the first iteration.
             %                   Default is true.
             %            
-            %            'TimeScale' - Time scale of JD. 
+            %            'TimeScale' - Time scale of JD. Use 'UTC' for the JD of
+            %                   images: it is converted to TDB, and the JD
+            %                   column of the output is in TDB.
             %                   Default is 'TDB'.
             %            'ObserverEphem' - A matrix contain observer position [au] and velocities [au/d] in
             %                   Heliocentric equatorial coordinates for each epoch. The columns are [x,y,z,vx,vy,vz]. 
@@ -1877,6 +1879,16 @@ classdef OrbitalEl < Base
                 Args.INPOP.populateAll;
             end
             
+            if strcmpi(Args.TimeScale, 'UTC')
+                % UTC to TDB (TDB-TT<2 ms)
+                [~, TTmUTC] = celestial.time.ttOffsets(JD);
+                if any(isnan(TTmUTC))
+                    error('TT - UTC is not available for this JD (before 1992)');
+                end
+                JD             = JD + TTmUTC./86400;
+                Args.TimeScale = 'TDB';
+            end
+
             if isinf(Args.MagLimit)
                 IncludeMag = false;
             else

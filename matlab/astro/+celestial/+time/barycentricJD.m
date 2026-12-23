@@ -100,7 +100,7 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
 
     if ~isempty(Args.GeoPos) && ~strcmp(Args.InTimeScale,'UTC')
         % TT/TDB to UT1 (TT-TDB is negligible here)
-        JD_UT1 = JDin - ttMinusUT1(JDin)./SECOND_DAY;
+        JD_UT1 = JDin - celestial.time.ttOffsets(JDin)./SECOND_DAY;
     end
     
     ConvFactor = convert.angular(Args.CooUnits, 'rad');
@@ -143,17 +143,4 @@ function [BJD, BVel] = barycentricJD(JD, RA, Dec, Args)
         BVel = convert.velocity('cm/s',Args.VelOutUnits, BVel);
     end
     
-end
-
-function TTmUT1 = ttMinusUT1(JD)
-    % TT-UT1 [s] for a column vector of JD
-    % The table used by tt_utc has no valid UT1-TAI for the early dates, so
-    % before 1961 use the polynomials of delta_t.
-    JD_1961      = 2437300.5;
-    [~, TTmUT1]  = celestial.time.tt_utc(JD);
-    TTmUT1       = TTmUT1(:);
-    Early        = JD<JD_1961;
-    if any(Early)
-        TTmUT1(Early) = celestial.time.delta_t(JD(Early));
-    end
 end

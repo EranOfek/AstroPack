@@ -723,7 +723,7 @@ classdef MatchedSources < Component
     
                                 OrbEl= celestial.OrbitalEl.loadSolarSystem('merge');
                                 IN = celestial.INPOP; IN.populateAll;
-                                [MP] = searchMinorPlanetsNearPosition(OrbEl, MeanJD, RA, Dec, 10, 'CooUnits','deg', 'INPOP',IN);
+                                [MP] = searchMinorPlanetsNearPosition(OrbEl, MeanJD, RA, Dec, 10, 'TimeScale','UTC', 'CooUnits','deg', 'INPOP',IN);
     
                                 RAD = 180./pi;
                                 AC  = catsHTM.cone_search('GAIADR3',RA./RAD, Dec./RAD, 3, 'OutType','AstroCatalog');
