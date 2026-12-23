@@ -168,7 +168,18 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   fraction is unaffected.
     %                   See imProc.cat.getAstrometricCatalog (def. 0.5)
     %         'PSFMethod'            - how imProc.stack.stitchCrops propagates the PSF of the crops
-    %                   to the stitched image: 'none', 'central' or 'wmean' (def. 'wmean')
+    %                   to the stitched image: 'none', 'central', 'wmean' or 'wmeanclip': as 'wmean', but
+    %                   without the crops with a too wide PSF, which leave squares around the stars of a
+    %                   proper coadd (issue #1514). (def. 'wmeanclip')
+    %         'PSFMaxEdgeRatio'      - for 'wmeanclip': a crop is left out if the fraction of its PSF light at
+    %                   the edge of the stamp is above this number times the smallest one of the crops,
+    %                   see imProc.stack.stitchCrops. Below 3 also the crops in an
+    %                   out-of-focus corner are left out, whose wide PSF is real. (def. 3)
+    %         'PsfRefStars'          - build the PSF of the reference itself only from sources at the positions
+    %                   of Gaia stars, so that false sources in the halo of a very bright star are not
+    %                   used, see pipeline.generic.procCoadd (issue #1514). Acts only for a 'StackMethod'
+    %                   whose PSF is built from the stars of the coadd (e.g., 'wrobust'); a proper coadd
+    %                   gets its PSF from those of the epochs, see 'PSFMethod'. (def. true)
     %         'PhotZPMethod'         - how imProc.stack.stitchCrops finds the zero point of an epoch, by which
     %                   the epochs are brought to a common flux scale before stacking:
     %                   'header'        - the mean over the crops of the first of 'KeyZP' found in their
@@ -325,7 +336,9 @@ function [Result,Info] = buildRefImages(RefID, Args)
 
         Args.PhotZPMethod            = 'header';  % 'header'|'photometricZP' (issue #1121)
         Args.KeyZP                   = {'PT_ZP','PH_ZP'};
-        Args.PSFMethod               = 'wmean';  % 'none'|'central'|'wmean'
+        Args.PSFMethod               = 'wmeanclip';  % 'none'|'central'|'wmean'|'wmeanclip' (issue #1514)
+        Args.PSFMaxEdgeRatio         = 3;            % 'wmeanclip' only
+        Args.PsfRefStars logical     = true;         % PSF of the reference only from sources at Gaia positions (issue #1514)
     end
     % 
     RAD = 180/pi;
@@ -783,6 +796,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                                 'PhotZPMethod',Args.PhotZPMethod,...
                                 'KeyZP',Args.KeyZP,...
                                 'PSFMethod',Args.PSFMethod,...
+                                'PSFMaxEdgeRatio',Args.PSFMaxEdgeRatio,...
                                 'BitDict',BitDict);
 
                             % Do not coadd a group whose astrometry failed: its WCS
@@ -926,6 +940,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                                             'multiIterExtractorArgs',Args.multiIterExtractorArgs,...
                                             'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
                                             'FlagCR',Args.FlagCR,...
+                                            'PsfRefStars',Args.PsfRefStars,...
                                             'SubBack',Args.SubBack,...
                                             'SetBackTo0',false,...
                                             'ReMeasureBack',true,...                                    
