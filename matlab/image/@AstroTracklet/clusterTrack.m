@@ -1,4 +1,4 @@
-function [StreakCluster,C] = clusterTrack(A,Args)
+function [StreakCluster,C,indices] = clusterTrack(A,Args)
 % cluster together a set of streaklets, reconstructing a set of streaks
 %
 % Input:
@@ -25,6 +25,7 @@ arguments
     Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
     Args.TimeJitter (1,1) double = 50/86400000; % days; timestamp tolerance
     Args.DirectedGraph (1,1) logical = false; % nonsymmetric adjacency
+    % Args.MinConnectivity = 1;
 end
 
 N=numel(A);
@@ -44,6 +45,14 @@ for i=1:N
      end
 end
 
+% remove from C connections between nodes with few connections. Not really
+%  viable
+% f=sum(C,2)<Args.MinConnectivity;
+% for i=find(f)
+%     C(i,:)=false;
+%     C(:,i)=false;
+% end
+
 % build clusters from all streaklets which are compatible or reverse
 %  compatible
 if Args.DirectedGraph
@@ -51,11 +60,14 @@ if Args.DirectedGraph
 else
     G=graph(C | C');
 end
+
 componentId = conncomp(G);
 ids = unique(componentId);
 Nclusters=numel(ids);
 StreakCluster=AstroTrack.empty(0,Nclusters);
+indices=cell(1,Nclusters);
 for k=1:Nclusters
+    indices{k}=find(componentId == ids(k));
     % (AstroTrack's creator called this way also populates various properties)
-    StreakCluster(k) = AstroTrack(A(componentId == ids(k)));
+    StreakCluster(k) = AstroTrack(A(indices{k}));
 end

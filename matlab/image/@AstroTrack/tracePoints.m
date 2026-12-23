@@ -13,20 +13,33 @@ function trace = tracePoints(StreakCluster)
                 npoints(k)=numel(find(A.Acceptable(A.ExtentIndices(1):A.ExtentIndices(2))));
             end
         end
-        M=[0,cumsum(npoints(1:N-1))];
+        M=[0,cumsum(npoints)];
         trace(j).RA=nan(1,M(end));
         trace(j).Dec=nan(1,M(end));
         trace(j).Flux=nan(1,M(end));
         trace(j).Tbounds=nan(2,M(end));
+        trace(j).alongTrack=nan(1,M(end));
+        trace(j).crossTrack=nan(1,M(end));
         for k=1:N
             A=StreakCluster(j).Streaklets(k);
-            ipoints=M(k)+(1:npoints(k));
-            apoints=A.ExtentIndices(1)-1 +...
-                  find(A.Acceptable(A.ExtentIndices(1):A.ExtentIndices(2)));
-            trace(j).RA(ipoints)=A.RA(apoints);
-            trace(j).Dec(ipoints)=A.Dec(apoints);
-            trace(j).Flux(ipoints)=A.SliceFlux(apoints);
-            trace(j).Tbounds(:,ipoints)=A.Tbounds(:,apoints);
+            if ~isempty(A.ExtentIndices) && ~isempty(A.RA)
+                ipoints=M(k)+(1:npoints(k));
+                apoints=A.ExtentIndices(1)-1 +...
+                    find(A.Acceptable(A.ExtentIndices(1):A.ExtentIndices(2)));
+                trace(j).RA(ipoints)=A.RA(apoints);
+                trace(j).Dec(ipoints)=A.Dec(apoints);
+                trace(j).Flux(ipoints)=A.SliceFlux(apoints);
+                if ~isempty(A.Tbounds)
+                    trace(j).Tbounds(:,ipoints)=A.Tbounds(:,apoints);
+                else
+                    trace(j).Tbounds(1,ipoints)=A.JD(1);
+                    trace(j).Tbounds(2,ipoints)=A.JD(2);
+                end
+            end
+        end
+        if numel(find(~isnan(trace(j).RA)))>1
+            [~,trace(j).crossTrack,~,~,trace(j).alongTrack]=...
+                       imUtil.streaks.fitGreatCircle(trace(j).RA,trace(j).Dec);
         end
     end
 
