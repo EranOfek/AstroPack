@@ -58,7 +58,7 @@ function [G, Gdot] = topocentricVector(JD_UT1, GeoPos, Args)
 
         [~,GeocCart] = celestial.earth.geod2geoc(GeoPos, Args.RefEllipsoid);
         if ~isempty(Args.Xp) && ~isempty(Args.Yp)
-            RotXY = tools.math.geometry.rotm(Args.Yp,1)*tools.math.geometry.rotm(Args.Xp,2);
+            RotXY = tools.math.geometry.rotm(-Args.Yp,1)*tools.math.geometry.rotm(-Args.Xp,2);
         else
             RotXY = diag(ones(1,3));
         end

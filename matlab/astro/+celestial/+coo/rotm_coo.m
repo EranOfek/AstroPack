@@ -94,7 +94,7 @@ switch Type
      case {'pd'}
         % calculate nutation matrix
         [~, NutMat]=celestial.convert.nutation(EquinoxJD);
-        RotM = [NutMat']*[RotM'];
+        RotM = [RotM']*[NutMat'];   % the inverse of 'Pd'
      case {'Pd'}
         % calculate nutation matrix
         [~, NutMat]=celestial.convert.nutation(EquinoxJD);

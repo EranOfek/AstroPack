@@ -127,6 +127,26 @@ function testKeplerObserver(testCase)
     verifyLessThan(testCase, max(sqrt(sum((Dir - Vec).^2, 2))).*180./pi.*3600, 0.01);    % [arcsec]
 end
 
+function testPolarMotion(testCase)
+    % Xp = 0.2 arcsec, Yp = 0.4 arcsec, 'Equinox'='date'
+    ARCSEC = pi./(180.*3600);
+    Ref = refData;
+    Pos = [-1861104.35; -5202825.76; 3175666.52];   % [m]
+    G   = celestial.coo.topocentricVector(Ref(1).JD, Ref(1).GeoPos, 'Xp',0.2.*ARCSEC, 'Yp',0.4.*ARCSEC);
+    verifyLessThan(testCase, norm(G - Pos), 5);
+end
+
+function testPrecessionNutationMatrix(testCase)
+    % rotm_coo: 'pd' is the inverse of 'Pd', and agrees with SOFA to 0.02 arcsec
+    JD  = 2461397.75;
+    Mat = [0.999978050722, 0.006076697641, 0.002640420355;
+           -0.006076782831, 0.999981535891, 0.000024242248;
+           -0.002640224289, -0.000040286977, 0.999996513790];
+    MatPd = celestial.coo.rotm_coo('pd', JD);
+    verifyEqual(testCase, MatPd*celestial.coo.rotm_coo('Pd', JD), eye(3), 'AbsTol',1e-12);
+    verifyLessThan(testCase, norm(MatPd - Mat).*180./pi.*3600, 0.02);
+end
+
 %--------------------------------------------------------------------------
 % Helper Functions
 %--------------------------------------------------------------------------

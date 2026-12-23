@@ -17,6 +17,10 @@
 % - Testing against known input/output pairs for validation.
 % - Special cases for the Vernal Equinox with RA = 180° and RA = 90°.
 %
+% The expected BJD and BVel were calculated with the IAU SOFA library (pyerfa:
+% epv00, gd2gc, gst06a, pn06a). GeoPos = [0, 0, 0] is a point on the equator,
+% not the Earth center (issue #1577).
+%
 % Created: 11-Oct-2024
 % Author: Noam Segev
 %--------------------------------------------------------------------------
@@ -84,9 +88,9 @@ function testVelocityUnitsAuPerDay(testCase)
     % Call the function with velocity in AU/day
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'VelOutUnits', 'au/day');
     
-    % Validate that the velocity is in AU/day and positive
+    % Validate that the velocity is in AU/day
     verifyGreaterThan(testCase, BJD, JD);
-    verifyGreaterThan(testCase, BVel, 0); % BVel should be non-zero
+    verifyEqual(testCase, BVel, -0.0074022855, 'AbsTol', 1e-7); % [au/day]
 end
 
 function testINPOPObject(testCase)
@@ -104,8 +108,8 @@ function testINPOPObject(testCase)
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'INPOP', INPOP);
     
     % Validate the output BJD and BVel
-    verifyGreaterThan(testCase, BJD, JD);
-    verifyGreaterThan(testCase, BVel, 0); % BVel should be non-zero
+    verifyEqual(testCase, BJD, 2451545.003877939, 'AbsTol', 1e-6);
+    verifyEqual(testCase, BVel, -1281673.8, 'AbsTol', 5); % [cm/s]
 end
 
 function testKnownValues(testCase)
@@ -115,39 +119,39 @@ function testKnownValues(testCase)
     JD = 2451545.0; % JD for January 1, 2000, 12:00 TT
     RA = 3.14159; % Example RA in radians (180 degrees)
     Dec = 0.785398; % Example Dec in radians (45 degrees)
-    GeoPos = [0, 0, 0]; % Geocentric position
+    GeoPos = [0, 0, 0]; % On the equator (long = 0, lat = 0, height = 0)
 
     % Expected output based on reference data (values from known BJD calculators)
-    expectedBJD = 2451545.00074287; % Approximate BJD for this example
-    expectedBVel = 29.783 * 1e5; % Approximate velocity in cm/s (Earth orbital speed)
+    expectedBJD = 2451545.002320012;
+    expectedBVel = 1919551.0; % [cm/s]
 
     % Call the function with known inputs
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'GeoPos', GeoPos);
 
     % Validate BJD and BVel against known values
     verifyEqual(testCase, BJD, expectedBJD, 'AbsTol', 1e-6); % Use absolute tolerance for float comparison
-    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 1e-2); % Small tolerance for velocity comparison
+    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 5); % [cm/s]
 end
 
 function testDifferentDates(testCase)
     % Test case for different known JD dates and expected results
 
     % Known input: JD for a later date, RA and Dec
-    JD = 2455197.5; % Example JD (November 10, 2009)
+    JD = 2455197.5; % Example JD (January 1, 2010)
     RA = 2.530301028; % RA in radians (145 degrees)
     Dec = 0.116529616; % Dec in radians (6.67 degrees)
-    GeoPos = [0, 0, 0]; % Geocentric position
+    GeoPos = [0, 0, 0]; % On the equator (long = 0, lat = 0, height = 0)
 
     % Expected output based on reference calculators
-    expectedBJD = 2455197.50069444; % Expected BJD
-    expectedBVel = -15.34 * 1e5; % Expected velocity in cm/s
+    expectedBJD = 2455197.504034825; % Expected BJD
+    expectedBVel = 2144755.9; % Expected velocity in cm/s
 
     % Call the function with known inputs
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'GeoPos', GeoPos);
 
     % Validate BJD and BVel against known values
     verifyEqual(testCase, BJD, expectedBJD, 'AbsTol', 1e-6);
-    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 1e-2);
+    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 5); % [cm/s]
 end
 
 
@@ -159,19 +163,18 @@ function testVernalEquinoxRA180(testCase)
     RA = pi;  % 180 degrees in radians
     Dec = 0;  % Declination at the equator
     
-    % Geocentric position assumed
-    GeoPos = [0, 0, 0];  % Geocentric position (long = 0, lat = 0, height = 0)
+    GeoPos = [0, 0, 0];  % On the equator (long = 0, lat = 0, height = 0)
     
     % Expected values based on known BJD/velocity for this configuration
-    expectedBJD = 2451545.00069444;  % Approximate BJD for RA = 180°
-    expectedBVel = -29.783 * 1e5;  % Approximate velocity in cm/s (negative for opposite direction)
+    expectedBJD = 2451545.001064220;
+    expectedBVel = 2932718.8;  % [cm/s]
     
     % Call the function with these parameters
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'GeoPos', GeoPos);
     
     % Validate the BJD and BVel against known values
     verifyEqual(testCase, BJD, expectedBJD, 'AbsTol', 1e-6);
-    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 1e-2);  % Small tolerance for velocity
+    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 5); % [cm/s]
 end
 
 function testVernalEquinoxRA90(testCase)
@@ -182,19 +185,18 @@ function testVernalEquinoxRA90(testCase)
     RA = pi/2;  % 90 degrees in radians
     Dec = 0;    % Declination at the equator
     
-    % Geocentric position assumed
-    GeoPos = [0, 0, 0];  % Geocentric position (long = 0, lat = 0, height = 0)
+    GeoPos = [0, 0, 0];  % On the equator (long = 0, lat = 0, height = 0)
     
     % Expected values based on known BJD/velocity for this configuration
-    expectedBJD = 2451545.00044444;  % Approximate BJD for RA = 90°
-    expectedBVel = 29.783 * 1e5;  % Approximate velocity in cm/s (positive for perpendicular motion)
+    expectedBJD = 2451545.005109829;
+    expectedBVel = -494744.0;  % [cm/s]
     
     % Call the function with these parameters
     [BJD, BVel] = celestial.time.barycentricJD(JD, RA, Dec, 'GeoPos', GeoPos);
     
     % Validate the BJD and BVel against known values
     verifyEqual(testCase, BJD, expectedBJD, 'AbsTol', 1e-6);
-    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 1e-2);  % Small tolerance for velocity
+    verifyEqual(testCase, BVel, expectedBVel, 'AbsTol', 5); % [cm/s]
 end
 
 %--------------------------------------------------------------------------
