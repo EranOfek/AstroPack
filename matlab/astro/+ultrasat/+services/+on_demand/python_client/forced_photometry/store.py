@@ -3,7 +3,7 @@
 # Filename    : +on_demand/python_client/forced_photometry/store.py
 # Author      : Chen Tishler <chen@tishler.dev>
 # Created     : 2026-12-22
-# Modified    : 2026-12-22
+# Modified    : 2026-12-23
 # Description : All ClickHouse access of forced photometry.
 #
 # Usage       : store = ForcedPhotStore.from_env(); store.ensure_tables()
@@ -135,6 +135,24 @@ class ForcedPhotStore:
             parameters={"id": request_id},
         ).result_rows
         return int(rows[0][0]) > 0
+
+    def get_request(self, request_id: str) -> dict[str, Any] | None:
+        """The stored request row of this id (what a repeated call needs), or None."""
+        rows = self.client.query(
+            "SELECT params_hash, toString(source_request_id), status, message, result_rows "
+            f"FROM {self._requests} WHERE request_id = {{id:UUID}} LIMIT 1",
+            parameters={"id": request_id},
+        ).result_rows
+        if not rows:
+            return None
+        params_hash, source, status, message, count = rows[0]
+        # params_hash may come back as bytes when the column is a FixedString
+        if isinstance(params_hash, bytes):
+            params_hash = params_hash.decode("ascii")
+        return {
+            "params_hash": params_hash, "source_request_id": source,
+            "status": str(status), "message": message, "result_rows": int(count),
+        }
 
     def read_results(self, source_request_id: str) -> list[dict[str, Any]]:
         """Result rows of a computed request, one per row_index."""

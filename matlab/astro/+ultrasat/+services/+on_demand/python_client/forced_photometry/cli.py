@@ -4,13 +4,13 @@
 # Filename    : +on_demand/python_client/forced_photometry/cli.py
 # Author      : Chen Tishler <chen@tishler.dev>
 # Created     : 2026-12-22
-# Modified    : 2026-12-22
+# Modified    : 2026-12-23
 # Description : Command line: create tables, run one request, sync workdirs.
 #
 # Usage       : from the python_client folder:
 #               python -m forced_photometry.cli init-tables
 #               python -m forced_photometry.cli run --ra 10 --dec 20
-#                   --jd-start 2460000.5 --jd-end 2460003.5
+#                   --jd-start 2460000.5 --jd-end 2460003.5 [--request-id UUID]
 #               python -m forced_photometry.cli sync
 # Notes       : Needs CH_PASSWORD, and ON_DEMAND_PATH for run and sync.
 # ***************************************************************************
@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="run one request and wait")
     for name in ("--ra", "--dec", "--jd-start", "--jd-end"):
         run.add_argument(name, type=float, required=True)
+    run.add_argument("--request-id", help="caller's UUID; generated when omitted")
     run.add_argument("--requester", default="cli")
     run.add_argument("--force", action="store_true", help="do not reuse stored results")
     run.add_argument("--timeout", type=float, default=600.0)
@@ -57,7 +58,11 @@ def main(argv: list[str] | None = None) -> int:
 
     params = ForcedPhotParams(args.ra, args.dec, args.jd_start, args.jd_end)
     out = service.run(
-        params, requester=args.requester, force_recompute=args.force, timeout_sec=args.timeout
+        params,
+        request_id=args.request_id,
+        requester=args.requester,
+        force_recompute=args.force,
+        timeout_sec=args.timeout,
     )
     print(
         f"request_id={out.request_id} status={out.status} reused={out.reused} "

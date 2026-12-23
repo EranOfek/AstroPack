@@ -3,11 +3,11 @@
 # Filename    : +on_demand/python_client/forced_photometry/service.py
 # Author      : Chen Tishler <chen@tishler.dev>
 # Created     : 2026-12-22
-# Modified    : 2026-12-22
+# Modified    : 2026-12-23
 # Description : Return a stored result, or submit to MATLAB and store it.
 #
 # Usage       : service = ForcedPhotService(OnDemandClient(), store)
-#               outcome = service.run(ForcedPhotParams(...))
+#               outcome = service.run(ForcedPhotParams(...), request_id=portal_uuid)
 # Notes       : A ClickHouse problem never fails a request: it is calculated
 #               and stored later by sync (docs/DATABASE.md section 8).
 # ***************************************************************************
@@ -58,12 +58,27 @@ class ForcedPhotService:
         self,
         params: ForcedPhotParams,
         *,
+        request_id: str | None = None,
         requester: str = "",
         force_recompute: bool = False,
         timeout_sec: float = 600.0,
     ) -> ForcedPhotOutcome:
-        """Handle one request and wait for it."""
-        request_id = str(uuid.uuid4())
+        """
+        Handle one request and wait for it.
+
+        request_id is the caller's UUID (the portal's); one is generated when
+        omitted. Calling again with the same id and parameters never submits a
+        second job: it returns what is stored, or waits for the job already sent.
+        Raises ValueError for a bad UUID or an id used with other parameters.
+        """
+        if request_id is None:
+            request_id = str(uuid.uuid4())
+        else:
+            # Canonical form, so one id always names one folder and one row
+            request_id = str(uuid.UUID(str(request_id)))
+            outcome = self._resume(request_id, params, timeout_sec)
+            if outcome is not None:
+                return outcome
         if not force_recompute:
             outcome = self._try_reuse(request_id, params, requester)
             if outcome is not None:
@@ -80,6 +95,43 @@ class ForcedPhotService:
             # Still queued or running: sync stores it when it finishes
             return ForcedPhotOutcome(request_id, "timeout", done.message)
         return self.store_workdir(handle.work_folder)
+
+    def _resume(
+        self, request_id: str, params: ForcedPhotParams, timeout_sec: float
+    ) -> ForcedPhotOutcome | None:
+        """Outcome of an id that was already sent, or None when the id is new."""
+        try:
+            record = self.store.get_request(request_id)
+        except Exception as exc:  # database down: the work folder can still answer
+            log.warning("ClickHouse lookup failed: %s", exc)
+            record = None
+        if record is not None:
+            self._check_same(request_id, record["params_hash"], params)
+            source = record["source_request_id"]
+            rows = self.store.read_results(source)
+            if len(rows) != record["result_rows"]:
+                message = "stored result is incomplete; send a new request_id"
+                return ForcedPhotOutcome(request_id, "error", message)
+            return ForcedPhotOutcome(
+                request_id, record["status"], record["message"], True, source, True, rows
+            )
+
+        # Not stored yet: the job may be queued, running or waiting for sync
+        pattern = f"*/*/*/{request_id}/request.json"
+        found = sorted(self.client.work_root("forced_photometry").glob(pattern))
+        if not found:
+            return None
+        sent = ForcedPhotParams.from_work_request(read_json(found[-1]))
+        self._check_same(request_id, sent.params_hash(), params)
+        folder = found[-1].parent
+        self.client.poll_workdir(folder, timeout_sec=timeout_sec)
+        return self.store_workdir(folder)
+
+    @staticmethod
+    def _check_same(request_id: str, params_hash: str, params: ForcedPhotParams) -> None:
+        """A request_id belongs to one set of parameters."""
+        if params_hash != params.params_hash():
+            raise ValueError(f"request_id {request_id} was used with other parameters")
 
     def _try_reuse(
         self, request_id: str, params: ForcedPhotParams, requester: str

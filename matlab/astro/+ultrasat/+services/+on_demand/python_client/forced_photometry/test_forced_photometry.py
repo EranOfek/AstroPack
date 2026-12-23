@@ -4,7 +4,7 @@
 # Filename    : +on_demand/python_client/forced_photometry/test_forced_photometry.py
 # Author      : Chen Tishler <chen@tishler.dev>
 # Created     : 2026-12-22
-# Modified    : 2026-12-22
+# Modified    : 2026-12-23
 # Description : pytest: hash, submit-or-reuse logic (fake store and worker),
 #               and an optional test against a real ClickHouse server.
 #
@@ -60,6 +60,10 @@ class FakeStore:
     def has_request(self, request_id):
         self._check()
         return any(r["request_id"] == request_id for r in self.requests)
+
+    def get_request(self, request_id):
+        self._check()
+        return next((r for r in self.requests if r["request_id"] == request_id), None)
 
     def read_results(self, source_request_id):
         return list(self.results.get(source_request_id, []))
@@ -173,6 +177,35 @@ def test_database_down_then_sync(setup) -> None:
     assert len(store.requests) == 1 and len(calls) == 1
 
 
+def test_caller_request_id(setup) -> None:
+    service, store, calls = setup
+    portal_id = str(uuid.uuid4())
+    first = service.run(PARAMS, request_id=portal_id.upper(), timeout_sec=5)
+    assert (first.request_id, first.status, first.stored) == (portal_id, "ok", True)
+    # A repeat returns the stored result: no new job and no second row
+    again = service.run(PARAMS, request_id=portal_id, force_recompute=True, timeout_sec=5)
+    assert (again.status, again.reused, len(again.rows)) == ("ok", True, 1)
+    assert len(calls) == 1 and len(store.requests) == 1
+    with pytest.raises(ValueError):
+        service.run(ForcedPhotParams(11.0, 20.0, 1.0, 2.0), request_id=portal_id)
+    with pytest.raises(ValueError):
+        service.run(PARAMS, request_id="not-a-uuid")
+
+
+def test_repeat_while_database_down_uses_workdir(setup) -> None:
+    service, store, calls = setup
+    portal_id = str(uuid.uuid4())
+    store.down = True
+    service.run(PARAMS, request_id=portal_id, timeout_sec=5)
+    again = service.run(PARAMS, request_id=portal_id, timeout_sec=5)
+    assert (again.status, again.stored, len(again.rows)) == ("ok", False, 1)
+    with pytest.raises(ValueError):
+        service.run(ForcedPhotParams(11.0, 20.0, 1.0, 2.0), request_id=portal_id)
+    store.down = False
+    assert service.run(PARAMS, request_id=portal_id, timeout_sec=5).stored is True
+    assert len(calls) == 1 and len(store.requests) == 1
+
+
 @pytest.mark.skipif(os.getenv("FP_CH_TEST") != "1", reason="set FP_CH_TEST=1 to use ClickHouse")
 def test_real_clickhouse(setup) -> None:
     service, _, calls = setup
@@ -189,6 +222,9 @@ def test_real_clickhouse(setup) -> None:
         assert second.source_request_id == first.request_id
         assert second.rows[0]["image_file"] == "a.fits" and second.rows[0]["mag_psf"] == 25.0
         assert store.has_request(second.request_id) and len(calls) == 1
+        repeat = service.run(PARAMS, request_id=second.request_id, timeout_sec=5)
+        assert (repeat.source_request_id, len(repeat.rows)) == (first.request_id, 1)
+        assert repeat.status == "ok" and len(calls) == 1
     finally:
         for name in (store.requests_table, store.results_table):
             store.client.command(f"DROP TABLE IF EXISTS {store.database}.{name}")

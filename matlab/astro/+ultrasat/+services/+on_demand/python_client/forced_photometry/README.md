@@ -40,9 +40,16 @@ from on_demand_client import OnDemandClient
 from forced_photometry import ForcedPhotParams, ForcedPhotService, ForcedPhotStore
 
 service = ForcedPhotService(OnDemandClient(), ForcedPhotStore.from_env())
-out = service.run(ForcedPhotParams(10.0, 20.0, 2460000.5, 2460003.5), requester="me")
+params = ForcedPhotParams(10.0, 20.0, 2460000.5, 2460003.5)
+out = service.run(params, request_id=portal_uuid, requester="me")
 print(out.status, out.reused, out.rows)
 ```
+
+`request_id` is the portal's UUID (one is generated when omitted). Calling again with the
+same id and parameters never submits a second job: it returns the stored result, or waits
+for the job already sent. So after `timeout`, call again with the same id. The same id with
+other parameters, or a string that is not a UUID, raises `ValueError`. To retry a request
+that ended in `error`, use a new id.
 
 A stored result is reused only when the hash and the worker's `algo_version` match, the
 earlier request fully succeeded, and it was calculated at least 7 days after `jd_end`.

@@ -141,7 +141,9 @@ would enter the hash. It costs a round trip to a free worker before each lookup.
 
 ## 6. Flow
 
-1. Python validates the request and computes `params_hash`.
+1. Python validates the request and computes `params_hash`. The caller (the portal) sends
+   its own `request_id`, a UUID. An id that was already sent is not submitted again: Python
+   returns the stored result or waits for the job, and rejects other parameters.
 2. It looks for a `requests` row with the same `params_hash` and `algo_version`,
    `status = 'ok'`, `source_request_id = request_id` (a computed one), and `completed_at` at
    least the settling time after `jd_end`.
