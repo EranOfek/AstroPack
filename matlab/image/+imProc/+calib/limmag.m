@@ -30,6 +30,15 @@ function [AI, Result] = limmag(AI, Args)
     %            'LimSN' - S/N value at which to evaluate the limiting
     %                   magnitude.
     %                   Default is 5.
+    %            'KeySNFactor' - Header keyword with the ratio of the real to
+    %                   the assumed noise of a PSF flux (SNFACTOR, written by
+    %                   imProc.sources.multiIterExtractor). If given, the
+    %                   limiting magnitude is evaluated at LimSN times this
+    %                   ratio, i.e. at a real S/N of LimSN: in images with
+    %                   correlated noise (references) the S/N in the catalog
+    %                   is too high (issue #1578). If the keyword is not in
+    %                   the header, the ratio is 1.
+    %                   Default is '' (do not correct).
     %            'MinNsrc' - Minimum number of sources in the S/N window
     %                   required for the fit. If the number of sources is
     %                   smaller, then the limiting magnitude is set to NaN
@@ -68,6 +77,7 @@ function [AI, Result] = limmag(AI, Args)
         Args.MaxSN         = 50;
         Args.MinSN         = 4;
         Args.LimSN         = 5;
+        Args.KeySNFactor   = '';   % header keyword of the real / assumed noise, '' - do not correct (issue #1578)
         Args.MinNsrc       = 10;
 
         Args.KeyLimMag     = 'LIMMAG';
@@ -91,6 +101,15 @@ function [AI, Result] = limmag(AI, Args)
         Mag = Data(:,1);
         SN  = Data(:,2);
 
+        % the S/N of the catalog that corresponds to a real S/N of LimSN (issue #1578)
+        LimSN = Args.LimSN;
+        if ~isempty(Args.KeySNFactor)
+            SNFactor = AI(Iai).HeaderData.getVal(Args.KeySNFactor);
+            if isnumeric(SNFactor) && isscalar(SNFactor) && isfinite(SNFactor) && SNFactor>0
+                LimSN = LimSN.*SNFactor;
+            end
+        end
+
         Flag = isfinite(Mag) & isfinite(SN) & ...
                SN > Args.MinSN & SN < Args.MaxSN;
 
@@ -102,7 +121,7 @@ function [AI, Result] = limmag(AI, Args)
             LimMagErr = NaN;
         else
             [Par,S] = polyfit(log10(SN(Flag)), Mag(Flag), 1);
-            LimMag = polyval(Par, log10(Args.LimSN));
+            LimMag = polyval(Par, log10(LimSN));
             % RMS scatter of the sources around the fitted line:
             % sqrt(sum(Resid.^2)/dof), with dof = Nsrc-2.
             % (issue #1232).

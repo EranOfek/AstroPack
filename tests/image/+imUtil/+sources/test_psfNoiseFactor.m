@@ -51,6 +51,7 @@ function testExtractorLimit(testCase)
 
     % the limit is in the header, and the S/N of the sources is not changed
     Limit = On.HeaderData.getVal('SNLIMIT');
+    testCase.verifyEqual(On.HeaderData.getVal('SNFACTOR'), Limit./4, 'RelTol',1e-6);
     SNOff = Off.CatData.getCol('SN');
     testCase.verifyEqual(sort(On.CatData.getCol('SN')), sort(SNOff(SNOff>Limit)));
     testCase.verifyTrue(isnan(Off.HeaderData.getVal('SNLIMIT')));

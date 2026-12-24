@@ -203,7 +203,8 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %                   correlated noise (references) the assumed noise is
     %                   too low, and many noise peaks pass the limit (issue
     %                   #1578). The S/N in the catalog is not changed; the
-    %                   limit is written to the header (SNLIMIT).
+    %                   limit and the ratio are written to the header (SNLIMIT,
+    %                   SNFACTOR).
     %                   Default is false.
     %            'psfNoiseFactorArgs' - A cell array of additional arguments
     %                   to pass to imUtil.sources.psfNoiseFactor.
@@ -1727,9 +1728,10 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                 Result(Iobj).CatData.Catalog = Result(Iobj).CatData.Catalog(FlagSN,:);
             end
 
-            % record the limit, as it differs from image to image
+            % record the limit and the noise ratio, as they differ from image to image
             if ~isempty(Args.CleanSN) && Args.CleanSNRealNoise
                 Result(Iobj).HeaderData.replaceVal('SNLIMIT', Args.CleanSN.*SNFactor, 'Comment',{'Lowest S/N of the sources in the catalog'});
+                Result(Iobj).HeaderData.replaceVal('SNFACTOR', SNFactor, 'Comment',{'Real / assumed noise of a PSF flux'});
             end
 
             % add RA, Dec from the object's WCS if it is present

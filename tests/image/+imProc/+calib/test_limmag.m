@@ -77,6 +77,25 @@ function testHeaderKeywords(testCase)
         'LIMMAGER must be written independently of KeyLimMag');
 end
 
+function testRealNoiseFactor(testCase)
+    % With KeySNFactor the limit is evaluated at LimSN times the noise ratio
+    % of the header; without the option or the keyword nothing changes (issue #1578).
+    Slope = -2.5;
+    AI    = makeAI(2000, Slope, 20.5, 5, 0.05, 6);
+    [~, ResDef] = imProc.calib.limmag(AI);
+    [~, ResNo]  = imProc.calib.limmag(AI, 'KeySNFactor','SNFACTOR');
+    verifyEqual(testCase, ResNo.LimMag, ResDef.LimMag, ...
+        'without the keyword in the header the result must not change');
+
+    AI.HeaderData.replaceVal('SNFACTOR', 1.6);
+    [~, ResOff] = imProc.calib.limmag(AI);
+    [~, ResOn]  = imProc.calib.limmag(AI, 'KeySNFactor','SNFACTOR');
+    verifyEqual(testCase, ResOff.LimMag, ResDef.LimMag, ...
+        'the keyword must not be used by default');
+    verifyEqual(testCase, ResOn.LimMag, ResDef.LimMag + Slope.*log10(1.6), 'AbsTol',0.01, ...
+        'LIMMAG is not evaluated at the real S/N');
+end
+
 function testTooFewSources(testCase)
     % Below MinNsrc both values are NaN, in the Result and in the header.
     AI = makeAI(5, -2.5, 20.5, 5, 0.1, 5);

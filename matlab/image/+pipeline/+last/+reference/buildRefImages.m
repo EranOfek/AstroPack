@@ -144,6 +144,10 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   is too high and noise peaks pass a limit of 4 (issue #1578). The limit in units of the
     %                   catalog S/N is written to the header (SNLIMIT); the S/N values are not changed.
     %                   A 'CleanSNRealNoise' in multiIterExtractorArgs overrides it (def. true)
+    %         'LimMagArgs'           - arguments of imProc.calib.limmag. By default LIMMAG is the magnitude at
+    %                   S/N = 5 of the catalog, which is deeper than the real limit, as the noise is correlated.
+    %                   {'KeySNFactor','SNFACTOR'} - at a real S/N of 5, using the noise ratio measured with
+    %                   CleanSNRealNoise (header SNFACTOR) (issue #1578) (def. {})
     %         'Threshold'            - detection thresholds of the source extraction iterations, in units of
     %                   sigma, from the brightest to the faintest sources (def. [500 100 50 20 4])
     %         'FlagCR'               - flag cosmic rays in the source extraction (def. true)
@@ -302,6 +306,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         % the PSF fit takes the background from the ring of the aperture photometry, as in pipelineI (issues #1442, #1578)
         Args.psfFitPhotArgs cell    = {'BackFromAnnulus',true, 'BackAnnulus',[10 12]};
         Args.BS_ReMeasureBack logical = true;   % the halos of bright stars are counted once in the background (issue #1578)
+        Args.LimMagArgs cell          = {};     % {'KeySNFactor','SNFACTOR'} - LIMMAG at a real S/N of 5 (issue #1578)
         Args.CleanSNRealNoise logical = true;   % S/N limit of the catalog in units of the real, correlated noise (issue #1578)
         Args.FlagCR                 = true;
 
@@ -986,7 +991,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                                             'backVarIndivArgs',Args.backVarIndivArgs,...
                                             'AddMaskSrcNoise',false,...
                                             'AddLimMag',true,...
-                                            'LimMagArgs',{},...
+                                            'LimMagArgs',Args.LimMagArgs,...
                                             'AddBackMag',true,...
                                             'KeyZP','PT_ZP',...
                                             'BackMagArgs',{});
