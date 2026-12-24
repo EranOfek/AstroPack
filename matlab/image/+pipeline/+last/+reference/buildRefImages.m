@@ -133,6 +133,12 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   noise from the variance image (issues #1442, #1578). A 'psfFitPhotArgs' in multiIterExtractorArgs
     %                   overrides it; {} - background from the background image
     %                   (def. {'BackFromAnnulus',true, 'BackAnnulus',[10 12]})
+    %         'BS_ReMeasureBack'     - do not count the halos of bright stars twice in the background of the
+    %                   reference: the smooth halo light, which the background already contains, is subtracted
+    %                   from it when the halo model is added, so that the faint stars are not lost (issue #1578).
+    %                   The background is measured with backVarArgs. It lets in also noise peaks, so use it
+    %                   together with CleanSNRealNoise. A 'BS_ReMeasureBack' in multiIterExtractorArgs
+    %                   overrides it (def. true)
     %         'CleanSNRealNoise'     - keep only the sources with S/N > 4 in units of the real noise of a PSF flux.
     %                   The noise of a reference is correlated between the pixels, so that the S/N in the catalog
     %                   is too high and noise peaks pass a limit of 4 (issue #1578). The limit in units of the
@@ -295,6 +301,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         % the background image is above the local sky, as it includes the halos of the bright stars, so that
         % the PSF fit takes the background from the ring of the aperture photometry, as in pipelineI (issues #1442, #1578)
         Args.psfFitPhotArgs cell    = {'BackFromAnnulus',true, 'BackAnnulus',[10 12]};
+        Args.BS_ReMeasureBack logical = true;   % the halos of bright stars are counted once in the background (issue #1578)
         Args.CleanSNRealNoise logical = true;   % S/N limit of the catalog in units of the real, correlated noise (issue #1578)
         Args.FlagCR                 = true;
 
@@ -953,8 +960,14 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         end
                         MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', ProperArgs);
 
+                        % background and S/N limit of the source extraction (issue #1578);
+                        % the arguments given by the caller come last and override these
+                        ExtractorArgs = [{'psfFitPhotArgs',Args.psfFitPhotArgs, 'BS_ReMeasureBack',Args.BS_ReMeasureBack, ...
+                                          'BS_ReMeasureBackArgs',Args.backVarArgs, 'CleanSNRealNoise',Args.CleanSNRealNoise}, ...
+                                         Args.multiIterExtractorArgs(:).'];
+
                         RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
-                                            'multiIterExtractorArgs',[{'psfFitPhotArgs',Args.psfFitPhotArgs, 'CleanSNRealNoise',Args.CleanSNRealNoise}, Args.multiIterExtractorArgs(:).'],...
+                                            'multiIterExtractorArgs',ExtractorArgs,...
                                             'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
                                             'FlagCR',Args.FlagCR,...
                                             'SubBack',Args.SubBack,...
