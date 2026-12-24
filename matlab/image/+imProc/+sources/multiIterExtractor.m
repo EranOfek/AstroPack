@@ -196,6 +196,18 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %                   cleaning is applied. Default is 4.
     %            'KeyCleanSN' - Catalog column name read for the CleanSN
     %                   filter. Default is 'SN'.
+    %            'CleanSNRealNoise' - If true, 'CleanSN' is a limit in units
+    %                   of the real noise of a PSF flux: it is multiplied by
+    %                   the ratio of the real to the assumed noise, measured
+    %                   by imUtil.sources.psfNoiseFactor. In images with
+    %                   correlated noise (references) the assumed noise is
+    %                   too low, and many noise peaks pass the limit (issue
+    %                   #1578). The S/N in the catalog is not changed; the
+    %                   limit is written to the header (SNLIMIT).
+    %                   Default is false.
+    %            'psfNoiseFactorArgs' - A cell array of additional arguments
+    %                   to pass to imUtil.sources.psfNoiseFactor.
+    %                   Default is {}.
     %            'MaxSubtractFluxRatio' - Guard against PSF-fit divergence
     %                   (imUtil.sources.psfPhotCube's internalCalcChi2 only
     %                   floors its flux-estimator denominator at machine
@@ -523,6 +535,8 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
         Args.mexCutout                 = true;
         Args.CleanSN                   = 4;  % remove sources below this SN (PSF fitting S/N).
         Args.KeyCleanSN                = 'SN';
+        Args.CleanSNRealNoise(1,1) logical = false;  % CleanSN in units of the real noise of a PSF flux (issue #1578)
+        Args.psfNoiseFactorArgs cell   = {};
         Args.MaxSubtractFluxRatio      = 200; % reject a source from this iteration's subtraction model if |Res.Flux| > this * max(FLUX_XYPEAK, noise floor) -- guards against psfFitPhot divergence corrupting the image for later iterations
 
         % source detection:        
@@ -910,6 +924,7 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                 Args.BWB_MaxR, BWB_CutR, mean(Args.BWB_AnnulusR), Args.BWB_FallbackAlpha);
         end
         SNIter1 = [];   % first-iteration S/N map, per object (issue #1113)
+        SNFactor = 1;   % real / assumed noise of a PSF flux, per object (issue #1578)
         if isempty(AI.PSFData.DataPSF)
             % No PSF - do not look for stars!
             % See issue #963 - consider calling findMeasureSources
@@ -1084,6 +1099,12 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                 if UsePhotBack
                     % the next detection uses the Back with all the models
                     AI.BackData.Image = BackDet;
+                end
+
+                % the real noise of a PSF flux, before the noise peaks found in
+                % the last iteration are subtracted (issue #1578)
+                if Args.CleanSNRealNoise && Iiter==Niter
+                    SNFactor = i_noiseFactor(AI, [Cat(1:Iiter-1), AI.CatData], Args);
                 end
 
                 % Guard against PSF-fit divergence before it is baked into
@@ -1702,8 +1723,13 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
             % a catalog with no sources has no SN column (nothing to clean)
             if ~isempty(Args.CleanSN) && size(Result(Iobj).CatData.Catalog,1)>0
                 SNclean = Result(Iobj).CatData.getCol(Args.KeyCleanSN);
-                FlagSN = SNclean>Args.CleanSN;
+                FlagSN = SNclean>Args.CleanSN.*SNFactor;
                 Result(Iobj).CatData.Catalog = Result(Iobj).CatData.Catalog(FlagSN,:);
+            end
+
+            % record the limit, as it differs from image to image
+            if ~isempty(Args.CleanSN) && Args.CleanSNRealNoise
+                Result(Iobj).HeaderData.replaceVal('SNLIMIT', Args.CleanSN.*SNFactor, 'Comment',{'Lowest S/N of the sources in the catalog'});
             end
 
             % add RA, Dec from the object's WCS if it is present
@@ -1906,4 +1932,28 @@ function Cat = i_setRows(Cat, ColNames, Ind, Val)
     % Replace the values of some rows in the given columns of a catalog
     ColInd = Cat.colname2ind(ColNames);
     Cat.Catalog(Ind, ColInd) = Val;
+end
+
+function Factor = i_noiseFactor(AI, Cat, Args)
+    % Ratio of the real to the assumed noise of a PSF flux in the last iteration
+    % Input  : - An AstroImage before the subtraction of the sources of the
+    %            last iteration.
+    %          - An array of AstroCatalog with the sources of all iterations.
+    %          - The arguments of multiIterExtractor.
+    % Output : - The ratio (at least 1; 1 if it can not be measured).
+
+    % positions and S/N of the sources of all iterations
+    XYS = zeros(0,3);
+    for Icat=1:numel(Cat)
+        if size(Cat(Icat).Catalog,1)>0
+            XYS = [XYS; Cat(Icat).getColMulti({'XPEAK','YPEAK',Args.KeyCleanSN})]; %#ok<AGROW>
+        end
+    end
+
+    % the PSF flux is measured with the last fit radius and the background ring of the photometry
+    Factor = imUtil.sources.psfNoiseFactor(AI.ImageData.Image, AI.VarData.Image, AI.PSFData.getPSF, XYS(:,1:2), XYS(:,3), ...
+                    'LimitSN',Args.CleanSN, 'FitRadius',Args.FitRadius(end), 'Annulus',Args.Annulus, Args.psfNoiseFactorArgs{:});
+    if ~(Factor>1)
+        Factor = 1;
+    end
 end
