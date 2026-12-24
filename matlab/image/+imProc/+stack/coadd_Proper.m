@@ -31,6 +31,19 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
     %                   variance estimated from the mean variance over the
     %                   image. If false, use the full variance cube.
     %                   Default is true.
+    %            'VarMethod' - How the scalar variance of each input image is
+    %                   estimated when 'ScalarVar' is true:
+    %                   'map' - the mean of its variance map.
+    %                   'pixdiff' - from the differences of pixels, using
+    %                       imUtil.background.varPixDiff. Near a very bright
+    %                       star the variance map takes the gradient of the
+    %                       halo for noise, so the coadd is scaled too low
+    %                       and most faint sources are lost (issue #1579).
+    %                       An image with no valid estimate keeps the mean
+    %                       of its map.
+    %                   Default is 'map'.
+    %            'varPixDiffArgs' - A cell array of additional arguments to
+    %                   pass to imUtil.background.varPixDiff. Default is {}.
     %            'CCDSEC' - CCDSEC region [Xmin Xmax Ymin Ymax] to extract
     %                   from each image prior to coaddition. If empty use
     %                   the full image. Default is [].
@@ -133,8 +146,8 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
     %            property populated, then the function estimates the
     %            background using imProc.background.backVar.
     %          - If 'ScalarVar' is true, then the variance used in the
-    %            proper coaddition is the mean variance of each image,
-    %            rather than the full variance image.
+    %            proper coaddition is one number per image (see
+    %            'VarMethod'), rather than the full variance image.
     %          - If 'ZP' is provided, then images are flux matched before
     %            coaddition using imProc.stack.getFluxMatch.
     %          - The PSF cube is generated using imProc.psf.psf2cube and
@@ -174,6 +187,8 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
         Args.HaloBack logical = false;   % halo-suppressed block background (issue #1513)
         Args.haloBackArgs    = {};
         Args.ScalarVar       = true;
+        Args.VarMethod       = 'map';    % 'map' | 'pixdiff' (not biased by the halos of bright stars, issue #1579)
+        Args.varPixDiffArgs cell = {};
         Args.CCDSEC          = [];
         Args.ZP              = 'PH_ZP';  % if empty use equal flux matching
         Args.ZP0             = 25;
@@ -253,6 +268,17 @@ function [Result, CoaddN, MidJD, EffectiveGain] = coadd_Proper(Obj, Args)
     % convert Var cube to scalar per pimage
     if Args.ScalarVar
         Var = squeeze(mean(VarCube,[1 2], 'omitnan'));
+        switch lower(Args.VarMethod)
+            case 'map'
+                % keep the mean of the variance map
+            case 'pixdiff'
+                % the noise from pixel differences, which the smooth light of a halo does not change (issue #1579)
+                VarDiff      = imUtil.background.varPixDiff(ImageCube, Args.varPixDiffArgs{:});
+                IsValid      = isfinite(VarDiff) & VarDiff>0;
+                Var(IsValid) = VarDiff(IsValid);
+            otherwise
+                error('imProc:stack:coadd_Proper:VarMethod', 'Unknown VarMethod option: %s', Args.VarMethod);
+        end
     else
         Var = VarCube;
     end
