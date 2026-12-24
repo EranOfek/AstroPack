@@ -305,6 +305,17 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
     %                   profile also inside the PSF stamp, where the PSF
     %                   cannot model the flat core (MethodBS='unipsf').
     %                   Default is true.
+    %            'BS_ReMeasureBack' - If true, the smooth halo light which
+    %                   Back already contains is subtracted from it when the
+    %                   halo model is added, so that it is not counted twice
+    %                   (MethodBS='unipsf', AddExtraBack=true; issue #1578).
+    %                   More faint sources are found, and also more noise
+    %                   peaks if the noise of the image is correlated.
+    %                   Default is false.
+    %            'BS_ReMeasureBackArgs' - Arguments of
+    %                   imProc.background.backVar for 'BS_ReMeasureBack'. Use
+    %                   the ones with which Back was measured. Default is
+    %                   {'Method','backBertinLowerRMS', 'MethodArgs',{}}.
     %            'BS_R' - Radii grid [pix] used to sample the bright-star
     %                   radial profile when MethodBS='prof'.
     %                   Default is (0:1:1500)+0.1.
@@ -663,6 +674,8 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
         Args.BS_TrigNoise   = 'local';  % MethodBS='unipsf': trigger noise, 'local' (includes unresolved stars) | 'white' (issue #1470)
         Args.BS_TrigNsigma  = 3;        % MethodBS='unipsf': halo added if the annulus light > N x the noise of its median
         Args.BS_CoreSat     = true;     % MethodBS='unipsf': for saturated stars, add the profile also inside the PSF stamp
+        Args.BS_ReMeasureBack(1,1) logical = false;  % MethodBS='unipsf': do not count the smooth halo light twice in Back (issue #1578)
+        Args.BS_ReMeasureBackArgs cell     = {'Method','backBertinLowerRMS', 'MethodArgs',{}};
         Args.IsBackSub   = false;   % If true, the bright-star VarFactor is the analytic 1/(Gain*NcoaddFactor); if false it is estimated empirically as Var/Back (both = 1/effective-gain). See issue #1251.
         Args.AddExtraBack   = true;
         Args.AddExtraVar    = true;
@@ -1442,6 +1455,12 @@ function [Result, SourceLess, SubtractedImage] = multiIterExtractor(Obj, Args)
                                 end
                                 if Args.AddExtraBack
                                     AI.BackData.Image = AI.BackData.Image + HaloInc;
+                                    if Args.BS_ReMeasureBack
+                                        % Back was measured with the halos in the image: subtract
+                                        % their smooth light, which HaloInc adds again (issue #1578)
+                                        AI.BackData.Image = AI.BackData.Image - imProc.background.haloBackExcess( ...
+                                            AI.ImageData.Image, HaloInc, 'backVarArgs',Args.BS_ReMeasureBackArgs);
+                                    end
                                 end
                                 if Args.AddExtraVar
                                     AI.VarData.Image  = AI.VarData.Image + HaloInc.*VarFactor;
