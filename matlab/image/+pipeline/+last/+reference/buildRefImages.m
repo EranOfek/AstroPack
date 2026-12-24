@@ -133,6 +133,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   noise from the variance image (issues #1442, #1578). A 'psfFitPhotArgs' in multiIterExtractorArgs
     %                   overrides it; {} - background from the background image
     %                   (def. {'BackFromAnnulus',true, 'BackAnnulus',[10 12]})
+    %         'CleanSNRealNoise'     - keep only the sources with S/N > 4 in units of the real noise of a PSF flux.
+    %                   The noise of a reference is correlated between the pixels, so that the S/N in the catalog
+    %                   is too high and noise peaks pass a limit of 4 (issue #1578). The limit in units of the
+    %                   catalog S/N is written to the header (SNLIMIT); the S/N values are not changed.
+    %                   A 'CleanSNRealNoise' in multiIterExtractorArgs overrides it (def. true)
     %         'Threshold'            - detection thresholds of the source extraction iterations, in units of
     %                   sigma, from the brightest to the faintest sources (def. [500 100 50 20 4])
     %         'FlagCR'               - flag cosmic rays in the source extraction (def. true)
@@ -290,6 +295,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         % the background image is above the local sky, as it includes the halos of the bright stars, so that
         % the PSF fit takes the background from the ring of the aperture photometry, as in pipelineI (issues #1442, #1578)
         Args.psfFitPhotArgs cell    = {'BackFromAnnulus',true, 'BackAnnulus',[10 12]};
+        Args.CleanSNRealNoise logical = true;   % S/N limit of the catalog in units of the real, correlated noise (issue #1578)
         Args.FlagCR                 = true;
 
         Args.GainFrom           = [];   % [] - by InputVersion: 'ncoadd' for v0, 'gain' for v1 (issue #1558)
@@ -948,7 +954,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', ProperArgs);
 
                         RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
-                                            'multiIterExtractorArgs',[{'psfFitPhotArgs',Args.psfFitPhotArgs}, Args.multiIterExtractorArgs(:).'],...
+                                            'multiIterExtractorArgs',[{'psfFitPhotArgs',Args.psfFitPhotArgs, 'CleanSNRealNoise',Args.CleanSNRealNoise}, Args.multiIterExtractorArgs(:).'],...
                                             'Gain',InputMeanGain,...   % procCoadd's unified input-gain arg (issue #1251)
                                             'FlagCR',Args.FlagCR,...
                                             'SubBack',Args.SubBack,...
