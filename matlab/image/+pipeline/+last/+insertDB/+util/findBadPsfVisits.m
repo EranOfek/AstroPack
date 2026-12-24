@@ -33,7 +33,7 @@ function [Crops, Visits] = findBadPsfVisits(Args)
     %            'Planets'       - Planets for condition 3. Default is
     %                              ["Venus", "Mars", "Jupiter", "Saturn"].
     %            'PlanetDist'    - Largest distance of the planet from the crop center [deg].
-    %                              Default is 0.8.
+    %                              Default is 0.9 (Jupiter and Saturn spoil crops up to ~0.88 deg).
     %            'StarNoSpatQV'  - Near a star brighter than this [V mag] condition 2 is not
     %                              required. Default is 2.6.
     %            'NoSpatQCameras' - Cameras that always need condition 2.
@@ -74,7 +74,7 @@ function [Crops, Visits] = findBadPsfVisits(Args)
         Args.StarDist            = 1400;
         Args.PixScale            = 1.25;
         Args.Planets             = ["Venus", "Mars", "Jupiter", "Saturn"];
-        Args.PlanetDist          = 0.8;
+        Args.PlanetDist          = 0.9;
         Args.StarNoSpatQV        = 2.6;
         Args.NoSpatQCameras      = ["LAST.01.06.01", "LAST.01.10.02"];
         Args.BasePath            = ["/bigdata3/projects/last/data", "/mnt/euclid/last/data"];
