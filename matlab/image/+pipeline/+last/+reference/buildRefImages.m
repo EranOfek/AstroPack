@@ -115,7 +115,11 @@ function [Result,Info] = buildRefImages(RefID, Args)
     %                   per-pixel weight LowWeight in the robust solver, so the epochs without the bit
     %                   dominate there (issue #1495) (def. {'Negative','CR_DeltaHT'})
     %         'LowWeight'            - weight of the LowWeightBits pixels (def. 0.1)
-    %                   These three are merged into the coadd_WRobustArgs/coadd_ProperArgs given
+    %         'VarMethod'            - for 'rproper' only: how the noise of each input image is estimated, see
+    %                   imProc.stack.coadd_Proper. 'pixdiff' - from pixel differences; 'map' - the mean of the
+    %                   variance map, which near a very bright star takes the halo for noise, so that most
+    %                   faint sources of the reference are lost (issue #1579) (def. 'pixdiff')
+    %                   These four are merged into the coadd_WRobustArgs/coadd_ProperArgs given
     %                   in StackMethodArgs or CoaddFunctionArgs, and override the same keys there.
     %         'backVarArgs'          - arguments of imProc.background.backVar for the background and variance of the
     %                   coadded reference (def. {'Method','backBertinLowerRMS', 'MethodArgs',{}})
@@ -307,6 +311,7 @@ function [Result,Info] = buildRefImages(RefID, Args)
         Args.ClearCoaddBits     = {'Negative'};                % bits OR-ed from the epochs but cleared in the reference mask (issue #1495)
         Args.LowWeightBits      = {'Negative','CR_DeltaHT'};   % rproper: epoch pixels with these bits get the weight LowWeight (issue #1495)
         Args.LowWeight          = 0.1;
+        Args.VarMethod          = 'pixdiff';                   % rproper: noise of the input images, 'pixdiff' | 'map' (issue #1579)
         
         Args.PixScale           = 1.25;
         Args.EdgeDist           = 13;  % [pix] distance from the frame edge to flag with the NearEdge mask bit
@@ -935,8 +940,12 @@ function [Result,Info] = buildRefImages(RefID, Args)
                         % merged into the coadd_*Args the caller may give
                         MethodArgs = [Args.StackMethodArgs(:).', Args.CoaddFunctionArgs(:).'];
                         MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_WRobustArgs', [{'ClearMaskBits',Args.ClearCoaddBits}, BestArgs]);
-                        MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', {'ClearMaskBits',Args.ClearCoaddBits, ...
-                                                    'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight});
+                        ProperArgs = {'ClearMaskBits',Args.ClearCoaddBits, 'LowWeightBits',Args.LowWeightBits, 'LowWeight',Args.LowWeight};
+                        if strcmpi(FieldMethods(Imeth), 'rproper')
+                            % the noise of the input images without the halos of very bright stars (issue #1579)
+                            ProperArgs = [ProperArgs, {'VarMethod',Args.VarMethod}]; %#ok<AGROW>
+                        end
+                        MethodArgs = pipeline.last.reference.mergeCoaddArgs(MethodArgs, 'coadd_ProperArgs', ProperArgs);
 
                         RefImage = pipeline.generic.procCoadd(InputImages','WCS',AIref,...
                                             'multiIterExtractorArgs',[{'psfFitPhotArgs',Args.psfFitPhotArgs}, Args.multiIterExtractorArgs(:).'],...
