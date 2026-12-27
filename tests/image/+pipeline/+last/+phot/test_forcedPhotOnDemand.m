@@ -105,6 +105,14 @@ function testBadRequest(testCase)
     testCase.verifyError(@() F(setfield(Req,'params',struct('fixed_pos','yes'))), Id, 'fixed_pos must be logical.');
 end
 
+function testJavaClientRefused(testCase)
+    % the Java client db.Db is refused before any query (a db.Db object connects only when used)
+    Id = 'pipeline:last:phot:forcedPhotOnDemand:DB';
+
+    testCase.verifyError(@() pipeline.last.phot.forcedPhotOnDemand(testCase.TestData.Req, 'DB',db.Db), Id, ...
+        'A db.Db client must be refused.');
+end
+
 %% Fixtures
 
 function setupOnce(testCase)

@@ -24,9 +24,12 @@ function Result = forcedPhotOnDemand(Request, Args)
     %            Other fields of the request (action, request_id, ...) are ignored.
     %          * ...,key,val,...
     %            'DB' - A client of the LAST database with a query method:
-    %                   db.Db, db.mex.ClickHouseClient or
-    %                   db.http.ClickHouseHttpClient. If empty, then a db.Db
-    %                   object is opened and closed. Default is [].
+    %                   the native client db.mex.ClickHouseClient (or
+    %                   db.http.ClickHouseHttpClient). The Java client db.Db
+    %                   is not accepted. If empty, then a native client is
+    %                   opened with db.Db.connectLASTdb('Client','native'),
+    %                   which takes the password of the entry 'last' in
+    %                   ~/.astropack/Passwords.yml. Default is [].
     %            'BasePath' - Base paths of the LAST data, searched in order
     %                   for each visit folder (see pipeline.last.queryDB.table2path).
     %                   Default is ["/bigdata3/projects/last/data",
@@ -84,6 +87,15 @@ function Result = forcedPhotOnDemand(Request, Args)
     end
 
     Par = readRequest(Request);
+
+    % the database client: the native one, never the Java client db.Db
+    if isa(Args.DB, 'db.Db')
+        error('pipeline:last:phot:forcedPhotOnDemand:DB', ...
+              'The Java client db.Db is not used: give a db.mex.ClickHouseClient, or [] to open one');
+    end
+    if isempty(Args.DB)
+        Args.DB = db.Db.connectLASTdb('Client','native');
+    end
 
     Select = ["filename", "id_coadd", "projname", "diryear", "dirmon", "dirday", "subdir", ...
               "fieldid", "nodenumb", "mountnum", "camnum", "cropid", "pipever", "midjd", "fwhm", "airmass", ...
