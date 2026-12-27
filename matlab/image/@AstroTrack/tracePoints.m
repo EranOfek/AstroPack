@@ -41,6 +41,14 @@ function trace = tracePoints(StreakCluster)
             [~,trace(j).crossTrack,~,~,trace(j).alongTrack]=...
                        imUtil.streaks.fitGreatCircle(trace(j).RA,trace(j).Dec);
         end
+        % sort all data in order of increasing mean Tbound
+        [~,q] = sort(trace(j).Tbounds(1,:)+trace(j).Tbounds(2,:));
+        trace(j).RA = trace(j).RA(q);
+        trace(j).Dec = trace(j).Dec(q);
+        trace(j).Flux = trace(j).Flux(q);
+        trace(j).Tbounds = trace(j).Tbounds(:,q);
+        trace(j).alongTrack = trace(j).alongTrack(q)';
+        trace(j).crossTrack = trace(j).crossTrack(q)';
     end
 
 end

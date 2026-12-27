@@ -1,4 +1,4 @@
-function [StreakCluster,Orphans] = tripletGreedyGroupTrack(A,C,Args)
+function [StreakCluster,indices,Orphans] = tripletGreedyGroupTrack(A,C,Args)
 % cluster together a set of streaklets, reconstructing a set of streaks,
 %  using a greedy algorithm (first found, not best match)
 % Differently than greedyGroupTrack, the binary compatibility between
@@ -32,7 +32,7 @@ arguments
     A AstroTracklet
     C logical
     Args.InitialCluster AstroTrack = AstroTrack.empty(0,1);
-    Args.CrossTolerance (1,1) double = 10/3600; % max cross-track angular distance, degrees
+    Args.CrossTolerance (1,1) double = 5/3600; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
     Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
@@ -83,6 +83,7 @@ pool= A.hasAstrometry & A.hasExtent;
 %  we can indifferently sum on either dimension
 nneigh=sum(C,1);
 maybetriplets=true;
+indices={};
 
 while maybetriplets
     % search the next candidate triplet. To make things easy, start from a
@@ -91,13 +92,14 @@ while maybetriplets
     for i1=a1
         found=false;
         Nclusters=numel(StreakCluster);
-        c1=find(C(i1,:));
+        c1=find(C(i1,:) & pool & pool(i1));
+        % i1 may have already been removed from a1 by a previous step
         for i2=c1
             for i3=c1(c1~=i2)
                 RA=[A(i1).RAExtremes,A(i2).RAExtremes,A(i3).RAExtremes];
                 Dec=[A(i1).DecExtremes,A(i2).DecExtremes,A(i3).DecExtremes];
                 [~, crosstrack] = imUtil.streaks.fitGreatCircle(RA, Dec);
-                if max(crosstrack<Args.CrossTolerance)
+                if max(abs(crosstrack))<Args.CrossTolerance
                     found=true;
                     break
                 end
@@ -114,15 +116,18 @@ while maybetriplets
             %  from the pool
             Nclusters=Nclusters+1;
             StreakCluster(Nclusters).Streaklets = A([i1,i2,i3]);
+            indices{Nclusters}=[i1,i2,i3];
             for ia=find(pool)
-                RA=[StreakCluster(Nclusters).Streaklets.RA,A(ia).RAExtremes];
-                Dec=[StreakCluster(Nclusters).Streaklets.Dec,A(ia).DecExtremes];
+                RA=[StreakCluster(Nclusters).Streaklets.RAExtremes,A(ia).RAExtremes];
+                Dec=[StreakCluster(Nclusters).Streaklets.DecExtremes,A(ia).DecExtremes];
                 [~, crosstrack] = imUtil.streaks.fitGreatCircle(RA, Dec);
-                if max(crosstrack<Args.CrossTolerance)
+                if max(abs(crosstrack))<Args.CrossTolerance
                     % add this tracklet to the cluster
                     StreakCluster(Nclusters).Streaklets=...
                         [StreakCluster(Nclusters).Streaklets,A(ia)];
                     pool(ia)=false;
+                    fprintf(' %d',ia);
+                    indices{Nclusters} = [indices{Nclusters},ia];
                 end
             end
             fprintf('   total of %d tracklets clustered\n',...

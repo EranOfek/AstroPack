@@ -19,7 +19,7 @@ function [StreakCluster,C,indices] = clusterTrack(A,Args)
 
 arguments
     A AstroTracklet
-    Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
+    Args.CrossTolerance (1,1) double = 10/3600; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
     Args.Update (1,1) logical = false; % update speeds and JD extremes if possible

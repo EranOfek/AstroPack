@@ -12,7 +12,7 @@ function A=importImUtilAstroStreak(~,imUtilA)
     A=AstroTracklet.empty(0,N);
     for i=1:numel(imUtilA)
         imUtilA.setExtent; % if not already populated
-        % once the flags were only based on the detexted segment; fix that
+        % once the flags were only based on the detected segment; fix that
         %  with the photometric extent if needed
         % FIXME - the hardwriting of image size and guard size is ugly,
         %   but hopefully this importer is transitional
@@ -30,9 +30,18 @@ function A=importImUtilAstroStreak(~,imUtilA)
             catch
             end
             A(k).TransversePSF = imUtilA(i).Curve(j).TransversePSF;
+            % curvature from A(k).FitPar(:,j)
+            %  h"(t)/(1+h'(t)^2)^(3/2) at t=-b/2a
+            try
+                L = sqrt(diff(A(k).Xdetect)^2 + diff(A(k).Ydetect)^2);
+                A(k).Curvature = 2*A(k).FitPar(1)./(L^2);
+            catch
+                A(k).Curvature = NaN;
+            end
             % ID - not yet decided what it is
 
-            % all these should have the same size, as the number of slices, or
+            % Slice properties:
+            %  all these should have the same size, as the number of slices, or
             %  be empty. Maybe enforce a consistency check
             A(k).X = imUtilA(i).Curve(j).X;
             A(k).Y = imUtilA(i).Curve(j).Y;

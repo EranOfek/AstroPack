@@ -19,6 +19,7 @@ classdef AstroTracklet < Base
         FitPar % a,b,c coefficients of the fitted sagittal deviation
         ExtentIndices  % first and last slice considered part of the streak
         TransversePSF  % binned histogram, over all slices, in pixel steps
+        Curvature % curvature radius in pixels, estimated from the parabolic fit at its vertex
     end
 
     % per-slice quantities (all arrays of the same size):
