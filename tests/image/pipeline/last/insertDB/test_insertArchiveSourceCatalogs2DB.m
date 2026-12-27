@@ -84,6 +84,22 @@ function testGates(testCase)
     testCase.verifySubstring(LogText, '1 without .status, 1 transfer not finished, 1 done before');
 end
 
+function testExcludeVisits(testCase)
+    % listed visits are skipped whatever disk their path names; an entry without
+    % <camera>/<yyyy>/<mm>/<dd>/proc/<visit> is an error
+    testCase.TestData.Root = fullfile(testCase.TestData.Root, 'LAST.01.01.01', '2026', '11', '04');
+    makeVisit(testCase, '101010v1', 'fits');
+    makeVisit(testCase, '111111v1', 'fits');
+    [R, LogText] = ingest(testCase, 'ExcludeVisits', ...
+        ["/bigdata3/projects/last/data/LAST.01.01.01/2026/11/04/proc/111111v1/", ...
+         "/bigdata2/projects/last/data/LAST.01.01.02/2026/11/04/proc/101010v1"]);
+    testCase.verifyNumElements(R, 1);
+    testCase.verifyTrue(endsWith(R.Dir, '101010v1'));
+    testCase.verifySubstring(LogText, '1 visit dirs skipped (in ExcludeVisits)');
+    testCase.verifyError(@() ingest(testCase, 'ExcludeVisits', {'proc/111111v1'}), ...
+                         'insertArchiveSourceCatalogs2DB:excludeVisits');
+end
+
 function testOnlyTheMissingTableIsBuilt(testCase)
     Dir = makeVisit(testCase, '101010v1', 'fits');
     writelines("Injected into last1.src_visit", fullfile(Dir, '.ingested'));

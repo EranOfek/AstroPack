@@ -50,6 +50,10 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     %                                Only the dirs of reduction N = Version are used; other
     %                                reductions of a visit are skipped. Default is 1.
     %            'ExcludeFolder'   - Skip visit dirs whose folder contains it. Default is '_re'.
+    %            'ExcludeVisits'   - Visit dirs to skip (string array or cell of char), as paths
+    %                                ending in <camera>/<yyyy>/<mm>/<dd>/proc/<visit>, e.g. the
+    %                                visits to be reprocessed. Only these last six parts are compared,
+    %                                so the disk does not matter. Default is strings(0,1) (none).
     %            'Tables'          - Source tables to fill. Default is ["src_visit", "src_proc"].
     %            'ImageProcTable'  - If not empty, also insert the epoch image headers, corrected
     %                                with CorrectEpochPhot, into this table of DbName (e.g. a
@@ -168,6 +172,7 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
         Args.ProcDirTemplate   = '/proc/*';
         Args.Version           = 1;
         Args.ExcludeFolder     = '_re';
+        Args.ExcludeVisits     = strings(0,1);
         Args.Tables            = ["src_visit", "src_proc"];
         Args.ImageProcTable    = "";
         Args.ImageProcSpec     = [];
@@ -370,6 +375,15 @@ function [Result] = insertArchiveSourceCatalogs2DB(RootDir, Args)
     [Dirs, Nother] = selectVersion(Dirs, Args.Version);
     perfLog(Perf, sprintf('findDirs n=%d otherVersions=%d', numel(Dirs), Nother), toc(T0));
     Log(LogLevel.Info, '%d visit dirs (v%d); %d dirs of other reductions skipped', numel(Dirs), Args.Version, Nother);
+    if ~isempty(Args.ExcludeVisits)
+        Skip = false(size(Dirs));
+        Excl = visitKey(Args.ExcludeVisits, true);
+        for Idir = 1:numel(Dirs)
+            Skip(Idir) = ismember(visitKey(fullfile(Dirs(Idir).folder, Dirs(Idir).name), false), Excl);
+        end
+        Dirs = Dirs(~Skip);
+        Log(LogLevel.Info, '%d visit dirs skipped (in ExcludeVisits)', sum(Skip));
+    end
 
     Result = struct('Dir',{}, 'Nvisit',{}, 'Nproc',{}, 'NimageProc',{}, 'NoCoadd',{}, 'Status',{}, 'Time',{}, ...
                     'Visit',{}, 'Proc',{}, 'ImageProc',{}, 'Matcher',{});
@@ -764,6 +778,27 @@ function [Dirs, Nother] = selectVersion(Dirs, Version)
     Keep   = Ver == Version;
     Nother = sum(Good) - sum(Keep);
     Dirs   = Dirs(Keep);
+end
+
+function Key = visitKey(Paths, Strict)
+    % The last six parts of visit dir paths, <camera>/<yyyy>/<mm>/<dd>/proc/<visit>, so that
+    % the same visit matches on any disk (the archive links /bigdata3 to /bigdata2).
+    % Strict: an entry with fewer parts is an error (ExcludeVisits); else all its parts are kept.
+    Paths = string(Paths);
+    Key   = strings(size(Paths));
+    for I = 1:numel(Paths)
+        Parts = split(Paths(I), "/");
+        Parts = Parts(Parts ~= "");
+        if numel(Parts) < 6
+            if Strict
+                error('insertArchiveSourceCatalogs2DB:excludeVisits', ...
+                      'ExcludeVisits entry "%s" does not end in <camera>/<yyyy>/<mm>/<dd>/proc/<visit>', Paths(I));
+            end
+            Key(I) = join(Parts, "/");
+        else
+            Key(I) = join(Parts(end-5:end), "/");
+        end
+    end
 end
 
 function checkSchema(Spec, Schema, TableName)
