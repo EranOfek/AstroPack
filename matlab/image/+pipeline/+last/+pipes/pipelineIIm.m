@@ -16,6 +16,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %   12. pipeline.last.transients.buildTCL - TCL1, cutouts, TCL2.
     %   14. imProc.sub.pairProducts - the pair keywords in the header
     %       of D, D set to zero outside the reference.
+    %   15. pipeline.last.transients.saveProducts - write the pair
+    %       products (Image and Mask .b2nd, PSF FITS) and TCL1
+    %       (optional, 'SaveProducts').
     %    6. imProc.sub.makeInjectionList, injectSources - artificial
     %       sources (optional, 'Injection' 'realtime' or 'parallel').
     %   13. imProc.sub.evalInjection - the recovery of the
@@ -119,6 +122,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            'ZeroUncovered' - Set D to zero outside the reference, with
     %                   the NaN bit in its mask, see
     %                   imProc.sub.pairProducts. Default is true.
+    %            'SaveProducts' - Write the products of the pairs and TCL1,
+    %                   see pipeline.last.transients.saveProducts.
+    %                   Default is false.
+    %            'ProductPath' - The directory of the products. If empty,
+    %                   the directory of each New image. Default is ''.
     %            'KillDuplicates' - Default is true.
     %            'SubselectionFalse' - The FLAGS_TRANSIENT bits that remove
     %                   a candidate from TCL2. Default is {'BadPixelHard',
@@ -128,6 +136,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            'prepNewArgs', 'makeDiffPairsArgs', 'registerPairsArgs',
     %            'subtractPairsArgs', 'findCandidatesArgs', 'matchKnownArgs',
     %            'flagCandidatesArgs', 'buildTCLArgs', 'pairProductsArgs',
+    %            'saveProductsArgs',
     %            'makeInjectionListArgs', 'injectSourcesArgs',
     %            'evalInjectionArgs' - Cell arrays of
     %                   additional arguments to pass to each block; they
@@ -154,7 +163,9 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            .Select (one element per New: NCOADD, BelowMinNCoadd,
     %            NoCatalog, NotInCropIDs, Searched), .FindRefs, .ReadRefs,
     %            .PrepRef, .PrepNew, .MakePairs, .PairInfo, .Sub, .Find,
-    %            .Match, .Flag, .TCL, .Products, .GaiaCatName, and with injection
+    %            .Match, .Flag, .TCL, .Products, .GaiaCatName, with
+    %            'SaveProducts' .Files and .SaveInfo (the outputs of
+    %            saveProducts), and with injection
     %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
     %            .InjMatch, .InjFlag with 'parallel').
     %          - InjResult: the injected sources with their recovery (see
@@ -218,6 +229,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.InjectionList table           = table();
         Args.AddMeta logical               = true;
         Args.ZeroUncovered logical         = true;
+        Args.SaveProducts logical          = false;
+        Args.ProductPath                   = '';
 
         Args.KillDuplicates logical        = true;
         Args.SubselectionFalse cell        = {'BadPixelHard', 'LIMMAG', 'Negative', ...
@@ -235,6 +248,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.flagCandidatesArgs cell       = {};
         Args.buildTCLArgs cell             = {};
         Args.pairProductsArgs cell         = {};
+        Args.saveProductsArgs cell         = {};
         Args.makeInjectionListArgs cell    = {};
         Args.injectSourcesArgs cell        = {};
         Args.evalInjectionArgs cell        = {};
@@ -471,6 +485,12 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     % ----- 14. the stored products of the pairs -----
     [AD, Info.Products] = imProc.sub.pairProducts(AD, PairInfo, 'ZeroUncovered',Args.ZeroUncovered, ...
                                                   Args.pairProductsArgs{:});
+
+    % ----- 15. write the products (optional) -----
+    if Args.SaveProducts
+        [Info.Files, Info.SaveInfo] = pipeline.last.transients.saveProducts(AD, TCL1, 'Path',Args.ProductPath, ...
+                                          Args.saveProductsArgs{:});
+    end
 
     Status.Msg = sprintf('Succesful exit, %d transient(s) found.', Status.NCutouts);
     if Status.NnoCatalog>0

@@ -4,4 +4,5 @@
 %                  io.blosc2.unitTest - unitTest for the io.blosc2 package (read1, write1)
 %                    io.blosc2.write1 - Write a numeric array to a Blosc2 NDArray file (.b2nd), with a FITS header and more arrays in the metadata.
 %               io.blosc2.mex.build - Build io.blosc2.mex.mex_blosc2 against the C-Blosc2 library.
+%                   io.blosc2.toFITS - Convert a Blosc2 NDArray file (.b2nd) to a FITS file, with its FITS header.
  help io.blosc2.allFunList

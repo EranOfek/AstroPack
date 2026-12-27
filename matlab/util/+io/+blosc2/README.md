@@ -42,6 +42,34 @@ b.schunk.vlmeta['FITS_HEADER'] = H.tostring()
 b.schunk.vlmeta['MASK'] = blosc2.asarray(Mask).to_cframe()
 ```
 
+## PipelineII pair products
+
+`pipeline.last.transients.saveProducts` writes, for each (New, Ref) pair, the Image (D, with its header) and the
+Mask as `.b2nd` and the PSF as FITS. The REFID is the part of the FieldID after the last '.' (issue #1580):
+
+```
+LAST.01.02.01_20260809.180951.212_clear_1626.N2.227696_000_001_001_sci_coadd.zogyD_Image_1.b2nd
+LAST.01.02.01_20260809.180951.212_clear_1626.N2.227696_000_001_001_sci_coadd.zogyD_Mask_1.b2nd
+LAST.01.02.01_20260809.180951.212_clear_1626.N2.227696_000_001_001_sci_coadd.zogyD_PSF_1.fits
+```
+
+```matlab
+[AI, T] = pipeline.last.transients.readProducts(NewCoaddFile);   % all pairs of a New: AstroImage array + table
+io.blosc2.toFITS(ImageFile);                                       % the same name with .fits, header included
+```
+
+```python
+import glob, blosc2
+from astropy.io import fits
+for f in sorted(glob.glob('LAST.01.02.01_20260809.180951.212_clear_1626.N2.*_000_001_001_sci_coadd.zogyD_Image_1.b2nd')):
+    a = blosc2.open(f)
+    D = a[:]
+    H = fits.Header.fromstring(a.schunk.vlmeta['FITS_HEADER'])
+    Mask = blosc2.open(f.replace('_Image_1.b2nd', '_Mask_1.b2nd'))[:]
+    PSF = fits.getdata(f.replace('_Image_1.b2nd', '_PSF_1.fits'))
+    print(H['REFID'], D.shape, Mask.dtype)
+```
+
 ## Building the MEX file
 
 `+mex/mex_blosc2.mexa64` (both directions in one file) is linked statically with the C-Blosc2 library (BSD-3

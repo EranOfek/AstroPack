@@ -8,4 +8,5 @@
 % pipeline.last.transients.buildTCL - Build the transients catalogs of a visit (TCL1, TCL2) and the cutouts of the transient candidates.
 %    pipeline.last.transients.flagCandidates - Measure, flag and calibrate the transient candidates of each (New, Ref) pair.
 % pipeline.last.transients.saveProducts - Write the products of the (New, Ref) pairs of a visit: Image and Mask packed with Blosc2, the PSF in FITS, and TCL1.
+% pipeline.last.transients.readProducts - Read the products of (New, Ref) pairs written by saveProducts: Image, Mask and PSF of each pair, as AstroImage.
  help pipeline.last.transients.allFunList
