@@ -1,4 +1,4 @@
-function [StreakCluster] = tripletGreedyGroupTrack(A,C,Args)
+function [StreakCluster,Orphans] = tripletGreedyGroupTrack(A,C,Args)
 % cluster together a set of streaklets, reconstructing a set of streaks,
 %  using a greedy algorithm (first found, not best match)
 % Differently than greedyGroupTrack, the binary compatibility between
@@ -7,7 +7,7 @@ function [StreakCluster] = tripletGreedyGroupTrack(A,C,Args)
 %  track deviation when new tracklets are attached to an existing cluster,
 %  and seeds clusters initially with three tracklets. This is expected to
 %  decrease significantly the occurrence of misaligned tracklets joining
-%  unreated tracks and lumping them ina single cluster
+%  unreated tracks and lumping them in a single cluster
 %
 %
 % Input:
@@ -32,7 +32,7 @@ arguments
     A AstroTracklet
     C logical
     Args.InitialCluster AstroTrack = AstroTrack.empty(0,1);
-    Args.CrossTolerance (1,1) double = 0.01; % max cross-track angular distance, degrees
+    Args.CrossTolerance (1,1) double = 10/3600; % max cross-track angular distance, degrees
     Args.AngleTolerance (1,1) double = 0.5; % max angle between great circles, degrees
     Args.SpeedTolerance (1,1) double = 0.2; % fractional tolerance
     Args.Update (1,1) logical = false; % update speeds and JD extremes if possible
@@ -78,33 +78,72 @@ end
 %  adjacence matrix. It would not be sensible to lump them in additional clusters
 %  according to a different method
 
-Nclusters=numel(StreakCluster);
-for k=1:numel(A)
-    if ~isempty(A(k).RA) && ~isempty(A(k).ExtentIndices) && ...
-         A(k).ExtentIndices(2)>A(k).ExtentIndices(1)
-        % test if this streak is compatible with an existing cluster. Note
-        %  that these are "first found" criteria, not "best match"
-        found=false;
-        for j=1:Nclusters
-            if ~isempty(A(k).RAExtremes)
+pool= A.hasAstrometry & A.hasExtent;
+% probably we want that C is symmetrical (nondirected graph), so that
+%  we can indifferently sum on either dimension
+nneigh=sum(C,1);
+maybetriplets=true;
 
+while maybetriplets
+    % search the next candidate triplet. To make things easy, start from a
+    % tracklet which has two neighbors or more
+    a1=find(nneigh>=2 & pool);
+    for i1=a1
+        found=false;
+        Nclusters=numel(StreakCluster);
+        c1=find(C(i1,:));
+        for i2=c1
+            for i3=c1(c1~=i2)
+                RA=[A(i1).RAExtremes,A(i2).RAExtremes,A(i3).RAExtremes];
+                Dec=[A(i1).DecExtremes,A(i2).DecExtremes,A(i3).DecExtremes];
+                [~, crosstrack] = imUtil.streaks.fitGreatCircle(RA, Dec);
+                if max(crosstrack<Args.CrossTolerance)
+                    found=true;
+                    break
+                end
             end
-            
             if found
-                % add the streaklet A(k) to the existing cluster
-                StreakCluster(j).Streaklets = [StreakCluster(j).Streaklets, A(k)];
-                % new fit to great circle to find Ra, Dec extremes
-                StreakCluster(j).fitGreatCircleArc
                 break
             end
         end
-    end
-    if ~found
-        % assign it to a new cluster
-        if ~isempty(A(k).RAExtremes)
+        if found
+            fprintf('suitable triplet found: {%d,%d,%d}\n',i1,i2,i3);
+            % exclude what found from pool
+            pool([i1,i2,i3])=false;
+            % make a cluster with these three and try to add more
+            %  from the pool
             Nclusters=Nclusters+1;
-            StreakCluster(Nclusters)=AstroTrack(A(k));
+            StreakCluster(Nclusters).Streaklets = A([i1,i2,i3]);
+            for ia=find(pool)
+                RA=[StreakCluster(Nclusters).Streaklets.RA,A(ia).RAExtremes];
+                Dec=[StreakCluster(Nclusters).Streaklets.Dec,A(ia).DecExtremes];
+                [~, crosstrack] = imUtil.streaks.fitGreatCircle(RA, Dec);
+                if max(crosstrack<Args.CrossTolerance)
+                    % add this tracklet to the cluster
+                    StreakCluster(Nclusters).Streaklets=...
+                        [StreakCluster(Nclusters).Streaklets,A(ia)];
+                    pool(ia)=false;
+                end
+            end
+            fprintf('   total of %d tracklets clustered\n',...
+                numel(StreakCluster(Nclusters).Streaklets));
+            % fit all together to populate the remaining AstroTrack fields
+            StreakCluster(Nclusters).fitGreatCircleArc
         end
     end
+    
+    % at this point, we should have exhausted the check for tiplets
+    maybetriplets=false;
+    
+    % if there is no tracklet with at least two neighbors, try those which
+    % have only one, and check the neighbors of the neighbor
+    
 end
 
+fprintf('%d triplet-seeded clusters found\n',Nclusters);
+
+% now append all clusters which have only two members. The information in C
+% is sufficient without testinng further for triplets
+
+% what is still in pool are the orphans
+Orphans=A(pool);
