@@ -32,11 +32,7 @@ function Result = forcedPhotOnDemand(Request, Args)
     %                   ~/.astropack/Passwords.yml. Default is [].
     %            'BasePath' - Base paths of the LAST data, searched in order
     %                   for each visit folder (see pipeline.last.queryDB.table2path).
-    %                   Default is ["/bigdata3/projects/last/data",
-    %                   "/bigdata2/projects/last/data", "/bigdata/projects/last/data",
-    %                   "/mnt/euclid/last/data", "/euclid/last/data"]
-    %                   (euclid's /bigdata is mounted on /mnt/euclid on
-    %                   archimedes and on /euclid on other computers).
+    %                   Default is pipeline.last.path.dataBasePaths.
     %            'Nworkers' - Maximum number of parallel workers of
     %                   forcedPhotFiles. Default is 0.
     % Output : - A structure with the fields:
@@ -81,21 +77,23 @@ function Result = forcedPhotOnDemand(Request, Args)
     arguments
         Request struct
         Args.DB        = [];
-        Args.BasePath  = ["/bigdata3/projects/last/data", "/bigdata2/projects/last/data", "/bigdata/projects/last/data", ...
-                          "/mnt/euclid/last/data", "/euclid/last/data"];
+        Args.BasePath  = pipeline.last.path.dataBasePaths();
         Args.Nworkers  = 0;
     end
 
-    Par = readRequest(Request);
+    % the request, and the option fixed_pos of this function
+    ErrId      = 'pipeline:last:phot:forcedPhotOnDemand:request';
+    [Par, Opt] = pipeline.last.queryDB.readOnDemandRequest(Request, 'ExtraParams',"fixed_pos", 'ErrorId',ErrId);
+    Par.FixedPos = true;
+    if isfield(Opt, 'fixed_pos')
+        if ~isscalar(Opt.fixed_pos) || ~(islogical(Opt.fixed_pos) || isnumeric(Opt.fixed_pos))
+            error(ErrId, 'params.fixed_pos must be true or false');
+        end
+        Par.FixedPos = logical(Opt.fixed_pos);
+    end
 
     % the database client: the native one, never the Java client db.Db
-    if isa(Args.DB, 'db.Db')
-        error('pipeline:last:phot:forcedPhotOnDemand:DB', ...
-              'The Java client db.Db is not used: give a db.mex.ClickHouseClient, or [] to open one');
-    end
-    if isempty(Args.DB)
-        Args.DB = db.Db.connectLASTdb('Client','native');
-    end
+    Args.DB = pipeline.last.queryDB.onDemandDB(Args.DB);
 
     Select = ["filename", "id_coadd", "projname", "diryear", "dirmon", "dirday", "subdir", ...
               "fieldid", "nodenumb", "mountnum", "camnum", "cropid", "pipever", "midjd", "fwhm", "airmass", ...
@@ -126,65 +124,6 @@ function Result = forcedPhotOnDemand(Request, Args)
         NoZP = sum(isnan(Result.Table.zp));
         if NoZP>0
             Result.Warnings{end+1} = sprintf('%d images without PT_ZP: no magnitudes and calibrated fluxes', NoZP);
-        end
-    end
-end
-
-function Par = readRequest(Request)
-    % Position, JD range and options of a request; an error for a bad request
-
-    Names = {'ra_deg', 'dec_deg', 'jd_start', 'jd_end'};
-    for I=1:1:numel(Names)
-        if ~isfield(Request, Names{I}) || ~isnumeric(Request.(Names{I})) || ~isscalar(Request.(Names{I})) || ~isfinite(Request.(Names{I}))
-            error('pipeline:last:phot:forcedPhotOnDemand:request', '%s must be a number', Names{I});
-        end
-    end
-    Par.RA      = double(Request.ra_deg);
-    Par.Dec     = double(Request.dec_deg);
-    Par.JDstart = double(Request.jd_start);
-    Par.JDend   = double(Request.jd_end);
-    if Par.RA<0 || Par.RA>360 || abs(Par.Dec)>90
-        error('pipeline:last:phot:forcedPhotOnDemand:request', 'Position out of range: ra_deg %g, dec_deg %g', Par.RA, Par.Dec);
-    end
-    if Par.JDend<Par.JDstart
-        error('pipeline:last:phot:forcedPhotOnDemand:request', 'jd_end is before jd_start');
-    end
-
-    Opt = struct();
-    if isfield(Request, 'params') && ~isempty(Request.params)
-        if ~isstruct(Request.params) || ~isscalar(Request.params)
-            error('pipeline:last:phot:forcedPhotOnDemand:request', 'params must be a structure');
-        end
-        Opt = Request.params;
-    end
-    Known   = {'fixed_pos', 'max_fwhm', 'min_limmag', 'max_airmass'};
-    Unknown = setdiff(fieldnames(Opt), Known);
-    if ~isempty(Unknown)
-        error('pipeline:last:phot:forcedPhotOnDemand:request', 'Unknown params: %s', strjoin(Unknown, ', '));
-    end
-
-    Par.FixedPos = true;
-    if isfield(Opt, 'fixed_pos')
-        if ~isscalar(Opt.fixed_pos) || ~(islogical(Opt.fixed_pos) || isnumeric(Opt.fixed_pos))
-            error('pipeline:last:phot:forcedPhotOnDemand:request', 'params.fixed_pos must be true or false');
-        end
-        Par.FixedPos = logical(Opt.fixed_pos);
-    end
-
-    % quality limits, as constraints of the image search
-    Limits = {'max_fwhm', 'fwhm', 'max'; 'min_limmag', 'limmag', 'min'; 'max_airmass', 'airmass', 'max'};
-    Par.Constraints = cell(0,2);
-    for I=1:1:size(Limits,1)
-        if isfield(Opt, Limits{I,1})
-            Val = Opt.(Limits{I,1});
-            if ~isnumeric(Val) || ~isscalar(Val) || ~isfinite(Val)
-                error('pipeline:last:phot:forcedPhotOnDemand:request', 'params.%s must be a number', Limits{I,1});
-            end
-            if strcmp(Limits{I,3}, 'max')
-                Par.Constraints(end+1,:) = {Limits{I,2}, [0 double(Val)]};
-            else
-                Par.Constraints(end+1,:) = {Limits{I,2}, [double(Val) 99]};
-            end
         end
     end
 end

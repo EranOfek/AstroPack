@@ -5,4 +5,6 @@
 % pipeline.last.queryDB.loadTable - Given a table output from last_visits query, load all the data products belonging to some Level/Product.
 % pipeline.last.queryDB.searchVisits - Search LAST visits by coordinates or fieldid/camnum/cropid
 % pipeline.last.queryDB.table2path - Given table with entries from last_visits DB table, prep full path + file nemaes to images.
+% pipeline.last.queryDB.onDemandDB - The LAST database client of an on-demand calculation: the native client, never the Java client db.Db
+% pipeline.last.queryDB.readOnDemandRequest - Read and check an on-demand request: position, JD range, image quality limits and other options
  help pipeline.last.queryDB.allFunList

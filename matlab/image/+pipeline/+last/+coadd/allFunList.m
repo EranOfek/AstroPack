@@ -5,4 +5,5 @@
 % pipeline.last.coadd.findReference - Find reference images based on fieldid, camnum, cropid
 % pipeline.last.coadd.loadReference - Load LAST reference image
 % pipeline.last.coadd.prepReference - One line description
+% pipeline.last.coadd.coaddOnDemand - Coadd of the LAST visit coadds around one sky position in a JD range, for an on-demand request
  help pipeline.last.coadd.allFunList

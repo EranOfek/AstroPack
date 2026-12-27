@@ -107,7 +107,7 @@ end
 
 function testJavaClientRefused(testCase)
     % the Java client db.Db is refused before any query (a db.Db object connects only when used)
-    Id = 'pipeline:last:phot:forcedPhotOnDemand:DB';
+    Id = 'pipeline:last:queryDB:onDemandDB:java';
 
     testCase.verifyError(@() pipeline.last.phot.forcedPhotOnDemand(testCase.TestData.Req, 'DB',db.Db), Id, ...
         'A db.Db client must be refused.');

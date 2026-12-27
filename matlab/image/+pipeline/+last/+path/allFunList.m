@@ -4,4 +4,5 @@
 % pipeline.last.path.constructCamDir - Construct a camera data directory name on LAST computers
 % pipeline.last.path.constructProjName - Construct full LAST ProjName for ImagePath file names
 % pipeline.last.path.constructRefDir - Construct references image directory in LAST or storage machines
+% pipeline.last.path.dataBasePaths - Base paths of the LAST processed data, in the order in which they are searched
  help pipeline.last.path.allFunList
