@@ -83,6 +83,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                   of Fn/Fr, see imProc.sub.registerPairs.
     %            'DumpComplexPath' - See AstroZOGY.subtractionD.
     %            'PrecompKxKySize' - See imProc.sub.subtractPairs.
+    %            'IncludeAstromNoise' - Scorr with the astrometric noise
+    %                   term, see AstroZOGY.subtractionScorr.
+    %            'SigmaAst' - The single-axis astrometric noise [pix] of
+    %                   both the New and the Ref (SigmaAstNew, SigmaAstRef
+    %                   of AstroZOGY.subtractionScorr).
     %            'GeoPos', 'INPOP', 'OrbEl', 'AsteroidSearchRad',
     %            'AsteroidLimMag', 'CometSearchRad', 'PixScale' - See
     %                   pipeline.last.transients.matchKnown.
@@ -197,6 +202,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Args.FallbackZP                     = [];
         Args.DumpComplexPath                = [];
         Args.PrecompKxKySize                = [];
+        Args.IncludeAstromNoise             = [];
+        Args.SigmaAst                       = [];
         Args.GeoPos                         = [];
         Args.INPOP                          = [];
         Args.OrbEl                          = [];

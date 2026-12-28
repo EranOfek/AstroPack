@@ -47,7 +47,7 @@ function testKnownDifferencesFromBlockDefaults(testCase)
         end
     end
     Known = {'readRefs.Warn', 'prepNew.populatePSFArgs', ...
-             'subtractPairs.subtractionDArgs', 'subtractPairs.subtractionSArgs'};
+             'subtractPairs.subtractionDArgs', 'subtractPairs.subtractionSArgs', 'subtractPairs.subtractionScorrArgs'};
     verifyEqual(testCase, sort(Diff), sort(Known));
 end
 
@@ -87,7 +87,7 @@ function testWrapperAppliesKeys(testCase)
     % pipelineIIm writes the keys given into Info.Args (no data: it stops at the RefPath check)
     [~, ~, ~, ~, Status, Info] = pipeline.last.pipes.pipelineIIm(tempname, 'RefPath',tempname, ...
                                      'Margin',32, 'MinOwnedPix',5e4, 'GaiaProperMotion',false, ...
-                                     'SubselectionFalse',{}, 'ProductPath','/x');
+                                     'SubselectionFalse',{}, 'ProductPath','/x', 'SigmaAst',0.05);
     verifyFalse(testCase, Status.Success);
     A = Info.Args;
     verifyEqual(testCase, A.makeDiffPairs.Margin, 32);
@@ -99,6 +99,7 @@ function testWrapperAppliesKeys(testCase)
     verifyEqual(testCase, A.buildTCL.SubselectionFalse, {});
     verifyEqual(testCase, A.evalInjection.SubselectionFalse, {});
     verifyEqual(testCase, A.saveProducts.Path, '/x');
+    verifyEqual(testCase, A.subtractPairs.subtractionScorrArgs, {'IncludeAstromNoise',true, 'SigmaAstNew',0.05, 'SigmaAstRef',0.05});
     % a key not given keeps the default
     P = pipeline.last.pipes.pipelineIImDefaults;
     verifyEqual(testCase, A.registerPairs, P.registerPairs);

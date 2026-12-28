@@ -101,11 +101,15 @@ function P = pipelineIImDefaults()
     P.injectSources = struct('AddNoise',false, 'Gain','GAIN', 'Seed',[], 'RecenterMethod','lanczos');
 
     % ----- 7. subtraction (StarCatName and StarCone of smearTemplate are set at run time) -----
+    % Scorr with the ZOGY astrometric noise term (off in pipelineII): the New-Ref offsets of the stars
+    % (~0.06 px per axis, mostly chromatic refraction) leave ~10-25 sigma in Scorr at every star with
+    % S/N >= 100 without it; sigma 0.1 px per image is the AstroZOGY.subtractionScorr default
+    ScorrArgs = {'IncludeAstromNoise',true, 'SigmaAstNew',0.1, 'SigmaAstRef',0.1};
     P.subtractPairs = struct('subtractionDArgs',{{'DumpComplexPath',''}}, 'ThresholdSubAssymSigma',3, ...
                              'RetryFr',false, 'RetryCriterion','OptMedianD', 'subAsFunFnArgs',{{'RangeFr',(0.8:0.02:1.2)}}, ...
                              'DoGabor',true, 'matchfilterGaborArgs',{{}}, ...
                              'subtractionSArgs',{{'smearTemplateArgs',{'StarCone',[], 'StarProperMotion',GaiaProperMotion}}}, ...
-                             'DoScorr',true, 'subtractionScorrArgs',{{}}, 'DoTranslient',true, ...
+                             'DoScorr',true, 'subtractionScorrArgs',{ScorrArgs}, 'DoTranslient',true, ...
                              'PrecompKxKySize','image', 'translientArgs',{{}}, 'DoDSDF',false);
 
     % ----- 8-10. candidates, known objects, flags (GaiaCatName of matchKnown is set at run time) -----
@@ -169,6 +173,8 @@ function P = pipelineIImDefaults()
     S.FallbackZP             = {'registerPairs.FallbackZP'};
     S.DumpComplexPath        = {'subtractPairs.subtractionDArgs.DumpComplexPath'};
     S.PrecompKxKySize        = {'subtractPairs.PrecompKxKySize'};
+    S.IncludeAstromNoise     = {'subtractPairs.subtractionScorrArgs.IncludeAstromNoise'};
+    S.SigmaAst               = {'subtractPairs.subtractionScorrArgs.SigmaAstNew', 'subtractPairs.subtractionScorrArgs.SigmaAstRef'};
     S.GeoPos                 = {'matchKnown.GeoPos'};
     S.INPOP                  = {'matchKnown.INPOP'};
     S.OrbEl                  = {'matchKnown.OrbEl'};
