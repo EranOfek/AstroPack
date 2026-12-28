@@ -5,5 +5,10 @@
 % pipeline.last.coadd.findReference - Find reference images based on fieldid, camnum, cropid
 % pipeline.last.coadd.loadReference - Load LAST reference image
 % pipeline.last.coadd.prepReference - One line description
-% pipeline.last.coadd.coaddOnDemand - Coadd of the LAST visit coadds around one sky position in a JD range, for an on-demand request
+% pipeline.last.coadd.coaddOnDemand - Coadd of the LAST visit coadds around one sky position, for an on-demand job
+% pipeline.last.coadd.onDemandWindow - The pixel grid of an on-demand coadd: the projection of the nearest reference grid cell, centered on a position
+% pipeline.last.coadd.selectOnDemandVisits - Select the visits of an on-demand coadd: those whose crops cover a circle around the position
+% pipeline.last.coadd.readOnDemandCoaddOptions - Read and check the options of an on-demand coadd: radius, size, stacking method, number of visits, products
+% pipeline.last.coadd.onDemandZeroPoint - The zero point of an on-demand coadd: its own calibration, else that of the input scaling for wrobust
+% pipeline.last.coadd.writeOnDemandCoadd - Write the image and catalog files of an on-demand coadd, named by the job ID
  help pipeline.last.coadd.allFunList

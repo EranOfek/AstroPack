@@ -103,6 +103,54 @@ function testBadRequest(testCase)
     testCase.verifyError(@() F(setfield(Req,'params',struct('aper',5))), Id, 'An unknown parameter must be an error.');
     testCase.verifyError(@() F(setfield(Req,'params',struct('max_fwhm','4'))), Id, 'A text limit must be an error.');
     testCase.verifyError(@() F(setfield(Req,'params',struct('fixed_pos','yes'))), Id, 'fixed_pos must be logical.');
+    testCase.verifyError(@() F(setfield(Req,'image_ids',"1")), Id, 'A JD range and image IDs together must be an error.');
+    testCase.verifyError(@() F(setfield(rmfield(Req,{'jd_start','jd_end'}),'image_ids',2231576058288194049)), Id, ...
+                         'A numeric image ID above 2^53 must be an error.');
+    testCase.verifyError(@() F(setfield(rmfield(Req,{'jd_start','jd_end'}),'image_ids',{'12a'})), Id, 'A non-decimal image ID must be an error.');
+    testCase.verifyError(@() F(setfield(Req,'job_id','job1')), Id, 'A job_id that is not a UUID must be an error.');
+    testCase.verifyError(@() F(rmfield(Req,'output_dir')), Id, 'A missing output_dir must be an error.');
+    testCase.verifyError(@() F(setfield(Req,'params',struct('output_format','xlsx'))), Id, 'An unknown output format must be an error.');
+end
+
+function testFilesWritten(testCase)
+    % the table in the requested format and the summary, named by the job
+    S   = testCase.TestData;
+    R   = pipeline.last.phot.forcedPhotOnDemand(S.Req, 'DB',S.DB, 'BasePath',S.Base);
+    Out = string(S.Req.output_dir);
+
+    testCase.verifyEqual(R.Files, [fullfile(Out, S.JobId+".parquet"); fullfile(Out, S.JobId+".json")], 'Files named by the job.');
+    P = parquetread(R.Files(1));
+    testCase.verifyEqual(height(P), 3, 'The parquet file must have a line per image.');
+    testCase.verifyEqual(string(P.image_id), R.Table.image_id, 'The parquet file must keep the exact image IDs.');
+    testCase.verifyEqual(P.flux_psf, R.Table.flux_psf, 'AbsTol',1e-9, 'The parquet file must hold the table.');
+    J = jsondecode(fileread(R.Files(2)));
+    testCase.verifyEqual(J.job_id, char(S.JobId), 'The summary must name the job.');
+    testCase.verifyEqual([J.images_found J.images_measured], [3 3], 'The summary must count the images.');
+
+    Req = S.Req;
+    Req.params = struct('output_format','csv');
+    R = pipeline.last.phot.forcedPhotOnDemand(Req, 'DB',S.DB, 'BasePath',S.Base);
+    testCase.verifyEqual(R.Files(1), fullfile(Out, S.JobId+".csv"), 'The csv file must be named by the job.');
+    testCase.verifyEqual(height(readtable(R.Files(1))), 3, 'The csv file must have a line per image.');
+end
+
+function testImageIds(testCase)
+    % a list of images instead of a JD range: exact IDs in the query, the missing ones reported
+    S   = testCase.TestData;
+    Req = rmfield(S.Req, {'jd_start','jd_end'});
+    Req.image_ids = [string(S.Ids(1:2)); "2231576058288194099"];
+    Req.params    = struct('max_fwhm',4);
+
+    Sql = sqlOf(Req);
+    testCase.verifyTrue(contains(Sql, "id_coadd IN (" + string(S.Ids(1)) + ", " + string(S.Ids(2)) + ", 2231576058288194099)"), ...
+                        'The query must hold the exact image IDs.');
+    testCase.verifyTrue(contains(Sql, 'fwhm'), 'The quality limits must apply to a list of images.');
+    testCase.verifyFalse(contains(extractAfter(Sql, 'WHERE'), 'midjd'), 'No JD range with a list of images.');
+
+    % the database returns the rows of the three test images
+    R = pipeline.last.phot.forcedPhotOnDemand(Req, 'DB',S.DB, 'BasePath',S.Base);
+    testCase.verifyEqual(R.NotFound, "2231576058288194099", 'The ID not found must be reported.');
+    testCase.verifyEqual(numel(R.Warnings), 2, 'A warning on the ID not found, and on the image without PT_ZP.');
 end
 
 function testJavaClientRefused(testCase)
@@ -130,8 +178,9 @@ function setupOnce(testCase)
     S.Y     = [90.2; 100.4; 90];
     S.MidJD = 2461000.5 + [0.1; 0.2; 0.3];
     S.Ids   = uint64(2231576058288194048) + uint64((1:3).');
-    S.Req   = struct('action','forced_photometry', 'request_id','test', 'ra_deg',150, 'dec_deg',20, ...
-                     'jd_start',2461000.5, 'jd_end',2461001.5);
+    S.JobId = "123e4567-e89b-12d3-a456-426614174000";
+    S.Req   = struct('action','forced_photometry', 'ra_deg',150, 'dec_deg',20, ...
+                     'jd_start',2461000.5, 'jd_end',2461001.5, 'job_id',S.JobId, 'output_dir',fullfile(S.Dir,'out'));
     Scale   = 1.25./3600;       % [deg/pix]
     Nx      = 200;
     Ny      = 180;

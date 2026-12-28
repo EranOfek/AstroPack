@@ -4,4 +4,5 @@
 % db.util.insertIntegerTime2table - Insert time or creation time in integer format to table or vector.
 %            db.util.prepRecords - convert a stack of AI/AH/AC into a struct of DB records for bulk injection
 %   db.util.read_xls2tableFormat - Read xls file containing DB table definitions and prepare structre
+% db.util.genInClause - Generate an SQL IN condition: a column in a list of values, or a tuple of columns in a list of tuples
  help db.util.allFunList
