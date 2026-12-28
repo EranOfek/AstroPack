@@ -7,8 +7,9 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
     %   imProc.sub.makeDiffPairs), at least 'EdgeDist' pixels from the
     %   image edge, on pixels covered by the registered Ref. With
     %   'Placement','clean' a source is also not placed on a pixel with one
-    %   of the 'BadBits' (in the New or the registered Ref mask, within
-    %   'BadRadius' pixels), within 'MinSepFWHM' FWHM of a source of the
+    %   of the 'BadBits' in the New mask or one of the 'RefBadBits' in the
+    %   registered Ref mask (within 'BadRadius' pixels), within
+    %   'MinSepFWHM' FWHM of a source of the
     %   New catalog, or of another injected source; with
     %   'Placement','random' only the edge, overlap and owned part tests
     %   are made.
@@ -42,9 +43,16 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
     %            'EdgeDist' - Minimum distance from the image edge [pix].
     %                   If empty, twice the PSF stamp half size.
     %                   Default is [].
-    %            'BadBits' - With 'clean', the mask bits to avoid.
+    %            'BadBits' - With 'clean', the New mask bits to avoid.
     %                   Default is {'NaN','Interpolated','NearEdge','Hole',
     %                   'Negative','Saturated','DarkHighVal','CR_DeltaHT'}.
+    %            'RefBadBits' - With 'clean', the registered Ref mask bits
+    %                   to avoid. Not the soft bits 'DarkHighVal' and
+    %                   'CR_DeltaHT': in a deep reference they are set on
+    %                   most pixels (one epoch with the bit is enough), and
+    %                   the transient filters read them from the New only.
+    %                   Default is {'NaN','Interpolated','NearEdge','Hole',
+    %                   'Negative','Saturated'}.
     %            'BadRadius' - With 'clean', the radius [pix] of the box
     %                   around the position in which no 'BadBits' pixel is
     %                   allowed. Default is 3.
@@ -86,6 +94,7 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
         Args.Placement                 = 'clean';
         Args.EdgeDist                  = [];
         Args.BadBits                   = {'NaN','Interpolated','NearEdge','Hole','Negative','Saturated','DarkHighVal','CR_DeltaHT'};
+        Args.RefBadBits                = {'NaN','Interpolated','NearEdge','Hole','Negative','Saturated'};
         Args.BadRadius                 = 3;
         Args.MinSepFWHM                = 3;
         Args.NoOverlapBit              = 'NaN';
@@ -138,7 +147,7 @@ function [InjCat, Info] = makeInjectionList(AD, PairInfo, Args)
         % the pixels to avoid
         Avoid = AD(Iad).Ref.MaskData.findBit(Args.NoOverlapBit);
         if Clean
-            Bad = New.MaskData.findBit(Args.BadBits, 'Method','any') | AD(Iad).Ref.MaskData.findBit(Args.BadBits, 'Method','any');
+            Bad = New.MaskData.findBit(Args.BadBits, 'Method','any') | AD(Iad).Ref.MaskData.findBit(Args.RefBadBits, 'Method','any');
             Bad = imdilate(Bad, true(2*Args.BadRadius+1));
             Avoid = Avoid | Bad;
             if ~New.isemptyCatalog
