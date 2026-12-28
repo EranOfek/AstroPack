@@ -43,6 +43,24 @@ function [Result] = measureLabPSF(Image, Args)
     %          it may take a faint sharp source or a cosmic ray hit for a hot pixel, and it misses
     %          a hot pixel on the core of a source or in the light of a broad one.
     %          .HotPix -- [X Y counts] of the hot pixels found within CutRadius of the measured source(s)
+    %          .R50err, .R80err, .FWHMerr -- 1-sigma uncertainties of R50, R80, FWHM due to the noise [pix].
+    %                   One image: the scatter of the values measured after the noise (background and photon)
+    %                   is drawn anew 'NumRedraw' times on the image. Repeated images ('Repeats'): the scatter
+    %                   of the values of the single images, divided by sqrt of their number.
+    %                   They do not include the error due to the undersampling (a few per cent for one
+    %                   sub-pixel position). NaN for the PSF reconstructed from several positions.
+    %                   NB: for a broad lopsided PSF (the visible band at 6 deg) the centroid has two
+    %                   solutions, R80 differs by 3% between them, and the uncertainties do not show it.
+    %                   For a faint source (S/N below 40) they are up to 1.7 times too large.
+    %          Repeated images ('Repeats', true): the images of the cube are exposures of the same source
+    %          at the SAME position. Their sum is measured as one image (.SNR is that of the sum);
+    %          .Single holds the results of each image. A hot pixel found in more than half of the images
+    %          (at least 3 are needed) is taken as confirmed: it is excluded from the measurement, with
+    %          a warning, and listed in
+    %          .HotConfirmed -- [X Y counts Nimages] (mean counts; the number of images it was found in),
+    %          while .HotPix then lists the hot pixels of the single images (e.g. cosmic rays; not excluded).
+    %          NB: the source does not move between the repeats, so a faint sharp source next to
+    %          the measured one is confirmed in the same way as a hot pixel.
     %          The widths are those of the reconstructed PSF, .X, .Y, .SNR are vectors, and in addition:
     %          .PSFfine, .FineStep -- the reconstructed PSF (as imaged, sum 1) and its step [pix]
     %          .Single -- structure array with the results for each of the sources
@@ -55,6 +73,7 @@ function [Result] = measureLabPSF(Image, Args)
     %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465])      % the source next to this position
     %          Res = ultrasat.measureLabPSF(cat(3,Im1,Im2,Im3,Im4))       % the PSF from 4 shifted images
     %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465; 479.2 465; 488.5 465; 497.9 465]) % from 4 sources
+    %          Res = ultrasat.measureLabPSF(Cube10,'Repeats',true,'SrcXY',[470 465]) % 10 exposures at one position
     arguments
         Image          = 'sim';     
         Args.DataFile  = [];          % input data file(s) with image in counts (e-) or ADU
@@ -91,6 +110,9 @@ function [Result] = measureLabPSF(Image, Args)
                                       % a 6-sigma pixel in every few cut-outs
         Args.HotFrac   = 0.1;         % maximal counts of the adjacent pixels relative to the hot pixel; next to the
                                       % peak of the sharpest ULTRASAT PSF the brightest adjacent pixel has above 0.25
+        Args.Repeats   = false;       % the images of the cube are repeated exposures at the same position
+                                      % (false: the same source at different sub-pixel positions)
+        Args.NumRedraw = 100;         % number of noise redraws for the uncertainties of one image; 0 - none
         Args.Plot      = false;
     end
     
@@ -175,7 +197,40 @@ function [Result] = measureLabPSF(Image, Args)
         Image(BadMask)   = NaN;
         ImageBS(BadMask) = NaN;
     end
-    HotValue = ImageBS(Hot);
+    % repeated images: a hot pixel found in most of them is confirmed and excluded
+    IsRepeats = Args.Repeats && Nimage > 1;
+    if IsRepeats && Nxy > 1
+        error('measureLabPSF: with Repeats give one row of SrcXY, exiting..');
+    end
+    HotConf = zeros(0, 4);
+    if IsRepeats && Args.HotPixel && Nimage >= 3
+        NumFlag   = sum(Hot, 3);
+        Confirmed = NumFlag > Nimage./2;
+        [ConfY, ConfX] = find(Confirmed);
+        MeanBS    = mean(ImageBS, 3, 'omitnan');
+        HotConf   = [ConfX, ConfY, double(MeanBS(Confirmed)), NumFlag(Confirmed)];
+        Confirmed = repmat(Confirmed, 1, 1, Nimage);
+        Hot       = Hot & ~Confirmed;
+        Image(Confirmed)   = NaN;
+        ImageBS(Confirmed) = NaN;
+    end
+    % the list of the hot pixels which are not excluded
+    HotValue = double(ImageBS(Hot));
+    [HotY, HotX, HotIm] = ind2sub(size(Hot), find(Hot));
+    % repeated images: their sum is measured as one image
+    if IsRepeats
+        Rep     = struct('ImageBS',ImageBS, 'BackVar',BackVar);
+        Image   = Nimage.*mean(Image, 3, 'omitnan');
+        ImageBS = Nimage.*mean(ImageBS, 3, 'omitnan');
+        BackVar = tools.math.stat.rstd(double(ImageBS(isfinite(ImageBS)))).^2;
+        HotIm(:) = 1;
+        Nimage  = 1;
+        Nsrc    = 1;
+        ImInd   = 1;
+        if ~isempty(SrcXY)
+            SrcXY = SrcXY(1,:);
+        end
+    end
 
     % measure the sources one by one
     for Isrc = Nsrc:-1:1
@@ -203,18 +258,47 @@ function [Result] = measureLabPSF(Image, Args)
         Result.Single      = rmfield(Single, 'EdgeFrac');
     end
 
+    % the uncertainties due to the noise
+    if IsRepeats
+        % each of the repeated images, starting from the position in their sum
+        for Irep = numel(Rep.BackVar):-1:1
+            RepRes(Irep) = rmfield(measureSingle(Rep.ImageBS(:,:,Irep), Rep.BackVar(Irep), Result.X, Result.Y, Args), 'EdgeFrac');
+        end
+        Result.Single = RepRes;
+        Values = [vertcat(RepRes.R50), vertcat(RepRes.R80), vertcat(RepRes.FWHM)];
+        Ngood  = sum(isfinite(Values), 1);
+        Err    = std(Values, 0, 1, 'omitnan')./sqrt(Ngood);
+        Err(Ngood < 3) = NaN;
+        if any(Ngood < 3) && Args.NumRedraw > 0
+            Err = redrawErrors(ImageBS, BackVar, Result.X, Result.Y, Args);
+        end
+    elseif Nsrc==1 && Args.NumRedraw > 0
+        Err = redrawErrors(ImageBS, BackVar, Result.X, Result.Y, Args);
+    else
+        Err = NaN(1, 3);
+    end
+    Result.R50err  = Err(1);
+    Result.R80err  = Err(2);
+    Result.FWHMerr = Err(3);
+
+    % the confirmed hot pixels near the measured source (excluded)
+    ConfNear = hypot(HotConf(:,1) - Result.X(1), HotConf(:,2) - Result.Y(1)) <= Args.CutRadius;
+    Result.HotConfirmed = HotConf(ConfNear,:);
+    if any(ConfNear)
+        warning('ultrasat:measureLabPSF:hotPixelConfirmed', ...
+            '%d hot pixel(s) within %g pix of the source (the brightest of %.0f counts) are found in most of the repeated images and are excluded from the measurement, see .HotConfirmed', ...
+            sum(ConfNear), Args.CutRadius, max(HotConf(ConfNear,3)));
+    end
     % the hot pixels near the measured sources
-    HotInd = find(Hot);
-    [HotY, HotX, HotIm] = ind2sub(size(Hot), HotInd);
-    HotNear = false(numel(HotInd), 1);
-    HotDist = Inf(numel(HotInd), 1);
+    HotNear = false(numel(HotX), 1);
+    HotDist = Inf(numel(HotX), 1);
     for Isrc = 1:Nsrc
         Dist    = hypot(HotX - Single(Isrc).X, HotY - Single(Isrc).Y);
         Dist(HotIm ~= ImInd(Isrc)) = Inf;
         HotDist = min(HotDist, Dist);
         HotNear = HotNear | Dist <= Args.CutRadius;
     end
-    Result.HotPix = [HotX(HotNear), HotY(HotNear), double(HotValue(HotNear))];
+    Result.HotPix = [HotX(HotNear), HotY(HotNear), HotValue(HotNear)];
     if any(HotNear)
         warning('ultrasat:measureLabPSF:hotPixelNearSource', ...
             '%d hot pixel(s) within %g pix of the source (nearest at %.1f pix, the brightest of %.0f counts) are not excluded: R50 and R80 may be biased, see .HotPix and BadMask', ...
@@ -223,8 +307,10 @@ function [Result] = measureLabPSF(Image, Args)
     % warn about the excluded (non-finite, masked) pixels near the measured sources
     NumBad  = 0;
     MinDist = Inf;
+    IsConf = false(size(Image,1), size(Image,2));
+    IsConf(sub2ind(size(IsConf), HotConf(:,2), HotConf(:,1))) = true;   % reported above
     for Isrc = 1:Nsrc
-        [BadY, BadX] = find(~isfinite(Image(:,:,ImInd(Isrc))));
+        [BadY, BadX] = find(~isfinite(Image(:,:,ImInd(Isrc))) & ~IsConf);
         Dist    = hypot(BadX - Single(Isrc).X, BadY - Single(Isrc).Y);
         NumBad  = NumBad + sum(Dist <= Args.CutRadius);
         MinDist = min([MinDist; Dist]);
@@ -334,6 +420,33 @@ function [Result, CoreXY] = measureSingle(Image, BackVar, X, Y, Args)
     % Output : - structure with the results (see measureLabPSF) and the fraction of light at the stamp edge
     %          - [X Y] of the centroid within CentRadius
     % Author : A.M. Krassilchtchikov (Nov 2026)
+    [Width, X, Y, CoreXY] = measureWidths(Image, X, Y, Args);
+    % cut out the source PSF
+    Cube = imUtil.cut.image2cutouts(Image, X, Y, Args.CutRadius);
+    % normalize the PSF
+    % 'omitnan': image2cutouts now NaN-pads cutout pixels outside the
+    % image (issue #1199); without omitnan a single edge pixel would
+    % NaN out the whole normalization.
+    PSF = Cube./sum(Cube,'all','omitnan');
+    % Gaussian fit
+    Fit = fitGaussPixel(double(Cube), 1, [X-round(X), Y-round(Y)], Width.R50);
+    % summarize the results
+    Noise    = sqrt(pi.*Args.CutRadius.^2.*(1-0.85.^2).*BackVar + max(Width.EdgeFlux,0));
+    Result   = summarizeWidths(PSF, X, Y, Width, Fit, BackVar, Width.Flux, Args);
+    Result.EdgeFrac = Width.EdgeFlux./Width.Flux .* (Width.EdgeFlux > 5.*Noise);
+end
+
+function [Width, X, Y, CoreXY] = measureWidths(Image, X, Y, Args)
+    % Centroid, curve of growth and widths of a source in one image
+    % Input  : - background-subtracted image
+    %          - X of the source
+    %          - Y of the source
+    %          - the arguments of measureLabPSF
+    % Output : - structure with Flux, R50, R80, FWHM, EdgeFlux (beyond 85% of CutRadius)
+    %          - X of the centroid
+    %          - Y of the centroid
+    %          - [X Y] of the centroid within CentRadius
+    % Author : A.M. Krassilchtchikov (Dec 2026)
     [X, Y] = sourceCentroid(Image, X, Y, Args.CentRadius);
     CoreXY = [X, Y];
     [Radius, CumSum, R50] = measureGrowth(Image, X, Y, Args.CutRadius);
@@ -348,19 +461,33 @@ function [Result, CoreXY] = measureSingle(Image, BackVar, X, Y, Args)
     Width.R80   = encircledRadius(Radius, CumSum./Width.Flux, 0.8);
     Width.FWHM  = fineFWHM(fineStamp(Image, X, Y, Args.CutRadius, 1./FineStep), FineStep, Args.CutRadius, R50);
     Width.EdgeFlux = Width.Flux - interp1(Radius, CumSum, 0.85.*Args.CutRadius);
-    % cut out the source PSF
-    Cube = imUtil.cut.image2cutouts(Image, X, Y, Args.CutRadius);
-    % normalize the PSF
-    % 'omitnan': image2cutouts now NaN-pads cutout pixels outside the
-    % image (issue #1199); without omitnan a single edge pixel would
-    % NaN out the whole normalization.
-    PSF = Cube./sum(Cube,'all','omitnan');
-    % Gaussian fit
-    Fit = fitGaussPixel(double(Cube), 1, [X-round(X), Y-round(Y)], Width.R50);
-    % summarize the results
-    Noise    = sqrt(pi.*Args.CutRadius.^2.*(1-0.85.^2).*BackVar + max(Width.EdgeFlux,0));
-    Result   = summarizeWidths(PSF, X, Y, Width, Fit, BackVar, Width.Flux, Args);
-    Result.EdgeFrac = Width.EdgeFlux./Width.Flux .* (Width.EdgeFlux > 5.*Noise);
+end
+
+function Err = redrawErrors(Image, BackVar, X, Y, Args)
+    % Uncertainties of R50, R80, FWHM of a source due to the noise: the scatter of the values
+    %   measured after the noise is drawn anew on the image (to the first order, the added noise
+    %   moves the values as the noise of the image has moved them)
+    % Input  : - background-subtracted image [counts]
+    %          - background variance
+    %          - X of the source
+    %          - Y of the source
+    %          - the arguments of measureLabPSF
+    % Output : - [R50err R80err FWHMerr] [pix]
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Half   = Args.CutRadius + 6;
+    [SizeY, SizeX] = size(Image);
+    VecX   = max(1, round(X)-Half):min(SizeX, round(X)+Half);
+    VecY   = max(1, round(Y)-Half):min(SizeY, round(Y)+Half);
+    Crop   = double(Image(VecY, VecX));
+    Sigma  = sqrt(BackVar + max(Crop, 0));
+    % its own stream of random numbers: the result is repeatable, the global stream is not touched
+    Stream = RandStream('mt19937ar', 'Seed', 1);
+    Values = NaN(Args.NumRedraw, 3);
+    for Idraw = 1:Args.NumRedraw
+        Width = measureWidths(Crop + Sigma.*randn(Stream, size(Crop)), X-VecX(1)+1, Y-VecY(1)+1, Args);
+        Values(Idraw,:) = [Width.R50, Width.R80, Width.FWHM];
+    end
+    Err = std(Values, 0, 1, 'omitnan');
 end
 
 function [Result, EdgeFrac] = measureCombined(Image, BackVar, ImInd, X, Y, CoreXY, Args)
@@ -447,6 +574,9 @@ function Result = summarizeWidths(PSF, X, Y, Width, Fit, BackVar, Flux, Args)
     Result.X2   = Fit.X2;
     Result.Y2   = Fit.Y2;
     Result.XY   = Fit.XY;
+    Result.R50err  = NaN;
+    Result.R80err  = NaN;
+    Result.FWHMerr = NaN;
 end
 
 function Ropt = opticalRadius(R, Level)
