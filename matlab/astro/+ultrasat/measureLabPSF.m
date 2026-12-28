@@ -34,8 +34,15 @@ function [Result] = measureLabPSF(Image, Args)
     %          0.5 pix from all of them, which removes most of the error due to the undersampling.
     %          At least 4 positions spread over the pixel (steps of 0.4-0.5 pix) are needed.
     %          Sources in the same image should be at least 2.5*R50 apart.
-    %          Non-finite pixels (NaN, Inf) are ignored by the source search and count as no light
-    %          in the measurement; a warning is given if any are within CutRadius of a measured source.
+    %          Non-finite pixels (NaN, Inf) and the pixels of BadMask are ignored by the source search and
+    %          excluded from the measurement: they add no light to R50, R80, FWHM, and are left out of the
+    %          fit of the reconstructed PSF; a warning is given if any are within CutRadius of a measured source.
+    %          Isolated hot pixels are searched for (see 'HotPixel') and reported, but not excluded: a warning
+    %          is given if any are within CutRadius of a measured source. To exclude them, put them into BadMask.
+    %          The search tells a hot pixel from a source only by the lack of light in the adjacent pixels:
+    %          it may take a faint sharp source or a cosmic ray hit for a hot pixel, and it misses
+    %          a hot pixel on the core of a source or in the light of a broad one.
+    %          .HotPix -- [X Y counts] of the hot pixels found within CutRadius of the measured source(s)
     %          The widths are those of the reconstructed PSF, .X, .Y, .SNR are vectors, and in addition:
     %          .PSFfine, .FineStep -- the reconstructed PSF (as imaged, sum 1) and its step [pix]
     %          .Single -- structure array with the results for each of the sources
@@ -74,6 +81,16 @@ function [Result] = measureLabPSF(Image, Args)
                                       % The ULTRASAT PSF is undersampled (sigma ~0.7 pix), so the
                                       % fwhm_fromMoments default [0.1 1.5 4] rejects it;
                                       % the widest template is for the defocused sources
+        Args.BadMask   = [];          % mask of the bad pixels (non-zero = bad) to be excluded from the measurement:
+                                      % a matrix of the image size (for all the images) or a cube; if empty, no mask
+        Args.HotPixel  = true;        % search for isolated hot pixels and warn about them: a pixel is hot if it is
+                                      % HotSigma above its 4 adjacent pixels, while each of them
+                                      % has less than HotFrac of its counts (within the noise)
+        Args.HotSigma  = 10;          % threshold of a hot pixel in the units of the noise (of the background and of the
+                                      % light around the pixel); the Poisson noise of a low background gives
+                                      % a 6-sigma pixel in every few cut-outs
+        Args.HotFrac   = 0.1;         % maximal counts of the adjacent pixels relative to the hot pixel; next to the
+                                      % peak of the sharpest ULTRASAT PSF the brightest adjacent pixel has above 0.25
         Args.Plot      = false;
     end
     
@@ -141,6 +158,25 @@ function [Result] = measureLabPSF(Image, Args)
         BackVar(Iim)   = tools.math.stat.rstd(Frame(:)).^2;
     end
 
+    % search for the isolated hot pixels (they are only reported) and exclude the pixels of the bad pixel mask
+    Hot = false(size(Image));
+    if Args.HotPixel
+        for Iim = 1:Nimage
+            Hot(:,:,Iim) = findHotPixels(ImageBS(:,:,Iim), BackVar(Iim), Args.HotSigma, Args.HotFrac);
+        end
+    end
+    if ~isempty(Args.BadMask)
+        BadMask = Args.BadMask ~= 0;
+        if size(BadMask,1)~=size(Image,1) || size(BadMask,2)~=size(Image,2) || ~any(size(BadMask,3)==[1 Nimage])
+            error('measureLabPSF: BadMask should have the size of the image (1 plane or 1 per image), exiting..');
+        end
+        BadMask = repmat(BadMask, 1, 1, Nimage./size(BadMask,3));
+        Hot     = Hot & ~BadMask;
+        Image(BadMask)   = NaN;
+        ImageBS(BadMask) = NaN;
+    end
+    HotValue = ImageBS(Hot);
+
     % measure the sources one by one
     for Isrc = Nsrc:-1:1
         if isempty(SrcXY)
@@ -167,7 +203,24 @@ function [Result] = measureLabPSF(Image, Args)
         Result.Single      = rmfield(Single, 'EdgeFrac');
     end
 
-    % warn about non-finite pixels near the measured sources: they count as no light
+    % the hot pixels near the measured sources
+    HotInd = find(Hot);
+    [HotY, HotX, HotIm] = ind2sub(size(Hot), HotInd);
+    HotNear = false(numel(HotInd), 1);
+    HotDist = Inf(numel(HotInd), 1);
+    for Isrc = 1:Nsrc
+        Dist    = hypot(HotX - Single(Isrc).X, HotY - Single(Isrc).Y);
+        Dist(HotIm ~= ImInd(Isrc)) = Inf;
+        HotDist = min(HotDist, Dist);
+        HotNear = HotNear | Dist <= Args.CutRadius;
+    end
+    Result.HotPix = [HotX(HotNear), HotY(HotNear), double(HotValue(HotNear))];
+    if any(HotNear)
+        warning('ultrasat:measureLabPSF:hotPixelNearSource', ...
+            '%d hot pixel(s) within %g pix of the source (nearest at %.1f pix, the brightest of %.0f counts) are not excluded: R50 and R80 may be biased, see .HotPix and BadMask', ...
+            sum(HotNear), Args.CutRadius, min(HotDist), max(HotValue(HotNear)));
+    end
+    % warn about the excluded (non-finite, masked) pixels near the measured sources
     NumBad  = 0;
     MinDist = Inf;
     for Isrc = 1:Nsrc
@@ -178,7 +231,7 @@ function [Result] = measureLabPSF(Image, Args)
     end
     if NumBad > 0
         warning('ultrasat:measureLabPSF:nonFiniteNearSource', ...
-            '%d non-finite pixel(s) within %g pix of the source (nearest at %.1f pix) are counted as no light: R50 and R80 may be biased', ...
+            '%d non-finite or masked pixel(s) within %g pix of the source (nearest at %.1f pix) are excluded from the measurement: R50 and R80 may be biased', ...
             NumBad, Args.CutRadius, MinDist);
     end
     % warn if there is still light at the edge of the stamp
@@ -612,7 +665,8 @@ function [Coef, Knot, X, Y, Flux] = reconstructPSF(Image, BackVar, ImInd, X, Y, 
     PosHalf  = 6;      % half-size of the box in which the positions are refined [pix]
     Nsrc     = numel(X);
     Image    = double(Image);
-    Image(isnan(Image)) = 0;
+    Bad      = ~isfinite(Image);   % excluded from the fit
+    Image(Bad) = 0;
     [SizeY, SizeX, Nimage] = size(Image);
     Edge     = MaxRadius + 1;
     Knot     = -(Edge+2.*GridStep):GridStep:(Edge+2.*GridStep);
@@ -641,7 +695,7 @@ function [Coef, Knot, X, Y, Flux] = reconstructPSF(Image, BackVar, ImInd, X, Y, 
         for Iim = 1:Nimage
             Frame    = Image(:,:,Iim);
             IndSrc   = find(ImInd(:).'==Iim);
-            Pixels{Iim} = find(nearSource(X(IndSrc), Y(IndSrc), MaxRadius+0.5, [SizeY SizeX]));
+            Pixels{Iim} = find(nearSource(X(IndSrc), Y(IndSrc), MaxRadius+0.5, [SizeY SizeX]) & ~Bad(:,:,Iim));
             Total    = sparse(numel(Pixels{Iim}), Nk.^2);
             for Isrc = IndSrc
                 Design{Isrc} = splineDesign(Pixels{Iim}, [SizeY SizeX], X(Isrc), Y(Isrc), Knot, Edge);
@@ -690,6 +744,7 @@ function [Coef, Knot, X, Y, Flux] = reconstructPSF(Image, BackVar, ImInd, X, Y, 
                     Own  = Own(VecY, VecX);
                     Var  = BackVar(Iim) + max(Frame(VecY,VecX), 0);
                     Var  = Var + 1e-6.*max(Var,[],'all');
+                    Var(Bad(VecY,VecX,Iim)) = Inf;
                     Fun  = @(Pos) positionChi2(Pos, Own, Var, VecX, VecY, Coef, Knot);
                     Pos  = fminsearch(Fun, [X(Isrc) Y(Isrc)], optimset('TolX',2e-3, 'TolFun',1e-2, 'Display','off', 'MaxIter',60));
                     if hypot(Pos(1)-X(Isrc), Pos(2)-Y(Isrc)) < 1
@@ -700,6 +755,26 @@ function [Coef, Knot, X, Y, Flux] = reconstructPSF(Image, BackVar, ImInd, X, Y, 
             end
         end
     end
+end
+
+function Hot = findHotPixels(Image, BackVar, Nsigma, Frac)
+    % Find isolated hot pixels: a pixel well above the background, the 4 adjacent pixels of which
+    %   have too little light for a source (the PSF spreads the light of a source over the neighbours)
+    % Input  : - background-subtracted image
+    %          - background variance
+    %          - threshold in the units of the background noise
+    %          - maximal counts of the adjacent pixels relative to the pixel
+    % Output : - logical matrix of the hot pixels
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    % the adjacent pixels outside the image and the non-finite ones do not count
+    Pad = -Inf(size(Image)+2, 'like', Image);
+    Pad(2:end-1, 2:end-1) = Image;
+    Pad(~isfinite(Pad))   = -Inf;
+    MaxAdj = max(max(Pad(1:end-2, 2:end-1), Pad(3:end, 2:end-1)), max(Pad(2:end-1, 1:end-2), Pad(2:end-1, 3:end)));
+    % the noise includes the photon noise of the light around the pixel (the image is in counts)
+    Around = max(MaxAdj, 0);
+    Noise  = sqrt(BackVar + Around);
+    Hot    = isfinite(Image) & Image - Around > Nsigma.*Noise & MaxAdj < Frac.*Image + Noise;
 end
 
 function Flag = nearSource(X, Y, Radius, SizeYX)
