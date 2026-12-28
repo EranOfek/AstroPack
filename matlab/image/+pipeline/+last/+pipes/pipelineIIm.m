@@ -36,73 +36,62 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %   the columns REFID and OWNED at the end of the candidate catalogs,
     %   the pair keywords in the header of D, and D zero outside the
     %   reference ('ZeroUncovered').
+    %   All the default arguments are in
+    %   pipeline.last.pipes.pipelineIImDefaults, and only there: each block
+    %   gets its complete set of arguments from it, never a default of its
+    %   own. The final arguments of the run are returned in Info.Args.
     % Input  : - The visit directory holding the sub image coadds, or an
     %            AstroImage array of the New images.
     %          * ...,key,val,...
-    %            'RefPath' - The reference images directory. If empty,
-    %                   /<computer name>/data/references. Default is ''.
-    %            'RefLayout' - 'field' | 'grid', see
-    %                   pipeline.last.reference.findRefsForNew.
-    %                   Default is 'field'.
-    %            'RefMode' - 'nearest' | 'all', see
-    %                   pipeline.last.reference.findRefsForNew.
-    %                   Default is 'nearest'.
-    %            'OwnerRule' - With several references per New, the rule
-    %                   dividing the New among them, see
-    %                   imProc.sub.makeDiffPairs. Default is 'centerorder'.
-    %            'MinOwnedPix' - The minimum owned area [pix] of a pair, see
-    %                   imProc.sub.makeDiffPairs. Default is 1e5.
-    %            'SameTelOnly' - Default is false.
-    %            'MaximumCenterOffset' - The maximum distance between the
-    %                   New and Ref centers [deg]. Default is 0.86.
+    %            'Defaults' - A structure like the output of
+    %                   pipeline.last.pipes.pipelineIImDefaults, to run
+    %                   with other defaults. If empty, pipelineIImDefaults.
+    %                   Default is struct().
+    %            The keys below set the values of pipelineIImDefaults named
+    %            in its field Shortcuts (the block arguments are in the help
+    %            of each block). If not given, or [], the value of the
+    %            defaults structure is used.
+    %            'RefPath' - The reference images directory ('' is
+    %                   /<computer name>/data/references).
+    %            'RefLayout' - 'field' | 'grid' (findRefsForNew 'Layout').
+    %            'RefMode' - 'nearest' | 'all' (findRefsForNew 'Mode').
+    %            'SameTelOnly', 'MaximumCenterOffset' - See findRefsForNew.
     %            'MinimumNCoadd' - A New with fewer coadded images is not
-    %                   searched. Default is 18.
+    %                   searched.
     %            'CropIDs' - If not empty, search only these crops.
-    %                   Default is [].
-    %            'Owned' - 'flag' | 'cut': keep the candidates outside the
-    %                   owned part of their pair with OWNED 0, or remove
-    %                   them, see imProc.sub.findCandidates.
-    %                   Default is 'flag'.
+    %            'OwnerRule', 'MinOwnedPix', 'Margin' - With several
+    %                   references per New, the rule dividing the New
+    %                   among them, the minimum owned area [pix] of a pair,
+    %                   and the margin [pix] of the working box around the
+    %                   owned part, see imProc.sub.makeDiffPairs.
+    %            'Owned' - 'flag' | 'cut', see imProc.sub.findCandidates.
     %            'MinimumOverlapFraction' - The minimum overlap of a pair
-    %                   over its owned part (the whole New with one
-    %                   reference). Default is 0.5.
+    %                   over its owned part, see imProc.sub.registerPairs.
     %            'RefCatName' - The Gaia catalog, used if the New images
-    %                   have no usable AST_CAT keyword. Default is 'GAIADR3'.
+    %                   have no usable AST_CAT keyword.
     %            'GaiaCone' - The Gaia cones of the visit from pipelineI.
-    %                   Default is [].
-    %            'GaiaProperMotion' - Default is true.
-    %            'RePopRefPSF' - Re-populate the Ref PSF. Default is true.
-    %            'RePopNewPSF' - Re-populate the New PSF. Default is true.
-    %            'RefPopulatePSFArgs' - populatePSF arguments of the Ref.
-    %                   Default is {'Method','new'} (the uniPSF defaults).
-    %            'NewPopulatePSFArgs' - populatePSF arguments of the New.
-    %                   Default is the pinned pre-uniPSF recipe of pipelineII.
-    %            'PsfPhotMethod' - Default is '2DGN'.
-    %            'ShiftMethod' - Default is 'fft'.
+    %            'GaiaProperMotion' - Apply the Gaia proper motions.
+    %            'RePopRefPSF', 'RePopNewPSF' - Re-populate the PSF of the
+    %                   references / New images.
+    %            'RefPopulatePSFArgs', 'NewPopulatePSFArgs' - populatePSF
+    %                   arguments of the references / New images.
+    %            'PsfPhotMethod', 'ShiftMethod' - See imProc.sub.prepSubImage.
     %            'ApplyCalibration' - Run fitPhotCalibTrans on images
     %                   without PT_SPEC (block 3) and calibrateTransients
-    %                   (block 10). Default is true.
-    %            'NewZP', 'RefZP' - The zero point keywords of Fn/Fr.
-    %                   Default is 'PT_ZP'.
-    %            'FallbackZP' - See imProc.sub.registerPairs.
-    %                   Default is 'PH_ZP'.
-    %            'DumpComplexPath' - See AstroZOGY.subtractionD. Default is ''.
+    %                   (block 10).
+    %            'NewZP', 'RefZP', 'FallbackZP' - The zero point keywords
+    %                   of Fn/Fr, see imProc.sub.registerPairs.
+    %            'DumpComplexPath' - See AstroZOGY.subtractionD.
     %            'PrecompKxKySize' - See imProc.sub.subtractPairs.
-    %                   Default is 'image'.
-    %            'GeoPos' - Default is [35.05 30.04 415].
-    %            'INPOP' - A populated celestial.INPOP. If empty, made in
-    %                   matchKnown. Default is [].
-    %            'OrbEl' - The asteroid orbital elements. If empty, loaded
-    %                   in matchKnown. Default is [].
-    %            'AsteroidSearchRad' - [arcsec]. Default is 10.
-    %            'AsteroidLimMag' - Default is 21.5.
-    %            'CometSearchRad' - [arcsec]. Default is 90.
-    %            'PixScale' - [arcsec/pix]. Default is 1.25.
-    %            'FilterConfigFile' - Default is ''.
+    %            'GeoPos', 'INPOP', 'OrbEl', 'AsteroidSearchRad',
+    %            'AsteroidLimMag', 'CometSearchRad', 'PixScale' - See
+    %                   pipeline.last.transients.matchKnown.
+    %            'FilterConfigFile', 'AddMeta' - See
+    %                   pipeline.last.transients.flagCandidates.
     %            'InjectedSrcs' - [RA, Dec] [deg] of sources injected
     %                   before this pipeline (e.g. in the epochs), excluded
     %                   from the overdensity comparison of
-    %                   imProc.sub.flagNonTransients. Default is [].
+    %                   imProc.sub.flagNonTransients.
     %            'Injection' - Artificial sources injected into the New
     %                   images after the registration:
     %                   'none' - no injection.
@@ -114,24 +103,19 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %                       separately (blocks 7-10 run a second time, on the
     %                       copies); TCL1/TCL2 come from the pairs without
     %                       injection, unchanged.
-    %                   Default is 'none'.
     %            'InjectionList' - The table of the sources to inject (see
     %                   imProc.sub.makeInjectionList). If empty, made
-    %                   by makeInjectionList. Default is table().
-    %            'AddMeta' - Default is true.
+    %                   by makeInjectionList.
     %            'ZeroUncovered' - Set D to zero outside the reference, with
-    %                   the NaN bit in its mask, see
-    %                   imProc.sub.pairProducts. Default is true.
+    %                   the NaN bit in its mask, see imProc.sub.pairProducts.
     %            'SaveProducts' - Write the products of the pairs and TCL1,
     %                   see pipeline.last.transients.saveProducts.
-    %                   Default is false.
     %            'ProductPath' - The directory of the products. If empty,
-    %                   the directory of each New image. Default is ''.
-    %            'KillDuplicates' - Default is true.
+    %                   the directory of each New image.
+    %            'KillDuplicates' - See pipeline.last.transients.buildTCL.
     %            'SubselectionFalse' - The FLAGS_TRANSIENT bits that remove
-    %                   a candidate from TCL2. Default is {'BadPixelHard',
-    %                   'LIMMAG', 'Negative', 'Overdensity', 'PVDist',
-    %                   'Streak', 'PSFShape'}.
+    %                   a candidate from TCL2 (and from the injection
+    %                   recovery).
     %            'findRefsForNewArgs', 'readRefsArgs', 'prepRefArgs',
     %            'prepNewArgs', 'makeDiffPairsArgs', 'registerPairsArgs',
     %            'subtractPairsArgs', 'findCandidatesArgs', 'matchKnownArgs',
@@ -140,7 +124,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            'makeInjectionListArgs', 'injectSourcesArgs',
     %            'evalInjectionArgs' - Cell arrays of
     %                   additional arguments to pass to each block; they
-    %                   come last, so they override the arguments above.
+    %                   come last, so they override all the values above
+    %                   and those set at run time.
     %                   Default is {}.
     % Output : - The AstroZOGY object array of the searched pairs; the
     %            header of each has the pair keywords (REFID, FN, FR,
@@ -163,7 +148,8 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     %            .Select (one element per New: NCOADD, BelowMinNCoadd,
     %            NoCatalog, NotInCropIDs, Searched), .FindRefs, .ReadRefs,
     %            .PrepRef, .PrepNew, .MakePairs, .PairInfo, .Sub, .Find,
-    %            .Match, .Flag, .TCL, .Products, .GaiaCatName, with
+    %            .Match, .Flag, .TCL, .Products, .GaiaCatName, .Args (the
+    %            arguments of the run, as pipelineIImDefaults), with
     %            'SaveProducts' .Files and .SaveInfo (the outputs of
     %            saveProducts), and with injection
     %            .InjList, .Inject, .InjEval (and .InjSub, .InjFind,
@@ -181,78 +167,74 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     arguments
         VisitData
 
-        Args.RefPath                       = '';
-        Args.RefLayout                     = 'field';
-        Args.RefMode                       = 'nearest';
-        Args.OwnerRule                     = 'centerorder';
-        Args.MinOwnedPix                   = 1e5;
-        Args.Owned                         = 'flag';
-        Args.SameTelOnly logical           = false;
-        Args.MaximumCenterOffset           = 0.86;
-        Args.MinimumNCoadd                 = 18;
-        Args.CropIDs                       = [];
-        Args.MinimumOverlapFraction        = 0.5;
+        Args.Defaults struct               = struct();
 
-        Args.RefCatName                    = 'GAIADR3';
-        Args.GaiaCone                      = [];
-        Args.GaiaProperMotion logical      = true;
+        % the keys of pipelineIImDefaults Shortcuts; [] -> the value of the defaults
+        Args.RefPath                        = [];
+        Args.RefLayout                      = [];
+        Args.RefMode                        = [];
+        Args.SameTelOnly                    = [];
+        Args.MaximumCenterOffset            = [];
+        Args.MinimumNCoadd                  = [];
+        Args.CropIDs                        = [];
+        Args.OwnerRule                      = [];
+        Args.MinOwnedPix                    = [];
+        Args.Margin                         = [];
+        Args.Owned                          = [];
+        Args.MinimumOverlapFraction         = [];
+        Args.RefCatName                     = [];
+        Args.GaiaCone                       = [];
+        Args.GaiaProperMotion               = [];
+        Args.RePopRefPSF                    = [];
+        Args.RePopNewPSF                    = [];
+        Args.RefPopulatePSFArgs             = [];
+        Args.NewPopulatePSFArgs             = [];
+        Args.PsfPhotMethod                  = [];
+        Args.ShiftMethod                    = [];
+        Args.ApplyCalibration               = [];
+        Args.NewZP                          = [];
+        Args.RefZP                          = [];
+        Args.FallbackZP                     = [];
+        Args.DumpComplexPath                = [];
+        Args.PrecompKxKySize                = [];
+        Args.GeoPos                         = [];
+        Args.INPOP                          = [];
+        Args.OrbEl                          = [];
+        Args.AsteroidSearchRad              = [];
+        Args.AsteroidLimMag                 = [];
+        Args.CometSearchRad                 = [];
+        Args.PixScale                       = [];
+        Args.FilterConfigFile               = [];
+        Args.InjectedSrcs                   = [];
+        Args.AddMeta                        = [];
+        Args.Injection                      = [];
+        Args.InjectionList                  = [];
+        Args.ZeroUncovered                  = [];
+        Args.SaveProducts                   = [];
+        Args.ProductPath                    = [];
+        Args.KillDuplicates                 = [];
+        Args.SubselectionFalse              = [];
 
-        Args.RePopRefPSF logical           = true;
-        Args.RePopNewPSF logical           = true;
-        Args.RefPopulatePSFArgs cell       = {'Method','new'};
-        Args.NewPopulatePSFArgs cell       = {'SmoothWings', false, 'SuppressWidth', 3, 'RadiusPSF', 8, ...
-                                              'CropByQuantile', true, 'Quantile', 0.99999, 'Method', 'new', ...
-                                              'WingsMethod', 'empirical', 'Annulus', [10 12], 'WingsPowerLaw', 2, ...
-                                              'EllipticalWings', false, 'SkipEllipticityFallback', false};
-        Args.PsfPhotMethod                 = '2DGN';
-        Args.ShiftMethod                   = 'fft';
-        Args.ApplyCalibration logical      = true;
-
-        Args.NewZP                         = 'PT_ZP';
-        Args.RefZP                         = 'PT_ZP';
-        Args.FallbackZP                    = 'PH_ZP';
-
-        Args.DumpComplexPath               = '';
-        Args.PrecompKxKySize               = 'image';
-
-        Args.GeoPos                        = [35.05 30.04 415];
-        Args.INPOP                         = [];
-        Args.OrbEl                         = [];
-        Args.AsteroidSearchRad             = 10;
-        Args.AsteroidLimMag                = 21.5;
-        Args.CometSearchRad                = 90;
-        Args.PixScale                      = 1.25;
-
-        Args.FilterConfigFile              = '';
-        Args.InjectedSrcs                  = [];
-        Args.Injection                     = 'none';
-        Args.InjectionList table           = table();
-        Args.AddMeta logical               = true;
-        Args.ZeroUncovered logical         = true;
-        Args.SaveProducts logical          = false;
-        Args.ProductPath                   = '';
-
-        Args.KillDuplicates logical        = true;
-        Args.SubselectionFalse cell        = {'BadPixelHard', 'LIMMAG', 'Negative', ...
-                                              'Overdensity', 'PVDist', 'Streak', 'PSFShape'};
-
-        Args.findRefsForNewArgs cell       = {};
-        Args.readRefsArgs cell             = {};
-        Args.prepRefArgs cell              = {};
-        Args.prepNewArgs cell              = {};
-        Args.makeDiffPairsArgs cell        = {};
-        Args.registerPairsArgs cell        = {};
-        Args.subtractPairsArgs cell        = {};
-        Args.findCandidatesArgs cell       = {};
-        Args.matchKnownArgs cell           = {};
-        Args.flagCandidatesArgs cell       = {};
-        Args.buildTCLArgs cell             = {};
-        Args.pairProductsArgs cell         = {};
-        Args.saveProductsArgs cell         = {};
-        Args.makeInjectionListArgs cell    = {};
-        Args.injectSourcesArgs cell        = {};
-        Args.evalInjectionArgs cell        = {};
+        Args.findRefsForNewArgs cell        = {};
+        Args.readRefsArgs cell              = {};
+        Args.prepRefArgs cell               = {};
+        Args.prepNewArgs cell               = {};
+        Args.makeDiffPairsArgs cell         = {};
+        Args.registerPairsArgs cell         = {};
+        Args.subtractPairsArgs cell         = {};
+        Args.findCandidatesArgs cell        = {};
+        Args.matchKnownArgs cell            = {};
+        Args.flagCandidatesArgs cell        = {};
+        Args.buildTCLArgs cell              = {};
+        Args.pairProductsArgs cell          = {};
+        Args.saveProductsArgs cell          = {};
+        Args.makeInjectionListArgs cell     = {};
+        Args.injectSourcesArgs cell         = {};
+        Args.evalInjectionArgs cell         = {};
     end
+
+    % ----- the arguments of the run: the defaults, then the keys given -----
+    P = setArguments(Args);
 
     % ----- outputs and Status -----
     Status.Msg             = 'Uncontrolled exit.';
@@ -266,11 +248,13 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     Status.NSubFailed      = 0;
     Status.NCutouts        = 0;
     Info = struct();
+    Info.Args = P;
     InjResult = table();
-    if ~any(strcmpi(Args.Injection, {'none','realtime','parallel'}))
-        error('pipelineIIm:Injection', 'Unknown Injection %s', Args.Injection);
+    Injection = P.Wrapper.Injection;
+    if ~any(strcmpi(Injection, {'none','realtime','parallel'}))
+        error('pipelineIIm:Injection', 'Unknown Injection %s', Injection);
     end
-    DoInject = ~strcmpi(Args.Injection, 'none');
+    DoInject = ~strcmpi(Injection, 'none');
 
     AD   = AstroZOGY();
     ADc  = AstroZOGY();
@@ -278,10 +262,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     TCL2 = AstroCatalog();
 
     % ----- paths -----
-    if isempty(Args.RefPath)
+    if isempty(P.Wrapper.RefPath)
         RefPath = strcat('/', tools.os.get_computer, '/data/references');
     else
-        RefPath = Args.RefPath;
+        RefPath = P.Wrapper.RefPath;
     end
     if ~isfolder(RefPath)
         Status.Msg = 'RefPath directory not found, exiting.';
@@ -320,7 +304,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     end
     AstCat = unique(AstCat(AstCat~="" & AstCat~="USER"));
     if isempty(AstCat)
-        GaiaCatName = Args.RefCatName;
+        GaiaCatName = P.Wrapper.RefCatName;
     elseif isscalar(AstCat)
         GaiaCatName = char(AstCat);
     else
@@ -329,6 +313,11 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
               numel(AstCat), strjoin(AstCat, ', '));
     end
     Info.GaiaCatName = GaiaCatName;
+    % the Gaia catalog of the visit goes to every block that uses one
+    P.matchKnown.GaiaCatName = GaiaCatName;
+    P = pipeline.last.pipes.pipelineIImSetArg(P, 'subtractPairs.subtractionSArgs.smearTemplateArgs.StarCatName', GaiaCatName);
+    Info.Args = P;
+    KV = kvAll(P);
 
     % the New images to search (the rules of pipelineII)
     Sel.NCOADD         = nan(Nnew,1);
@@ -337,10 +326,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     Sel.NotInCropIDs   = false(Nnew,1);
     for Inew=1:1:Nnew
         Sel.NCOADD(Inew)         = New(Inew).HeaderData.getVal('NCOADD');
-        Sel.BelowMinNCoadd(Inew) = Sel.NCOADD(Inew) < Args.MinimumNCoadd;
+        Sel.BelowMinNCoadd(Inew) = Sel.NCOADD(Inew) < P.Wrapper.MinimumNCoadd;
         Sel.NoCatalog(Inew)      = New(Inew).isemptyCatalog || ~New(Inew).CatData.isColumn('RA');
-        if ~isempty(Args.CropIDs)
-            Sel.NotInCropIDs(Inew) = ~ismember(New(Inew).HeaderData.getVal('CROPID'), Args.CropIDs);
+        if ~isempty(P.Wrapper.CropIDs)
+            Sel.NotInCropIDs(Inew) = ~ismember(New(Inew).HeaderData.getVal('CROPID'), P.Wrapper.CropIDs);
         end
     end
     Sel.Searched = ~Sel.BelowMinNCoadd & ~Sel.NoCatalog & ~Sel.NotInCropIDs;
@@ -360,41 +349,32 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
 
     % ----- 1-2. references -----
     [RefMap, Info.FindRefs] = pipeline.last.reference.findRefsForNew(New, RefPath, ...
-                                  'Layout',Args.RefLayout, 'Mode',Args.RefMode, ...
-                                  'MaximumCenterOffset',Args.MaximumCenterOffset, 'SameTelOnly',Args.SameTelOnly, ...
-                                  Args.findRefsForNewArgs{:});
+                                  KV.findRefsForNew{:}, Args.findRefsForNewArgs{:});
     Status.NNoRef = numel(New) - numel(unique(RefMap.iNew));
     if height(RefMap)==0
         Status.Msg = 'No reference images matched.';
         return
     end
-    [Ref, RefMap, Info.ReadRefs] = pipeline.last.reference.readRefs(RefMap, 'Warn',false, Args.readRefsArgs{:});
+    [Ref, RefMap, Info.ReadRefs] = pipeline.last.reference.readRefs(RefMap, KV.readRefs{:}, Args.readRefsArgs{:});
 
     % ----- 3. preparation: the complete references and the New images with a reference -----
     Nref = numel(Ref);
     PrepRef = cell(Nref,1);
     for Iref=1:1:Nref
         if Info.ReadRefs.HasPSF(Iref) && Info.ReadRefs.HasMask(Iref)
-            [Ref(Iref), ~, PrepRef{Iref}] = imProc.sub.prepSubImage(Ref(Iref), ...
+            [Ref(Iref), ~, PrepRef{Iref}] = imProc.sub.prepSubImage(Ref(Iref), KV.prepRef{:}, ...
                     'IsBackgroundSubtracted',Info.ReadRefs.RefIsBackgroundSubtracted(Iref), ...
-                    'RePopPSF',Args.RePopRefPSF, 'populatePSFArgs',Args.RefPopulatePSFArgs, ...
-                    'PsfPhotMethod',Args.PsfPhotMethod, 'ShiftMethod',Args.ShiftMethod, ...
-                    'CatName',GaiaCatName, 'GaiaCone',Args.GaiaCone, 'GaiaProperMotion',Args.GaiaProperMotion, ...
-                    'Calibrate',Args.ApplyCalibration, Args.prepRefArgs{:});
+                    'CatName',GaiaCatName, Args.prepRefArgs{:});
         end
     end
     Info.PrepRef = PrepRef;
     INewRef = unique(RefMap.iNew);
-    [New(INewRef), ~, Info.PrepNew] = imProc.sub.prepSubImage(New(INewRef), ...
-            'RePopPSF',Args.RePopNewPSF, 'populatePSFArgs',Args.NewPopulatePSFArgs, ...
-            'PsfPhotMethod',Args.PsfPhotMethod, 'ShiftMethod',Args.ShiftMethod, ...
-            'CatName',GaiaCatName, 'GaiaCone',Args.GaiaCone, 'GaiaProperMotion',Args.GaiaProperMotion, ...
-            'Calibrate',Args.ApplyCalibration, Args.prepNewArgs{:});
+    [New(INewRef), ~, Info.PrepNew] = imProc.sub.prepSubImage(New(INewRef), KV.prepNew{:}, ...
+            'CatName',GaiaCatName, Args.prepNewArgs{:});
 
     % ----- 4-5. pairs and registration -----
     [AD, PairInfo, Info.MakePairs] = imProc.sub.makeDiffPairs(New, Ref, RefMap, ...
-                                         'OwnerRule',Args.OwnerRule, 'MinOwnedPix',Args.MinOwnedPix, ...
-                                         Args.makeDiffPairsArgs{:});
+                                         KV.makeDiffPairs{:}, Args.makeDiffPairsArgs{:});
     clear Ref;
     Status.NPairs = height(PairInfo);
     if isempty(AD)
@@ -403,9 +383,7 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
         Info.PairInfo = PairInfo;
         return
     end
-    [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo, ...
-                         'NewZP',Args.NewZP, 'RefZP',Args.RefZP, 'FallbackZP',Args.FallbackZP, ...
-                         'MinimumOverlapFraction',Args.MinimumOverlapFraction, Args.registerPairsArgs{:});
+    [AD, PairInfo] = imProc.sub.registerPairs(AD, PairInfo, KV.registerPairs{:}, Args.registerPairsArgs{:});
     Info.PairInfo = PairInfo;
     Status.NRejectedPairs = sum(~PairInfo.Keep);
     if isempty(AD)
@@ -417,15 +395,16 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
 
     % ----- 6. injection -----
     if DoInject
-        if isempty(Args.InjectionList)
-            [InjCat, Info.InjList] = imProc.sub.makeInjectionList(AD, PairInfo, Args.makeInjectionListArgs{:});
+        if isempty(P.Wrapper.InjectionList)
+            [InjCat, Info.InjList] = imProc.sub.makeInjectionList(AD, PairInfo, KV.makeInjectionList{:}, ...
+                                         Args.makeInjectionListArgs{:});
         else
-            InjCat = Args.InjectionList;
+            InjCat = P.Wrapper.InjectionList;
         end
-        [ADinj, Info.Inject] = imProc.sub.injectSources(AD, InjCat, ...
-                                   'CreateNewObj',strcmpi(Args.Injection,'parallel'), Args.injectSourcesArgs{:});
+        [ADinj, Info.Inject] = imProc.sub.injectSources(AD, InjCat, KV.injectSources{:}, ...
+                                   'CreateNewObj',strcmpi(Injection,'parallel'), Args.injectSourcesArgs{:});
         InjRADec = [InjCat.RA InjCat.Dec];
-        if strcmpi(Args.Injection, 'realtime')
+        if strcmpi(Injection, 'realtime')
             AD = ADinj;
             clear ADinj;
         end
@@ -434,38 +413,39 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     end
 
     % ----- 7-10. subtraction and candidates -----
-    if strcmpi(Args.Injection, 'parallel')
+    if strcmpi(Injection, 'parallel')
         % loaded once for the two searches (as in matchKnown)
-        if isempty(Args.INPOP)
-            Args.INPOP = celestial.INPOP;
-            Args.INPOP.populateAll;
+        if isempty(P.matchKnown.INPOP)
+            P.matchKnown.INPOP = celestial.INPOP;
+            P.matchKnown.INPOP.populateAll;
         end
-        if isempty(Args.OrbEl)
-            Args.OrbEl = celestial.OrbitalEl.loadSolarSystem('merge');
+        if isempty(P.matchKnown.OrbEl)
+            P.matchKnown.OrbEl = celestial.OrbitalEl.loadSolarSystem('merge');
         end
+        KV = kvAll(P);
     end
-    if strcmpi(Args.Injection, 'realtime')
-        InjectedSrcs = [Args.InjectedSrcs; InjRADec];
+    if strcmpi(Injection, 'realtime')
+        InjectedSrcs = [P.flagCandidates.InjectedSrcs; InjRADec];
     else
-        InjectedSrcs = Args.InjectedSrcs;
+        InjectedSrcs = P.flagCandidates.InjectedSrcs;
     end
     PairInfoReg = PairInfo;   % the pairs after the registration
-    [AD, PairInfo, Failed, Info.Sub, Info.Find, Info.Match, Info.Flag] = searchPairs(AD, PairInfo, Args, GaiaCatName, InjectedSrcs);
+    [AD, PairInfo, Failed, Info.Sub, Info.Find, Info.Match, Info.Flag] = searchPairs(AD, PairInfo, KV, Args, InjectedSrcs);
     Info.PairInfo = PairInfo;
     Status.NSubFailed = sum(Failed);
 
     % ----- 13. injection evaluation -----
     if DoInject
-        if strcmpi(Args.Injection, 'realtime')
+        if strcmpi(Injection, 'realtime')
             InjCat = renumberInj(InjCat, Failed);
-            [InjResult, AD, Info.InjEval] = imProc.sub.evalInjection(AD, InjCat, 'RemoveInjected',true, ...
-                                                'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
+            [InjResult, AD, Info.InjEval] = imProc.sub.evalInjection(AD, InjCat, KV.evalInjection{:}, ...
+                                                'RemoveInjected',true, Args.evalInjectionArgs{:});
         else
-            [ADinj, ~, FailedInj, Info.InjSub, Info.InjFind, Info.InjMatch, Info.InjFlag] = searchPairs(ADinj, PairInfoReg, Args, GaiaCatName, ...
-                                                                                       [Args.InjectedSrcs; InjRADec]);
+            [ADinj, ~, FailedInj, Info.InjSub, Info.InjFind, Info.InjMatch, Info.InjFlag] = searchPairs(ADinj, PairInfoReg, KV, Args, ...
+                                                                                       [P.flagCandidates.InjectedSrcs; InjRADec]);
             InjCat = renumberInj(InjCat, FailedInj);
-            [InjResult, ~, Info.InjEval] = imProc.sub.evalInjection(ADinj, InjCat, ...
-                                               'SubselectionFalse',Args.SubselectionFalse, Args.evalInjectionArgs{:});
+            [InjResult, ~, Info.InjEval] = imProc.sub.evalInjection(ADinj, InjCat, KV.evalInjection{:}, ...
+                                               'RemoveInjected',false, Args.evalInjectionArgs{:});
             clear ADinj;
         end
     end
@@ -477,18 +457,15 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
     end
 
     % ----- 12. output products -----
-    [TCL1, ADc, TCL2, Info.TCL] = pipeline.last.transients.buildTCL(AD, ...
-                                      'KillDuplicates',Args.KillDuplicates, 'SubselectionFalse',Args.SubselectionFalse, ...
-                                      Args.buildTCLArgs{:});
+    [TCL1, ADc, TCL2, Info.TCL] = pipeline.last.transients.buildTCL(AD, KV.buildTCL{:}, Args.buildTCLArgs{:});
     Status.NCutouts = Info.TCL.NCutouts;
 
     % ----- 14. the stored products of the pairs -----
-    [AD, Info.Products] = imProc.sub.pairProducts(AD, PairInfo, 'ZeroUncovered',Args.ZeroUncovered, ...
-                                                  Args.pairProductsArgs{:});
+    [AD, Info.Products] = imProc.sub.pairProducts(AD, PairInfo, KV.pairProducts{:}, Args.pairProductsArgs{:});
 
     % ----- 15. write the products (optional) -----
-    if Args.SaveProducts
-        [Info.Files, Info.SaveInfo] = pipeline.last.transients.saveProducts(AD, TCL1, 'Path',Args.ProductPath, ...
+    if P.Wrapper.SaveProducts
+        [Info.Files, Info.SaveInfo] = pipeline.last.transients.saveProducts(AD, TCL1, KV.saveProducts{:}, ...
                                           Args.saveProductsArgs{:});
     end
 
@@ -500,14 +477,10 @@ function [AD, ADc, TCL1, TCL2, Status, Info, InjResult] = pipelineIIm(VisitData,
 end
 
 
-function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = searchPairs(AD, PairInfo, Args, GaiaCatName, InjectedSrcs)
+function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = searchPairs(AD, PairInfo, KV, Args, InjectedSrcs)
     % Blocks 7-10: subtraction, candidates, matching to known objects, flags;
     % the pairs whose subtraction failed are dropped and PairInfo.iAD renumbered
-    [AD, InfoSub] = imProc.sub.subtractPairs(AD, ...
-                        'subtractionDArgs',{'DumpComplexPath',Args.DumpComplexPath}, ...
-                        'subtractionSArgs',{'smearTemplateArgs',{'StarCatName',GaiaCatName, 'StarCone',Args.GaiaCone, ...
-                                                                 'StarProperMotion',Args.GaiaProperMotion}}, ...
-                        'PrecompKxKySize',Args.PrecompKxKySize, Args.subtractPairsArgs{:});
+    [AD, InfoSub] = imProc.sub.subtractPairs(AD, KV.subtractPairs{:}, Args.subtractPairsArgs{:});
     Failed = InfoSub.Failed;
     AD = AD(~Failed);
     NewIAD = nan(numel(Failed),1);
@@ -519,16 +492,11 @@ function [AD, PairInfo, Failed, InfoSub, InfoFind, InfoMatch, InfoFlag] = search
     InfoMatch = struct();
     InfoFlag  = struct();
     if ~isempty(AD)
-        [AD, InfoFind]  = imProc.sub.findCandidates(AD, 'PairInfo',PairInfo, 'Owned',Args.Owned, ...
+        [AD, InfoFind]  = imProc.sub.findCandidates(AD, KV.findCandidates{:}, 'PairInfo',PairInfo, ...
                                                     Args.findCandidatesArgs{:});
-        [AD, InfoMatch] = pipeline.last.transients.matchKnown(AD, ...
-                              'GaiaCatName',GaiaCatName, 'GaiaProperMotion',Args.GaiaProperMotion, 'PixScale',Args.PixScale, ...
-                              'INPOP',Args.INPOP, 'OrbEl',Args.OrbEl, 'GeoPos',Args.GeoPos, ...
-                              'AsteroidLimMag',Args.AsteroidLimMag, 'AsteroidSearchRad',Args.AsteroidSearchRad, ...
-                              'CometSearchRad',Args.CometSearchRad, Args.matchKnownArgs{:});
-        [AD, InfoFlag]  = pipeline.last.transients.flagCandidates(AD, ...
-                              'FilterConfigFile',Args.FilterConfigFile, 'InjectedSrcs',InjectedSrcs, ...
-                              'AddMeta',Args.AddMeta, 'ApplyCalibration',Args.ApplyCalibration, Args.flagCandidatesArgs{:});
+        [AD, InfoMatch] = pipeline.last.transients.matchKnown(AD, KV.matchKnown{:}, Args.matchKnownArgs{:});
+        [AD, InfoFlag]  = pipeline.last.transients.flagCandidates(AD, KV.flagCandidates{:}, ...
+                              'InjectedSrcs',InjectedSrcs, Args.flagCandidatesArgs{:});
     end
 end
 
@@ -540,4 +508,37 @@ function InjCat = renumberInj(InjCat, Failed)
     NewIAD(~Failed) = (1:sum(~Failed))';
     InjCat.iAD = NewIAD(InjCat.iAD);
     InjCat = InjCat(isfinite(InjCat.iAD),:);
+end
+
+
+function P = setArguments(Args)
+    % The arguments of the run: the defaults structure ('Defaults', or
+    % pipelineIImDefaults), then each Shortcuts key given (not []) written to
+    % all the paths it sets
+    if isempty(fieldnames(Args.Defaults))
+        P = pipeline.last.pipes.pipelineIImDefaults;
+    else
+        P = Args.Defaults;
+    end
+    Keys = fieldnames(P.Shortcuts);
+    for Ikey=1:1:numel(Keys)
+        Val = Args.(Keys{Ikey});
+        % a numeric [] is the "not given" value
+        if ~(isnumeric(Val) && isempty(Val))
+            Paths = P.Shortcuts.(Keys{Ikey});
+            for Ipath=1:1:numel(Paths)
+                P = pipeline.last.pipes.pipelineIImSetArg(P, Paths{Ipath}, Val);
+            end
+        end
+    end
+end
+
+
+function KV = kvAll(P)
+    % The key,val cell of each block of the arguments structure, to pass to
+    % the blocks
+    Blocks = setdiff(fieldnames(P), {'Wrapper','RuntimeArgs','Shortcuts'}, 'stable');
+    for Iblock=1:1:numel(Blocks)
+        KV.(Blocks{Iblock}) = namedargs2cell(P.(Blocks{Iblock}));
+    end
 end
