@@ -391,7 +391,7 @@ classdef PlannerCli < ultrasat.api.core.Loggable
 
 
         function selectLcsStartDate(obj, TargetList)
-            % Keep the start date if the LCS build works on it, else move to the nearest one
+            % Keep the start date if the LCS build works on it, else move to a later one
             Planner = obj.Planner;
             Requested = dateshift(Planner.StartTime, 'start', 'day');
             Duration = Planner.EndTime - Planner.StartTime;
@@ -401,7 +401,7 @@ classdef PlannerCli < ultrasat.api.core.Loggable
 
             NewDate = ultrasat.planner.cli.findLcsStartDate(Planner, TargetList, 60);
             if isnat(NewDate)
-                error('PlannerCli:NoLcsDate', 'No feasible LCS start date near %s', char(Requested));
+                error('PlannerCli:NoLcsDate', 'No feasible LCS start date in the 60 days from %s', char(Requested));
             end
             if NewDate == Requested
                 return;

@@ -81,7 +81,9 @@ function testLcsMovesInfeasibleDate(testCase)
     p.newPlan('LCS', 'StartTime', datetime(2027, 1, 13));
     p.build();
     verifyGreaterThan(testCase, height(p.Planner.Plan), 0);
-    verifyNotEqual(testCase, char(p.Planner.StartTime, 'yyyy-MM-dd'), '2027-01-13');
+    % Moved forward only, never before the requested date
+    verifyGreaterThan(testCase, p.Planner.StartTime, datetime(2027, 1, 13, 'TimeZone', 'UTC'));
+    verifyGreaterThanOrEqual(testCase, min(p.Planner.Plan.Tstart), datetime(2027, 1, 13, 'TimeZone', 'UTC'));
 end
 
 

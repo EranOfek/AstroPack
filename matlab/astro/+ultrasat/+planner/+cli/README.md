@@ -75,7 +75,7 @@ PlannerCli
 | Method | Notes |
 |---|---|
 | `newPlan` | Targets from `HCS_fields.csv` / `LCS_fields.csv` (`BaseDataDir`, else `+planner/data`). Default start 2029-02-01. Default end: HCS start + 1 day (the GUI dialog offers 2030-03-28), LCS start + 420 days. |
-| `build` | HCS schedules one target. LCS: needs about 420 days (six months is rejected). If the build does not work on the start date, the nearest date within 60 days is used and printed (`findLcsStartDate`). On failure the previous plan is restored. |
+| `build` | HCS schedules one target. LCS: needs about 420 days (six months is rejected). If the build does not work on the start date, the first later date that works, up to 60 days on, is used and printed; never an earlier one (`findLcsStartDate`). On failure the previous plan is restored. |
 | `saveToFile` | Saves variable `PlanData`, as the GUI does, but without the API clients. |
 | `savePlan` | `/save-plan`, then `/save-matlab-mat`. |
 | `submit` | Saves, then stores the plan with status `submitted`. The command line does not run validation, so `AllowUnvalidated` is required. |
