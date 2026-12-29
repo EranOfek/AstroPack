@@ -1,5 +1,5 @@
 function Excess = haloBackExcess(Image, Halo, Args)
-    % The part of a bright-star halo model that a background map already contains.
+    % Find how much of the light of bright-star halos is already included in a background map
     %   A background map measured from an image follows the smooth light of the
     %   halos of bright stars. If a model of the halos is then added to the
     %   map, this light is counted twice, and the map is too high over the whole
