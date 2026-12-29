@@ -56,12 +56,17 @@ function testExportJson(testCase)
     p.exportPlan(JsonFile);
     Cleanup = onCleanup(@() delete(JsonFile));
 
-    verifySubstring(testCase, fileread(JsonFile), '"pk":null');
+    verifySubstring(testCase, fileread(JsonFile), '"pk": null');       % indented JSON
     Data = jsondecode(fileread(JsonFile));
     verifyEqual(testCase, Data.format, 'ultrasat-plan');
     verifyEmpty(testCase, Data.plan.pk);
     verifyEqual(testCase, Data.plan.title, 'test_export');
     verifyNumElements(testCase, Data.plan.targets, 1);
+    verifyFalse(testCase, isfield(Data.plan, 'matlab_mat'));
+
+    % The planner object is added only on request
+    p.exportPlan(JsonFile, 'IncludeMatlabMat', true);
+    Data = jsondecode(fileread(JsonFile));
     verifyNotEmpty(testCase, Data.plan.matlab_mat);
 end
 

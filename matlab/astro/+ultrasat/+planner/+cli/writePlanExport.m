@@ -8,7 +8,7 @@
 %==========================================================================
 
 function writePlanExport(PlanData, Planner, FileName, IncludeMatlabMat)
-    % Write PlanData as JSON: {format, version, exported_time, plan}
+    % Write PlanData as indented JSON: {format, version, exported_time, plan}
     % Input  : PlanData         - ultrasat.api.models.PlanData, synced with Planner
     %          Planner          - ultrasat.planner.uplanner of the plan
     %          FileName         - output .json file
@@ -43,5 +43,5 @@ function writePlanExport(PlanData, Planner, FileName, IncludeMatlabMat)
         error('PlannerCli:ExportFailed', 'Cannot write %s', char(FileName));
     end
     Close = onCleanup(@() fclose(fid));
-    fwrite(fid, jsonencode(Export), 'char');
+    fwrite(fid, jsonencode(Export, 'PrettyPrint', true), 'char');
 end

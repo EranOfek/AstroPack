@@ -106,8 +106,9 @@ MCS when the planner cannot reach its backend.
 {"format": "ultrasat-plan", "version": 1, "exported_time": "...", "plan": { }}
 ```
 
-`plan` is exactly what `/save-plan` receives (`pk` null). It includes `matlab_mat`, the planner object in
-base64; `'IncludeMatlabMat', false` leaves it out, for a smaller file that cannot be reopened in MATLAB.
+`plan` is exactly what `/save-plan` receives (`pk` null), written as indented JSON.
+`'IncludeMatlabMat', true` adds `matlab_mat`, the planner object in base64. It is off by default; without it
+the imported plan can be reviewed in MCS but not opened from the database in the MATLAB planner.
 
 ## Windows MEX
 

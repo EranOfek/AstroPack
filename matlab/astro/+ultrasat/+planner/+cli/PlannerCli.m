@@ -222,7 +222,7 @@ classdef PlannerCli < ultrasat.api.core.Loggable
             arguments
                 obj
                 FileName {mustBeTextScalar}
-                Args.IncludeMatlabMat (1,1) logical = true      % planner object, to reopen in MATLAB
+                Args.IncludeMatlabMat (1,1) logical = false     % true: add the planner object
             end
 
             obj.requirePlan();
