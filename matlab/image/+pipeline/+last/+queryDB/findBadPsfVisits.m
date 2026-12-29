@@ -62,8 +62,8 @@ function [Crops, Visits] = findBadPsfVisits(Args)
     %            FieldID, Ncrops, Crops (crop numbers), MinPSF_AF_4, Near (all the causes),
     %            and PathExists (the directory was found).
     % Author : D. Kovaleva (Dec 2026)
-    % Example: [Crops, Visits] = pipeline.last.insertDB.util.findBadPsfVisits('VisitFile','~/i1514_visits.csv');
-    %          [Crops, Visits] = pipeline.last.insertDB.util.findBadPsfVisits('Where','diryear = 2026', 'BasePath',"/bigdata3/projects/last/data");
+    % Example: [Crops, Visits] = pipeline.last.queryDB.findBadPsfVisits('VisitFile','~/i1514_visits.csv');
+    %          [Crops, Visits] = pipeline.last.queryDB.findBadPsfVisits('Where','diryear = 2026', 'BasePath',"/bigdata3/projects/last/data");
 
     arguments
         Args.Rows                = [];
@@ -144,7 +144,7 @@ end
 function Rows = queryRows(Cols, Args)
     % The image_visit rows with condition 1, as a table
     Pass = Args.DbPass;
-    % the password from Passwords.yml, as the other insertDB functions do
+    % the password from Passwords.yml, as the insertDB functions do
     if isempty(Pass)
         Configuration.getSingleton().loadFile(Args.AstroDBPassFile);
         PM   = PasswordsManager;

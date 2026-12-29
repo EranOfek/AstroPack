@@ -8,4 +8,5 @@
 % pipeline.last.queryDB.onDemandDB - The LAST database client of an on-demand calculation: the native client, never the Java client db.Db
 % pipeline.last.queryDB.readOnDemandRequest - Read and check an on-demand request: position, images, quality limits, job and output
 % pipeline.last.queryDB.searchOnDemandImages - Find the LAST coadd images (visit crops) of an on-demand request in last1.image_visit
+% pipeline.last.queryDB.findBadPsfVisits - Find the visits whose coadd PSF was spoiled by a very bright star or a planet (issue #1514)
  help pipeline.last.queryDB.allFunList

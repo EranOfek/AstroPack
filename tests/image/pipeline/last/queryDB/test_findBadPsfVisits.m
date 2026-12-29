@@ -1,5 +1,5 @@
 function tests = test_findBadPsfVisits
-    % Unit tests of pipeline.last.insertDB.util.findBadPsfVisits (issue #1514), on given
+    % Unit tests of pipeline.last.queryDB.findBadPsfVisits (issue #1514), on given
     % image_visit rows: no database is needed.
     tests = functiontests(localfunctions);
 end
@@ -7,7 +7,7 @@ end
 function testSelection(TestCase)
     % Each condition of the selection, one crop each
     R = localRows();
-    [Crops, Visits] = pipeline.last.insertDB.util.findBadPsfVisits('Rows',R, 'BasePath','/arch');
+    [Crops, Visits] = pipeline.last.queryDB.findBadPsfVisits('Rows',R, 'BasePath','/arch');
     % the selected crops: very bright stars with and without SPATQ, star V<4 with SPATQ, planet with SPATQ
     verifyEqual(TestCase, sort(Crops.FileName), sort(["rigel", "rigel2", "mizar", "v314", "saturn"]'));
     % the cause and whether condition 2 was required
@@ -28,7 +28,7 @@ function testDuplicateRowsCountOnce(TestCase)
     % A header inserted twice gives one crop
     R = localRows();
     R = [R; R(1,:)];
-    Crops = pipeline.last.insertDB.util.findBadPsfVisits('Rows',R);
+    Crops = pipeline.last.queryDB.findBadPsfVisits('Rows',R);
     verifyEqual(TestCase, sum(Crops.FileName == "rigel"), 1);
 end
 
@@ -36,7 +36,7 @@ function testNothingFound(TestCase)
     % No crop passes: empty tables with their columns
     R = localRows();
     R.psf_af_4(:) = 0.9;
-    [Crops, Visits] = pipeline.last.insertDB.util.findBadPsfVisits('Rows',R);
+    [Crops, Visits] = pipeline.last.queryDB.findBadPsfVisits('Rows',R);
     verifyEqual(TestCase, height(Crops), 0);
     verifyEqual(TestCase, height(Visits), 0);
     verifyTrue(TestCase, all(ismember(["VisitPath", "Ncrops"], Visits.Properties.VariableNames)));
@@ -51,7 +51,7 @@ function testPathsAndFiles(TestCase)
     mkdir(fullfile(Dir, 'b', 'LAST.01.03.01', '2026', '05', '01', 'proc', '210000v1'));
     Clean = onCleanup(@() rmdir(Dir, 's'));
     Roots = string(fullfile(Dir, ["a", "b"]));
-    [Crops, Visits] = pipeline.last.insertDB.util.findBadPsfVisits('Rows',localRows(), 'BasePath',Roots, ...
+    [Crops, Visits] = pipeline.last.queryDB.findBadPsfVisits('Rows',localRows(), 'BasePath',Roots, ...
         'CropFile',fullfile(Dir, 'crops.csv'), 'VisitFile',fullfile(Dir, 'visits.csv'));
     verifyEqual(TestCase, Visits.PathExists, ismember(Visits.Visit, ["201001v1", "210000v1"]));
     verifyEqual(TestCase, Visits.VisitPath(Visits.Visit == "201001v1"), Roots(1) + "/LAST.01.02.03/2026/04/22/proc/201001v1");
