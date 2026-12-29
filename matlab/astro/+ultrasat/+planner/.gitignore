@@ -1,2 +1,4 @@
 !data/
 *.bat
+# The command line scripts belong to the repository
+!+cli/*.bat

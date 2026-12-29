@@ -75,6 +75,23 @@ function testLcsBuild(testCase)
 end
 
 
+function testLcsMovesInfeasibleDate(testCase)
+    % The grid CSV accepts this date, the plan's own target table does not
+    p = newSession();
+    p.newPlan('LCS', 'StartTime', datetime(2027, 1, 13));
+    p.build();
+    verifyGreaterThan(testCase, height(p.Planner.Plan), 0);
+    verifyNotEqual(testCase, char(p.Planner.StartTime, 'yyyy-MM-dd'), '2027-01-13');
+end
+
+
+function testLcsTooShort(testCase)
+    p = newSession();
+    p.newPlan('LCS', 'StartTime', datetime(2029, 2, 1), 'EndTime', datetime(2029, 8, 1));
+    verifyError(testCase, @() p.build(), 'PlannerCli:LcsTooShort');
+end
+
+
 function testUnknownTarget(testCase)
     p = newSession();
     p.newPlan('HCS');

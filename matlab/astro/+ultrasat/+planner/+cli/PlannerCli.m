@@ -84,7 +84,7 @@ classdef PlannerCli < ultrasat.api.core.Loggable
                     if isempty(EndTime), EndTime = StartTime + days(1); end
                 case 'LCS'
                     TargetFile = 'LCS_fields.csv';
-                    if isempty(EndTime), EndTime = '2030-03-28 00:00:00'; end
+                    if isempty(EndTime), EndTime = StartTime + days(420); end
                 otherwise
                     error('PlannerCli:UnsupportedType', 'Only HCS and LCS are supported, got "%s"', Type);
             end
@@ -137,7 +137,7 @@ classdef PlannerCli < ultrasat.api.core.Loggable
                         Index = obj.targetIndex(Args.Target);
                         Planner.buildHCS('HCS_UniqTarg', Index);
                     case 'LCS'
-                        obj.selectLcsStartDate();
+                        obj.selectLcsStartDate(Args.TargetList);
                         Planner.Plan = SavedPlan([], :);
                         Planner.buildLCS1('TargetList', Args.TargetList);
                     otherwise
@@ -390,31 +390,23 @@ classdef PlannerCli < ultrasat.api.core.Loggable
         end
 
 
-        function selectLcsStartDate(obj)
-            % Keep the start date if LCS is feasible, else move to the nearest feasible date.
-            % uplanner.buildLCS1 schedules from the day AFTER StartTime, so that day is checked.
+        function selectLcsStartDate(obj, TargetList)
+            % Keep the start date if the LCS build works on it, else move to the nearest one
             Planner = obj.Planner;
             Requested = dateshift(Planner.StartTime, 'start', 'day');
-            ScheduleDate = Requested + days(1);
+            Duration = Planner.EndTime - Planner.StartTime;
+            if Duration < days(360)
+                error('PlannerCli:LcsTooShort', 'LCS needs about 420 days, got %.0f', days(Duration));
+            end
 
-            Plans = ultrasat.planner.LcsHelper_v4_findPlans(ScheduleDate, 1, 'MaxRadius', 0, 'Verbose', false);
-            if height(Plans) > 0 && any(Plans.status == "FEASIBLE" & Plans.offset_days == 0)
+            NewDate = ultrasat.planner.cli.findLcsStartDate(Planner, TargetList, 60);
+            if isnat(NewDate)
+                error('PlannerCli:NoLcsDate', 'No feasible LCS start date near %s', char(Requested));
+            end
+            if NewDate == Requested
                 return;
             end
 
-            obj.msglog('LCS is not feasible on the requested date, searching nearby dates...');
-            Plans = ultrasat.planner.LcsHelper_v4_findPlans(ScheduleDate, 1, 'Verbose', false);
-            Plans = Plans(Plans.status == "FEASIBLE", :);
-            if height(Plans) == 0
-                error('PlannerCli:NoLcsDate', 'No feasible LCS start date near %s', char(Requested));
-            end
-
-            % Nearest date, the later one on a tie
-            Plans = sortrows(Plans, 'offset_days', 'descend');
-            [~, Row] = min(abs(Plans.offset_days));
-
-            Duration = Planner.EndTime - Planner.StartTime;
-            NewDate = datetime(Plans.plan_start_date(Row)) - days(1);
             Planner.StartTime = NewDate + Planner.DailyWindowStartTime;
             Planner.EndTime = Planner.StartTime + Duration;
             obj.msglog('%s', sprintf('LCS start date changed from %s to %s', ...
