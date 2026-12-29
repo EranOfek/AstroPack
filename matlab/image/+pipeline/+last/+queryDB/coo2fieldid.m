@@ -110,7 +110,8 @@ function [Result] = coo2fieldid(RA, Dec, Args)
                     Ins_tag = Args.SubNS + 1 - Ins;
                 end
                 
-                CropID = (Iew_tag-1).*Args.SubNS + Ins_tag;
+                % sub-images are numbered eastward in rows of SubEW, the rows going north
+                CropID = (Ins_tag-1).*Args.SubEW + Iew_tag;
                 if CropID>0 && CropID<=(Args.SubEW.*Args.SubNS)
                     K = K + 1;
                     Result(K).fieldid = IndF(I);
