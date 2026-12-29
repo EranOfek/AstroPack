@@ -221,7 +221,10 @@ classdef Scheduler < Component
             
             % give a Syslog name (is there an MsgLogger argument for doing
             %  that directly in the property definition?
-            Obj.Logger.Syslog.ProgName = "target-scheduler";
+            % the Syslog object exists only with the Instrument Control Toolbox
+            if ~isempty(Obj.Logger.Syslog)
+                Obj.Logger.Syslog.ProgName = "target-scheduler";
+            end
 
             Obj.Logger.msgLog(LogLevel.Info, "Scheduler initialized");
         end
