@@ -3,7 +3,7 @@
 % Filename    : ultrasat.api.UplannerClient.m
 % Author      : Chen Tishler
 % Created     : 19/02/2026
-% Updated     : 19/02/2026
+% Updated     : 2026-12-29
 % Description : Adapter class for the uplanner class.
 %==========================================================================
 
@@ -18,6 +18,10 @@ classdef UplannerClient < handle
         PlansClient            % Instance of the PlansManagerClient class
         ScheduleClient         % Instance of the ScheduleManagerClient class
         ValidatorClient        % Instance of the ValidatorManagerClient class
+    end
+
+    properties (Transient)
+        PlanData               % PlanData of the current plan, needed by submitPlan (not saved to file)
     end
 
 
@@ -44,8 +48,14 @@ classdef UplannerClient < handle
         end
 
         function resp = submitPlan(obj, planStruct)
-            % Submits the given plan.
-            resp = obj.PlansClient.submitPlan(planStruct);
+            % Submits the current plan; planStruct holds its targets (uplanner.planTable2struct).
+            if isempty(obj.PlanData)
+                error('UplannerClient:NoPlanData', 'PlanData is not set, cannot submit');
+            end
+            obj.PlanData.targets = planStruct;
+            obj.PlanData.updated_time = ultrasat.api.utils.DateTimeUtils.nowUtc();
+            resp = obj.PlansClient.submitPlan(obj.PlanData);
+            obj.PlanData.status = 'submitted';
         end
 
     end

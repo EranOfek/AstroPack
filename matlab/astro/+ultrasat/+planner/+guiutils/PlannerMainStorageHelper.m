@@ -3,7 +3,7 @@
 % File        : +planner/+guiutils/PlannerMainStorageHelper.m
 % Author      : Chen Tishler
 % Created     : 07/01/2025
-% Updated     : 23/02/2026
+% Updated     : 2026-12-29
 % Description : Storage Helper for Main Planner (Open, Save, Close, Delete, etc.)
 %==========================================================================
 
@@ -226,7 +226,7 @@ classdef PlannerMainStorageHelper < ultrasat.api.core.Loggable
                         oldPk = app.MainModule.PlanData.pk;
                         savedPk = resp.data;
                         % pk rules: assign on first save (0->positive); never overwrite existing positive pk
-                        if (isempty(oldPk) ||  (oldPk == 0)) && savedPk > 0
+                        if (isempty(oldPk) || any(ismissing(oldPk)) || (oldPk == 0)) && savedPk > 0
                             app.MainModule.PlanData.pk = savedPk;
                             app.MainModule.Planner.Pk = savedPk;
                             app.msglog(sprintf('New plan saved successfully, Pk=%d', savedPk));

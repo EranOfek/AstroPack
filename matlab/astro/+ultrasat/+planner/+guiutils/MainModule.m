@@ -3,7 +3,7 @@
 % File        : +planner/+guiutils/MainModule.m
 % Author      : Chen Tishler
 % Created     : 07/01/2025
-% Updated     : 18/02/2026
+% Updated     : 2026-12-29
 % Description : Central class to hold common application data
 %==========================================================================
 
@@ -218,7 +218,8 @@ classdef MainModule < ultrasat.api.core.Loggable
 
         function uplannerClient = createUplannerClient(obj)
             % Create API adapter wired to Plans, Schedule, and Validator clients
-            uplannerClient = ultrasat.api.clients.UplannerClient( obj.PlansClient, obj.ScheduleClient, obj.ValidatorClient );            
+            uplannerClient = ultrasat.api.clients.UplannerClient( obj.PlansClient, obj.ScheduleClient, obj.ValidatorClient );
+            uplannerClient.PlanData = obj.PlanData;     % used by submit
         end
 
         % =================================================================

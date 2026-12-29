@@ -3,7 +3,7 @@
 % Filename    : ultrasat.api.PlansManagerClient.m
 % Author      : Chen Tishler
 % Created     : 18/02/2026
-% Updated     : 23/02/2026
+% Updated     : 2026-12-29
 % Description : Client for the Plans Manager FastAPI service.
 %               POST /get-plans, /get-plan, /save-plan, /get-matlab-mat, /save-matlab-mat.
 %==========================================================================
@@ -85,6 +85,13 @@ classdef PlansManagerClient < ultrasat.api.clients.ClientBase
 
         % -------------------------------------------------------------------
 
+        function ApiPlan = toApiPlan(obj, PlanStruct)
+            % The plan in the exact format /save-plan sends (used by the file export).
+            ApiPlan = obj.planStructToApi(PlanStruct);
+        end
+
+        % -------------------------------------------------------------------
+
         function response = getMatlabMat(obj, PlanPk)
             % POST /get-matlab-mat. Get matlab_mat (base64) for a plan.
             %
@@ -108,6 +115,41 @@ classdef PlansManagerClient < ultrasat.api.clients.ClientBase
             params = struct('plan_pk', PlanPk, 'matlab_mat', MatlabMatBase64);
             response = obj.postRequest('/save-matlab-mat', params);
             response.ok = strcmp(response.status, 'ok');
+        end
+
+        % -------------------------------------------------------------------
+
+        function response = submitPlan(obj, PlanData)
+            % Submit a saved plan: store it with status 'submitted', then update matlab_mat.
+            % There is no dedicated submit endpoint, this uses /save-plan and /save-matlab-mat.
+            %
+            % :param PlanData: ultrasat.api.models.PlanData with a positive pk.
+            % :return: response of /save-plan. Errors on any failure.
+            Pk = PlanData.pk;
+            if isempty(Pk) || any(ismissing(Pk)) || Pk <= 0
+                error('PlansManagerClient:NotSaved', 'The plan must be saved before it can be submitted');
+            end
+            obj.msglog('submitPlan: pk=%d', Pk);
+
+            PlanStruct = PlanData.toStruct();
+            PlanStruct.status = 'submitted';
+            response = obj.savePlan(PlanStruct);
+            if ~response.ok
+                error('PlansManagerClient:SubmitFailed', 'save-plan failed: %s', response.message);
+            end
+
+            % Keep the stored planner object in step with the submitted status
+            if ~isempty(PlanData.planner)
+                PlannerCopy = PlanData.planner.clone();
+                PlannerCopy.prepareForSave();
+                Base64 = ultrasat.api.utils.MatBase64Utils.matToBase64(PlannerCopy, 'planner');
+                MatResp = obj.saveMatlabMat(Pk, Base64);
+
+                % The plan is already submitted at this point, so only warn
+                if ~MatResp.ok
+                    obj.msglog('submitPlan: Warning: save-matlab-mat failed: %s', MatResp.message);
+                end
+            end
         end
     end
 
