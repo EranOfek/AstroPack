@@ -84,6 +84,9 @@ function [Result, Sources] = measureLabPSF(Image, Args)
     %                   .W1090, .FWHM -- the 10-90% distance of the edge and the FWHM of its line spread
     %                            function: 2.563 and 2.355 x Sigma; .W1090bin -- the 10-90% distance of
     %                            the profile across the edge in bins of 0.25 pix (.Profile: [distance value])
+    %                   .W1050, .W5090 -- the two parts of W1090bin, on the faint and on the bright side
+    %                            of the edge; .Asymmetry -- (W5090 - W1050)/W1090bin: far from 0, the
+    %                            PSF is lopsided across this side (see ExtMaxAsym)
     %                   .Contrast, .ContrastErr, .Base -- the step and the level outside it [counts/pix]
     %                   .Shift, .Rotation -- of the fitted edge against the side [pix, deg]
     %                   .Angle, .Tilt -- direction of the side, and its angle to the nearest pixel axis [deg]
@@ -160,6 +163,7 @@ function [Result, Sources] = measureLabPSF(Image, Args)
         Args.ExtHalfWidth = 8;        % the pixels within this distance of a side are fitted [pix]
         Args.ExtMargin = 4;           % the pixels within this distance of the ends of a side are left out [pix]
         Args.ExtMinTilt = 2;          % a side within this angle of a pixel axis is taken as aligned with the grid [deg]
+        Args.ExtMaxAsym = 0.2;        % a side with |Asymmetry| above this is reported as lopsided
         Args.Repeats   = false;       % the images of the cube are repeated exposures at the same position
                                       % (false: the same source at different sub-pixel positions)
         Args.NumRedraw = 100;         % number of noise redraws for the uncertainties of one image; 0 - none
@@ -553,6 +557,7 @@ function Objects = measureExtended(ImageBS, BackVar, Args)
     Naligned = 0;
     Nnone    = 0;
     Nbroad   = 0;
+    Nasym    = 0;
     for Iobj = 1:Nobj
         E = Edges{Iobj};
         Objects(Iobj).Edges = E;
@@ -571,6 +576,7 @@ function Objects = measureExtended(ImageBS, BackVar, Args)
         Naligned = Naligned + sum(Aligned);
         if ~isempty(E)
             Nbroad = Nbroad + sum([E.Sigma] > Args.ExtHalfWidth./3);
+            Nasym  = Nasym + sum(abs([E.Asymmetry]) > Args.ExtMaxAsym & [E.SigmaErr] < 0.05.*[E.Sigma]);
         end
         Nnone    = Nnone + ~any(Use);
         if any(Use)
@@ -598,6 +604,11 @@ function Objects = measureExtended(ImageBS, BackVar, Args)
         warning('ultrasat:measureLabPSF:broadEdge', ...
             '%d of the measured sides are broader than a third of ExtHalfWidth (%g pix): their widths are too small, increase ExtHalfWidth', ...
             Nbroad, Args.ExtHalfWidth);
+    end
+    if Nasym > 0
+        warning('ultrasat:measureLabPSF:lopsidedEdge', ...
+            '%d of the measured sides have a lopsided profile (|Asymmetry| > %g): the PSF is not symmetric across them, and Sigma is the width of an equivalent Gaussian', ...
+            Nasym, Args.ExtMaxAsym);
     end
     if Naligned > 0
         warning('ultrasat:measureLabPSF:alignedSide', ...
@@ -795,8 +806,10 @@ function [Model, Jac] = edgeModel(Par, T, D)
 end
 
 function [Par, Err, Chi2] = fitEdge(T, D, V, BackVar)
-    % Fit of a blurred step to the pixels next to a straight edge (Levenberg-Marquardt, in two stages:
-    % with a uniform noise, then with the noise of the fitted model)
+    % Fit of a blurred step to the pixels next to a straight edge (Levenberg-Marquardt). All the pixels
+    % have the same weight: with the weights of the noise the faint side of the edge counts more, and the
+    % width of an edge blurred by a lopsided PSF depends on the side the tail of the PSF is on. The errors
+    % are those of the noise of the fitted model, propagated through the fit.
     % Input  : - position of the pixels along the edge
     %          - position of the pixels across the edge (positive inside the object)
     %          - their values
@@ -810,48 +823,45 @@ function [Par, Err, Chi2] = fitEdge(T, D, V, BackVar)
     if isempty(Outer), B0 = min(V); else, B0 = median(Outer); end
     if isempty(Inner), A0 = max(V) - B0; else, A0 = median(Inner) - B0; end
     Par = [B0, A0, 0, 0, 1];
-    Var = repmat(BackVar + max(0.5.*A0, 0), numel(V), 1);
-    for Istage = 1:2
-        [Model, Jac] = edgeModel(Par, T, D);
-        Chi2 = sum((Model - V).^2./Var);
-        Lam  = 1e-3;
-        Iter = 0;
-        Go   = true;
-        while Go && Iter < 100
-            Iter = Iter + 1;
-            Jw   = Jac./sqrt(Var);
-            H    = Jw.'*Jw;
-            G    = Jw.'*((Model - V)./sqrt(Var));
-            Mat  = H + Lam.*diag(diag(H));
-            if rcond(Mat) < 1e-15 || ~all(isfinite(Mat(:)))
-                Go = false;
+    [Model, Jac] = edgeModel(Par, T, D);
+    SS   = sum((Model - V).^2);
+    Lam  = 1e-3;
+    Iter = 0;
+    Go   = true;
+    while Go && Iter < 100
+        Iter = Iter + 1;
+        H    = Jac.'*Jac;
+        G    = Jac.'*(Model - V);
+        Mat  = H + Lam.*diag(diag(H));
+        if rcond(Mat) < 1e-15 || ~all(isfinite(Mat(:)))
+            Go = false;
+        else
+            New    = Par - (Mat\G).';
+            New(5) = max(abs(New(5)), 0.05);
+            [Model2, Jac2] = edgeModel(New, T, D);
+            SSn    = sum((Model2 - V).^2);
+            if SSn < SS
+                Go    = ~(SS - SSn < 1e-9.*SS);
+                Par   = New;
+                Model = Model2;
+                Jac   = Jac2;
+                SS    = SSn;
+                Lam   = Lam./10;
             else
-                New    = Par - (Mat\G).';
-                New(5) = max(abs(New(5)), 0.05);
-                [Model2, Jac2] = edgeModel(New, T, D);
-                Chi2n  = sum((Model2 - V).^2./Var);
-                if Chi2n < Chi2
-                    Go    = ~(Chi2 - Chi2n < 1e-9.*Chi2);
-                    Par   = New;
-                    Model = Model2;
-                    Jac   = Jac2;
-                    Chi2  = Chi2n;
-                    Lam   = Lam./10;
-                else
-                    Lam = Lam.*10;
-                    Go  = Lam <= 1e8;
-                end
+                Lam = Lam.*10;
+                Go  = Lam <= 1e8;
             end
         end
-        Var = BackVar + max(Model, 0);     % the noise of the fitted model, for the second stage
     end
-    Jw   = Jac./sqrt(Var);
+    Var  = BackVar + max(Model, 0);     % the noise of the fitted model
     Chi2 = sum((Model - V).^2./Var)./max(numel(V) - 5, 1);
-    H    = Jw.'*Jw;
+    H    = Jac.'*Jac;
     if rcond(H) < 1e-15 || ~all(isfinite(H(:)))
         Err = NaN(1, 5);
     else
-        Err = sqrt(diag(inv(H)).'.*max(Chi2, 1));
+        Hi  = inv(H);
+        Cov = Hi*((Jac.*Var).'*Jac)*Hi; %#ok<MINV>
+        Err = sqrt(diag(Cov).'.*max(Chi2, 1));
     end
 end
 
@@ -887,7 +897,7 @@ function Edges = measureEdges(ImageBS, BackVar, Polygons, Args)
         Poly = double(Polygons{Ip});
         Side = [Side; repmat(Ip, size(Poly,1), 1), Poly, circshift(Poly, -1, 1)]; %#ok<AGROW>
     end
-    Empty = struct('Sigma',{}, 'SigmaErr',{}, 'W1090',{}, 'FWHM',{}, 'W1090bin',{}, 'Contrast',{}, 'ContrastErr',{}, 'Base',{}, ...
+    Empty = struct('Sigma',{}, 'SigmaErr',{}, 'W1090',{}, 'FWHM',{}, 'W1090bin',{}, 'W1050',{}, 'W5090',{}, 'Asymmetry',{}, 'Contrast',{}, 'ContrastErr',{}, 'Base',{}, ...
                    'Shift',{}, 'Rotation',{}, 'Angle',{}, 'Tilt',{}, 'Length',{}, 'Npix',{}, 'Chi2',{}, 'XY',{}, 'Profile',{}, 'Aligned',{});
     Edges = repmat({Empty}, numel(Polygons), 1);
     Half  = Args.ExtHalfWidth;
@@ -927,7 +937,7 @@ function Edges = measureEdges(ImageBS, BackVar, Polygons, Args)
                     D = -D;
                 end
                 [Par, Err, Chi2] = fitEdge(T, D, V, BackVar);
-                % the profile across the edge in bins of 0.25 pix, and its 10-90% distance
+                % the profile across the edge in bins of 0.25 pix, its 10-90% distance and the two parts of it
                 Bin   = round((D - Par(3) - Par(4).*T)./0.25);
                 Bin   = Bin - min(Bin) + 1;
                 Count = accumarray(Bin, 1);
@@ -937,13 +947,24 @@ function Edges = measureEdges(ImageBS, BackVar, Polygons, Args)
                 Prof  = Prof(Count > 0);
                 Norm  = cummax((Prof - Par(1))./Par(2));
                 Wbin  = NaN;
+                Wlo   = NaN;
+                Whi   = NaN;
+                Asym  = NaN;
                 if max(Norm) > 0.9 && min(Norm) < 0.1
-                    Wbin = crossLevel(Norm, Xs, 0.9) - crossLevel(Norm, Xs, 0.1);
+                    C10  = crossLevel(Norm, Xs, 0.1);
+                    C50  = crossLevel(Norm, Xs, 0.5);
+                    C90  = crossLevel(Norm, Xs, 0.9);
+                    Wbin = C90 - C10;
+                    Wlo  = C50 - C10;
+                    Whi  = C90 - C50;
+                    if Wbin > 0
+                        Asym = (Whi - Wlo)./Wbin;
+                    end
                 end
                 Angle = atan2d(U(2), U(1));
                 Tilt  = abs(mod(Angle + 45, 90) - 45);
                 Edges{Side(Is,1)}(end+1,1) = struct('Sigma',Par(5), 'SigmaErr',Err(5), 'W1090',2.5631.*Par(5), 'FWHM',2.3548.*Par(5), ...
-                    'W1090bin',Wbin, 'Contrast',Par(2), 'ContrastErr',Err(2), 'Base',Par(1), 'Shift',Par(3), 'Rotation',atand(Par(4)), ...
+                    'W1090bin',Wbin, 'W1050',Wlo, 'W5090',Whi, 'Asymmetry',Asym, 'Contrast',Par(2), 'ContrastErr',Err(2), 'Base',Par(1), 'Shift',Par(3), 'Rotation',atand(Par(4)), ...
                     'Angle',Angle, 'Tilt',Tilt, 'Length',Length, 'Npix',numel(V), 'Chi2',Chi2, 'XY',[P1; P2], 'Profile',[Xs, Prof], ...
                     'Aligned',Tilt < Args.ExtMinTilt);
             end
