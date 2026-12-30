@@ -870,12 +870,14 @@ function [PaddedMask, NewExtSize] = elopPadCanvasForBlur(Mask, ExtSize, Diameter
     % of diameter DiameterArcsec, avoiding the kernel-disk saturating into a uniform
     % full-canvas smear (once its diameter exceeds the canvas, R <= Radius becomes true
     % everywhere) and the resulting loss of flux that conv2's implicit zero-padding
-    % discards beyond the original canvas edge. The canvas only ever grows: NewExtSize =
-    % max(ExtSize, DiameterArcsec*1.1), at the same Args.ImRes grid scale as Mask, then
+    % discards beyond the original canvas edge. The canvas grows by the size of the kernel:
+    % NewExtSize = ExtSize + DiameterArcsec*1.1 (with max(ExtSize, DiameterArcsec*1.1), as
+    % before, the blur of a shape larger than the kernel was cut at the sides of the shape
+    % which lie on its bounding box), at the same Args.ImRes grid scale as Mask, then
     % forced to an odd sample count so the kernel's center falls exactly on a grid cell
     % (matching elopResampleToUsimGrid's own odd-forcing for the same reason).
     Grain = elopPixSizeArcsec() / ImRes;
-    NewNPix = max(3, ceil(max(ExtSize, DiameterArcsec * 1.1) / Grain));
+    NewNPix = max(3, ceil((ExtSize + DiameterArcsec * 1.1) / Grain));
     NewNPix = NewNPix + 1 - mod(NewNPix, 2);
     NewExtSize = NewNPix * Grain;
 

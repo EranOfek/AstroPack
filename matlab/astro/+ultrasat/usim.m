@@ -1537,6 +1537,12 @@ function [usimImage, AP, ImageSrcNoiseADU, ImageADUElectrons] =  usim ( Args )
                 Mat2 = padarray(WPSFRot, SzC-size(WPSFRot), 0, 'post');
             end
 
+            % conv2_fft returns the convolution at the size of Mat1: the light spread beyond the
+            % edges of Mat1 would be lost (a shape which reaches the edge of its profile matrix
+            % would have a sharp side there), so Mat1 is padded with zeros by a half of Mat2 on
+            % each side. The padding is symmetric, so the center of the stamp does not move.
+            Mat1 = padarray(Mat1, ceil(size(Mat2)./2), 0, 'both');
+
             % conv2_fft returns a complex-typed array via ifft2 (a floating-point-noise
             % imaginary part, since it never discards it); take the real part, since the
             % convolution of two real inputs is mathematically real.
