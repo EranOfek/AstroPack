@@ -1,4 +1,4 @@
-function [Result] = measureLabPSF(Image, Args)
+function [Result, Sources] = measureLabPSF(Image, Args)
     % measure PSF characteristics of an ULTRASAT detector image of a laboratory point source  
     %     to be used by ELOP for focusing tests
     % Input  : - Image matrix (counts, e-, or ADU: see 'IsADU') with 1 source [def. simulated with USim],
@@ -64,6 +64,38 @@ function [Result] = measureLabPSF(Image, Args)
     %          The widths are those of the reconstructed PSF, .X, .Y, .SNR are vectors, and in addition:
     %          .PSFfine, .FineStep -- the reconstructed PSF (as imaged, sum 1) and its step [pix]
     %          .Single -- structure array with the results for each of the sources
+    %          Several sources measured separately ('Combine', false, or 'SrcXY', 'all'; one image or 'Repeats'):
+    %          the output is a structure array, one element per source, each as for one source, and in addition
+    %          .Neighbour -- distance [pix] to the nearest other source (detected or listed); Inf if there is none.
+    %          A source with a neighbour within CutRadius is measured as it is, with a warning: the light
+    %          of the neighbour is counted, and R50, R80 are biased. Such sources (of the same size) are to be
+    %          combined instead. With 'all' the sources are in the order of the detection (by Y), and
+    %          one source is measured per group of detections
+    %          found on the light of the same source (no dip below a half of the fainter one between them).
+    %          Extended objects ('Extended', true; one image or 'Repeats'): the image holds extended objects
+    %          (a reticle, polygons), and the sharpness of their straight edges is measured. The objects are
+    %          searched for (connected regions above a half of their own level, of at least ExtMinArea pix),
+    %          or their polygons are given in 'Polygons'. Each side of at least ExtMinEdge pix is fitted with
+    %          a step blurred by a Gaussian. The output is a structure array, one element per object:
+    %          .X, .Y, .Area, .Level -- center [pix], area [pix], level [counts/pix] (NaN for given polygons)
+    %          .Vertices -- [X Y] of the polygon along the boundary of the object
+    %          .Edges -- structure array, one element per measured side:
+    %                   .Sigma, .SigmaErr -- width of the edge [pix]: the sigma of the Gaussian blur, as imaged
+    %                   .W1090, .FWHM -- the 10-90% distance of the edge and the FWHM of its line spread
+    %                            function: 2.563 and 2.355 x Sigma; .W1090bin -- the 10-90% distance of
+    %                            the profile across the edge in bins of 0.25 pix (.Profile: [distance value])
+    %                   .Contrast, .ContrastErr, .Base -- the step and the level outside it [counts/pix]
+    %                   .Shift, .Rotation -- of the fitted edge against the side [pix, deg]
+    %                   .Angle, .Tilt -- direction of the side, and its angle to the nearest pixel axis [deg]
+    %                   .Aligned -- Tilt < ExtMinTilt: the profile across such a side is sampled in steps
+    %                            of 1 pix, and a width below 1 pix is not reliable
+    %                   .Length, .Npix, .Chi2, .XY -- length [pix], fitted pixels, chi2/dof, ends of the side
+    %          .Sigma, .SigmaErr, .W1090, .FWHM -- weighted mean over the sides which are not aligned
+    %                   (over all, if all are aligned); .Nedges -- the number of sides in the mean
+    %          NB: an edge gives the width of the PSF across it only, as an equivalent Gaussian. A width above
+    %          a third of ExtHalfWidth is too small (a warning is given): increase ExtHalfWidth.
+    %          With 'SrcXY', 'all' the sources found away from the objects are measured as well:
+    % Output : - (second) with 'Extended' and 'SrcXY', 'all': the sources, each measured separately
     % Author : A.M. Krassilchtchikov (2024 Dec) 
     % Example: Res = ultrasat.measureLabPSF('T',10000,'XY',[1000 2300],'Plot',true)
     %          Res = ultrasat.measureLabPSF('DataFile','SimImage_tileB.fits')
@@ -74,6 +106,11 @@ function [Result] = measureLabPSF(Image, Args)
     %          Res = ultrasat.measureLabPSF(cat(3,Im1,Im2,Im3,Im4))       % the PSF from 4 shifted images
     %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465; 479.2 465; 488.5 465; 497.9 465]) % from 4 sources
     %          Res = ultrasat.measureLabPSF(Cube10,'Repeats',true,'SrcXY',[470 465]) % 10 exposures at one position
+    %          Res = ultrasat.measureLabPSF(Image,'SrcXY',[470 465; 499 465; 528 465],'Combine',false) % 3 sources, each separately
+    %          Res = ultrasat.measureLabPSF(Image,'SrcXY','all')          % all the sources found in the image, each separately
+    %          Obj = ultrasat.measureLabPSF(Image,'Extended',true)        % the edges of the extended objects found in the image
+    %          Obj = ultrasat.measureLabPSF(Image,'Extended',true,'Polygons',{[X1 Y1; X2 Y2; X3 Y3]}) % of a given polygon
+    %          [Obj, Src] = ultrasat.measureLabPSF(Image,'Extended',true,'SrcXY','all')  % the objects and the sources
     arguments
         Image          = 'sim';     
         Args.DataFile  = [];          % input data file(s) with image in counts (e-) or ADU
@@ -89,7 +126,10 @@ function [Result] = measureLabPSF(Image, Args)
         Args.T         = 3000;        % BB spectrum temperature [K] of a simulated source
         Args.XY        = [2000 2000]; % pixel coordinates of a simulated source 
         Args.SrcXY     = [];          % approximate [X Y] of the source to be measured in the input image;
-                                      % several rows: sources with the same PSF, or 1 row per image
+                                      % several rows: sources with the same PSF, or 1 row per image;
+                                      % 'all': all the sources found in the image, each measured separately
+        Args.Combine   = true;        % several rows of SrcXY: true - one PSF is reconstructed from all the sources;
+                                      % false - each source is measured separately
         Args.CutRadius = 14;          % stamp half-size and the radius of 100% encircled energy [pix]
         Args.CentRadius = 4;          % radius of the light used for the source centroid [pix]; for a source
                                       % with a larger R50, the R50 is used instead
@@ -110,6 +150,16 @@ function [Result] = measureLabPSF(Image, Args)
                                       % a 6-sigma pixel in every few cut-outs
         Args.HotFrac   = 0.1;         % maximal counts of the adjacent pixels relative to the hot pixel; next to the
                                       % peak of the sharpest ULTRASAT PSF the brightest adjacent pixel has above 0.25
+        Args.Extended  = false;       % the image holds extended objects: the sharpness of their straight edges is measured
+        Args.Polygons  = {};          % cell array of [X Y] vertices of the extended objects (approximate positions are
+                                      % enough: each side is fitted with its own shift and rotation); if empty, the
+                                      % objects are searched for
+        Args.ExtMinArea = 30;         % minimal area of an extended object above a half of its level [pix]
+        Args.ExtSigma  = 5;           % threshold of the search for the objects in the smoothed image [noise]
+        Args.ExtMinEdge = 15;         % minimal length of a straight side to be measured [pix]
+        Args.ExtHalfWidth = 8;        % the pixels within this distance of a side are fitted [pix]
+        Args.ExtMargin = 4;           % the pixels within this distance of the ends of a side are left out [pix]
+        Args.ExtMinTilt = 2;          % a side within this angle of a pixel axis is taken as aligned with the grid [deg]
         Args.Repeats   = false;       % the images of the cube are repeated exposures at the same position
                                       % (false: the same source at different sub-pixel positions)
         Args.NumRedraw = 100;         % number of noise redraws for the uncertainties of one image; 0 - none
@@ -155,9 +205,20 @@ function [Result] = measureLabPSF(Image, Args)
     end
 
     % list of the sources: image number and approximate position
+    IsAll = ischar(Args.SrcXY) || isstring(Args.SrcXY);
+    if IsAll
+        if ~strcmpi(Args.SrcXY, 'all')
+            error('measureLabPSF: SrcXY should be a matrix of positions or ''all'', exiting..');
+        end
+        Args.SrcXY = [];
+    end
+    Separate = IsAll || ~Args.Combine;
     Nimage = size(Image, 3);
     Nxy    = size(Args.SrcXY, 1);
-    if Nimage==1
+    if Separate && Nimage > 1 && ~Args.Repeats
+        error('measureLabPSF: the sources are measured separately in one image or in repeated images (Repeats), exiting..');
+    end
+    if Nimage==1 || Separate
         Nsrc   = max(Nxy, 1);
         ImInd  = ones(Nsrc, 1);
     elseif Nxy<=1 || Nxy==Nimage
@@ -199,8 +260,8 @@ function [Result] = measureLabPSF(Image, Args)
     end
     % repeated images: a hot pixel found in most of them is confirmed and excluded
     IsRepeats = Args.Repeats && Nimage > 1;
-    if IsRepeats && Nxy > 1
-        error('measureLabPSF: with Repeats give one row of SrcXY, exiting..');
+    if IsRepeats && Nxy > 1 && ~Separate
+        error('measureLabPSF: with Repeats give one row of SrcXY, or measure the sources separately (Combine = false), exiting..');
     end
     HotConf = zeros(0, 4);
     if IsRepeats && Args.HotPixel && Nimage >= 3
@@ -225,12 +286,50 @@ function [Result] = measureLabPSF(Image, Args)
         BackVar = tools.math.stat.rstd(double(ImageBS(isfinite(ImageBS)))).^2;
         HotIm(:) = 1;
         Nimage  = 1;
-        Nsrc    = 1;
-        ImInd   = 1;
-        if ~isempty(SrcXY)
-            SrcXY = SrcXY(1,:);
+        if ~Separate
+            Nsrc    = 1;
+            ImInd   = 1;
+            if ~isempty(SrcXY)
+                SrcXY = SrcXY(1,:);
+            end
         end
     end
+
+    % extended objects: the sharpness of their straight edges
+    Sources = [];
+    if Args.Extended
+        if Nimage > 1
+            error('measureLabPSF: extended objects are measured in one image or in repeated images (Repeats), exiting..');
+        end
+        Objects = measureExtended(ImageBS, BackVar, Args);
+        if ~IsAll
+            Result = Objects;
+            return
+        end
+    end
+
+    % the detections of each image (found once, when first needed)
+    Det = cell(Nimage, 1);
+    if IsAll
+        % one source per group of detections: the brightest detection of the group
+        Det{1} = detectSources(Image, Args);
+        Label  = groupDetections(Image, Det{1}, Args.CutRadius);
+        [~, Order] = sort(Det{1}(:,3), 'descend');
+        [~, First] = unique(Label(Order), 'stable');
+        SrcXY  = Det{1}(sort(Order(First)), :);
+        if Args.Extended
+            % the detections on the extended objects are not sources
+            SrcXY = SrcXY(~nearPolygons(SrcXY(:,1), SrcXY(:,2), {Objects.Vertices}, 3), :);
+            if isempty(SrcXY)
+                Result  = Objects;
+                Sources = struct([]);
+                return
+            end
+        end
+        Nsrc   = size(SrcXY, 1);
+        ImInd  = ones(Nsrc, 1);
+    end
+    SrcDet = zeros(Nsrc, 1);         % the detection each source is measured from (0 if none)
 
     % measure the sources one by one
     for Isrc = Nsrc:-1:1
@@ -245,8 +344,33 @@ function [Result] = measureLabPSF(Image, Args)
         if ~isempty(Other)
             Space = min(hypot(SrcXY(Other,1) - XY(1), SrcXY(Other,2) - XY(2)));
         end
-        [X, Y] = findSource(Image(:,:,ImInd(Isrc)), XY, Space, Args);
+        if isempty(Det{ImInd(Isrc)})
+            Det{ImInd(Isrc)} = detectSources(Image(:,:,ImInd(Isrc)), Args);
+        end
+        [X, Y] = findSource(Det{ImInd(Isrc)}, XY, Space, Args);
+        SrcDet(Isrc) = max([0; find(Det{ImInd(Isrc)}(:,1)==X & Det{ImInd(Isrc)}(:,2)==Y, 1)]);
         [Single(Isrc), CoreXY(Isrc,:)] = measureSingle(ImageBS(:,:,ImInd(Isrc)), BackVar(ImInd(Isrc)), X, Y, Args);
+    end
+
+    % several sources, each measured separately
+    if Separate
+        if ~IsAll
+            Label  = groupDetections(Image, Det{1}, Args.CutRadius);
+        end
+        if ~IsRepeats
+            Rep = [];
+        end
+        % the group of detections each source belongs to (0 if none)
+        SrcLabel = zeros(numel(Single), 1);
+        SrcLabel(SrcDet > 0) = Label(SrcDet(SrcDet > 0));
+        if Args.Extended
+            DetOK   = ~nearPolygons(Det{1}(:,1), Det{1}(:,2), {Objects.Vertices}, 3);
+            Sources = measureSeparate(Single, Image, ImageBS, BackVar, Rep, Det{1}(DetOK,:), Label(DetOK), SrcLabel, HotConf, [HotX, HotY, HotValue], Args);
+            Result  = Objects;
+        else
+            Result = measureSeparate(Single, Image, ImageBS, BackVar, Rep, Det{1}, Label, SrcLabel, HotConf, [HotX, HotY, HotValue], Args);
+        end
+        return
     end
 
     % combine them
@@ -260,20 +384,9 @@ function [Result] = measureLabPSF(Image, Args)
 
     % the uncertainties due to the noise
     if IsRepeats
-        % each of the repeated images, starting from the position in their sum
-        for Irep = numel(Rep.BackVar):-1:1
-            RepRes(Irep) = rmfield(measureSingle(Rep.ImageBS(:,:,Irep), Rep.BackVar(Irep), Result.X, Result.Y, Args), 'EdgeFrac');
-        end
-        Result.Single = RepRes;
-        Values = [vertcat(RepRes.R50), vertcat(RepRes.R80), vertcat(RepRes.FWHM)];
-        Ngood  = sum(isfinite(Values), 1);
-        Err    = std(Values, 0, 1, 'omitnan')./sqrt(Ngood);
-        Err(Ngood < 3) = NaN;
-        if any(Ngood < 3) && Args.NumRedraw > 0
-            Err = redrawErrors(ImageBS, BackVar, Result.X, Result.Y, Args);
-        end
-    elseif Nsrc==1 && Args.NumRedraw > 0
-        Err = redrawErrors(ImageBS, BackVar, Result.X, Result.Y, Args);
+        [Err, Result.Single] = noiseErrors(ImageBS, BackVar, Result.X, Result.Y, Rep, Args);
+    elseif Nsrc==1
+        Err = noiseErrors(ImageBS, BackVar, Result.X, Result.Y, [], Args);
     else
         Err = NaN(1, 3);
     end
@@ -370,15 +483,12 @@ function [X, Y] = sourceCentroid(Image, X, Y, Radius)
     end
 end
 
-function [X, Y] = findSource(Image, SrcXY, Space, Args)
-    % Find a source in an image
+function Det = detectSources(Image, Args)
+    % The sources detected in an image
     % Input  : - image
-    %          - approximate [X Y] (if empty, the brightest source is taken)
-    %          - distance to the nearest other listed source [pix] (Inf if there is none)
     %          - the arguments of measureLabPSF
-    % Output : - X of the source
-    %          - Y of the source
-    % Author : A.M. Krassilchtchikov (Nov 2026)
+    % Output : - [X Y Peak] of the detections, in the order of the detection (by Y)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
     % non-finite pixels would spread through the filtering and hide every source
     Image(~isfinite(Image)) = median(Image(isfinite(Image)));
     [~,~,Info] = imUtil.psf.fwhm_fromMoments(Image, 'PsfFunPar', Args.PsfFunPar, 'MinSN', Args.MinSN);
@@ -390,23 +500,633 @@ function [X, Y] = findSource(Image, SrcXY, Space, Args)
     if isempty(IndIn)
         error('measureLabPSF: no source found in the image, exiting..');
     end
+    Peak = Image(sub2ind(size(Image), IndY(IndIn), IndX(IndIn)));
+    Det  = double([Info.X1(IndIn), Info.Y1(IndIn), Peak]);
+end
+
+function [X, Y] = findSource(Det, SrcXY, Space, Args)
+    % Choose a source among the detections of an image
+    % Input  : - [X Y Peak] of the detections (see detectSources)
+    %          - approximate [X Y] (if empty, the brightest source is taken)
+    %          - distance to the nearest other listed source [pix] (Inf if there is none)
+    %          - the arguments of measureLabPSF
+    % Output : - X of the source
+    %          - Y of the source
+    % Author : A.M. Krassilchtchikov (Nov 2026)
     if isempty(SrcXY)
         % the brightest detection
-        Peak    = Image(sub2ind(size(Image), IndY(IndIn), IndX(IndIn)));
-        [~, Ib] = max(Peak);
+        [~, Ib] = max(Det(:,3));
     else
         % the detection nearest to the given position
-        [Dist, Ib] = min(hypot(Info.X1(IndIn) - SrcXY(1), Info.Y1(IndIn) - SrcXY(2)));
+        [Dist, Ib] = min(hypot(Det(:,1) - SrcXY(1), Det(:,2) - SrcXY(2)));
         if Dist > Args.CutRadius
             error('measureLabPSF: no source found within %g pix of SrcXY, exiting..', Args.CutRadius);
         end
     end
-    X = double(Info.X1(IndIn(Ib)));
-    Y = double(Info.Y1(IndIn(Ib)));
+    X = Det(Ib,1);
+    Y = Det(Ib,2);
     % not detected, the nearest detection is a neighbour: start from the given position
     if ~isempty(SrcXY) && hypot(X-SrcXY(1), Y-SrcXY(2)) > 0.5.*Space
         X = SrcXY(1);
         Y = SrcXY(2);
+    end
+end
+
+function Objects = measureExtended(ImageBS, BackVar, Args)
+    % Sharpness of the straight edges of the extended objects of an image
+    % Input  : - background-subtracted image
+    %          - background variance
+    %          - the arguments of measureLabPSF
+    % Output : - structure array, one element per object (see measureLabPSF)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    if isempty(Args.Polygons)
+        Objects = findExtended(ImageBS, BackVar, Args);
+    else
+        Polygons = Args.Polygons;
+        if ~iscell(Polygons)
+            Polygons = {Polygons};
+        end
+        Objects = struct('Level',NaN, 'Area',NaN, 'X',NaN, 'Y',NaN, 'Vertices',reshape(Polygons, [], 1));
+    end
+    Nobj     = numel(Objects);
+    Edges    = measureEdges(ImageBS, BackVar, {Objects.Vertices}, Args);
+    Naligned = 0;
+    Nnone    = 0;
+    Nbroad   = 0;
+    for Iobj = 1:Nobj
+        E = Edges{Iobj};
+        Objects(Iobj).Edges = E;
+        Good = false(1, numel(E));
+        for Ie = 1:numel(E)
+            Good(Ie) = isfinite(E(Ie).SigmaErr) && E(Ie).SigmaErr > 0;
+        end
+        Aligned = false(1, numel(E));
+        if ~isempty(E)
+            Aligned = [E.Aligned];
+        end
+        Use = Good & ~Aligned;
+        if ~any(Use)
+            Use = Good;
+        end
+        Naligned = Naligned + sum(Aligned);
+        if ~isempty(E)
+            Nbroad = Nbroad + sum([E.Sigma] > Args.ExtHalfWidth./3);
+        end
+        Nnone    = Nnone + ~any(Use);
+        if any(Use)
+            W = 1./[E(Use).SigmaErr].^2;
+            Objects(Iobj).Sigma    = sum(W.*[E(Use).Sigma])./sum(W);
+            Objects(Iobj).SigmaErr = 1./sqrt(sum(W));
+        else
+            Objects(Iobj).Sigma    = NaN;
+            Objects(Iobj).SigmaErr = NaN;
+        end
+        Objects(Iobj).W1090  = 2.5631.*Objects(Iobj).Sigma;
+        Objects(Iobj).FWHM   = 2.3548.*Objects(Iobj).Sigma;
+        Objects(Iobj).Nedges = sum(Use);
+    end
+    if Nobj==0
+        Objects = struct('Level',{}, 'Area',{}, 'X',{}, 'Y',{}, 'Vertices',{}, 'Edges',{}, 'Sigma',{}, 'SigmaErr',{}, ...
+                         'W1090',{}, 'FWHM',{}, 'Nedges',{});
+        warning('ultrasat:measureLabPSF:noExtended', 'no extended object is found in the image');
+    end
+    if Nnone > 0
+        warning('ultrasat:measureLabPSF:noStraightSide', ...
+            '%d of the %d extended objects have no straight side of %g pix which can be measured', Nnone, Nobj, Args.ExtMinEdge);
+    end
+    if Nbroad > 0
+        warning('ultrasat:measureLabPSF:broadEdge', ...
+            '%d of the measured sides are broader than a third of ExtHalfWidth (%g pix): their widths are too small, increase ExtHalfWidth', ...
+            Nbroad, Args.ExtHalfWidth);
+    end
+    if Naligned > 0
+        warning('ultrasat:measureLabPSF:alignedSide', ...
+            '%d of the measured sides are within %g deg of a pixel axis: the profile across such a side is sampled in steps of 1 pix, and a width below 1 pix is not reliable', ...
+            Naligned, Args.ExtMinTilt);
+    end
+end
+
+function Smooth = smoothImage(Image)
+    % Image smoothed with a Gaussian of sigma 1 pix (7 x 7, zero outside the image)
+    % Input  : - image
+    % Output : - smoothed image
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Kern   = exp(-0.5.*(-3:3).^2);
+    Kern   = Kern./sum(Kern);
+    Smooth = conv2(Kern, Kern, double(Image), 'same');
+end
+
+function Regions = labelRegions(Mask)
+    % Connected regions (8 neighbours) of a mask
+    % Input  : - logical mask
+    % Output : - cell array with the [Y X] of the pixels of each region, in the order of the first pixel
+    %            of each region (row by row)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    [Ny, Nx] = size(Mask);
+    Todo     = Mask;
+    [SeedX, SeedY] = find(Mask.');
+    Stack    = zeros(numel(SeedY), 2);
+    List     = zeros(numel(SeedY), 2);
+    Regions  = cell(0, 1);
+    for Iseed = 1:numel(SeedY)
+        if Todo(SeedY(Iseed), SeedX(Iseed))
+            Todo(SeedY(Iseed), SeedX(Iseed)) = false;
+            Stack(1,:) = [SeedY(Iseed), SeedX(Iseed)];
+            Nstack = 1;
+            Nlist  = 0;
+            while Nstack > 0
+                Y = Stack(Nstack,1);
+                X = Stack(Nstack,2);
+                Nstack = Nstack - 1;
+                Nlist  = Nlist + 1;
+                List(Nlist,:) = [Y, X];
+                for YY = max(Y-1,1):min(Y+1,Ny)
+                    for XX = max(X-1,1):min(X+1,Nx)
+                        if Todo(YY,XX)
+                            Todo(YY,XX) = false;
+                            Nstack = Nstack + 1;
+                            Stack(Nstack,:) = [YY, XX];
+                        end
+                    end
+                end
+            end
+            Regions{end+1,1} = List(1:Nlist,:); %#ok<AGROW>
+        end
+    end
+end
+
+function Chain = traceContour(Pix)
+    % Outer boundary of a connected region, as a closed chain of pixel centers (Moore tracing)
+    % Input  : - [Y X] of the pixels of the region
+    % Output : - [X Y] of the boundary pixels, in the order of the tracing
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    OffY  = min(Pix(:,1)) - 2;
+    OffX  = min(Pix(:,2)) - 2;
+    M     = false(max(Pix(:,1)) - OffY + 1, max(Pix(:,2)) - OffX + 1);
+    M(sub2ind(size(M), Pix(:,1) - OffY, Pix(:,2) - OffX)) = true;
+    First = sortrows(Pix, [1 2]);
+    Start = First(1,:) - [OffY, OffX];
+    Nb    = [0 -1; 1 -1; 1 0; 1 1; 0 1; -1 1; -1 0; -1 -1];     % [dY dX], around the pixel
+    Chain = zeros(4.*numel(M), 2);
+    Chain(1,:) = Start;
+    Nchain = 1;
+    Cur    = Start;
+    Back   = 7;
+    Go     = true;
+    Iter   = 0;
+    while Go && Iter < 4.*numel(M)
+        Iter  = Iter + 1;
+        Found = false;
+        Inb   = 0;
+        while ~Found && Inb < 8
+            J    = mod(Back + 1 + Inb, 8);
+            Next = Cur + Nb(J+1,:);
+            Found = M(Next(1), Next(2));
+            Inb  = Inb + 1;
+        end
+        if Found
+            Back = mod(J + 4, 8);
+            Cur  = Next;
+        end
+        Go = Found && ~(isequal(Cur, Start) && Nchain > 1);
+        if Go
+            Nchain = Nchain + 1;
+            Chain(Nchain,:) = Cur;
+        end
+    end
+    Chain = [Chain(1:Nchain,2) + OffX, Chain(1:Nchain,1) + OffY];
+end
+
+function Ind = simplifyChain(Pts, Tol)
+    % Vertices of the polygon which follows a closed chain of points within a tolerance (Douglas-Peucker)
+    % Input  : - [X Y] of the points of the chain
+    %          - tolerance [pix]
+    % Output : - indices of the vertices
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    N = size(Pts, 1);
+    if N < 4
+        Ind = (1:N).';
+    else
+        [~, B] = max(hypot(Pts(:,1) - Pts(1,1), Pts(:,2) - Pts(1,2)));
+        Ind = [1, splitChain(1, B), B, splitChain(B, 1)].';
+    end
+
+    function Mid = splitChain(I, J)
+        % the vertices between the points I and J of the chain (going forward, around the end)
+        if J > I
+            Idx = I+1:J-1;
+        else
+            Idx = [I+1:N, 1:J-1];
+        end
+        Mid = [];
+        if ~isempty(Idx)
+            P = Pts(I,:);
+            Q = Pts(J,:);
+            L = hypot(Q(1)-P(1), Q(2)-P(2));
+            if L > 0
+                D = abs((Pts(Idx,1)-P(1)).*(Q(2)-P(2)) - (Pts(Idx,2)-P(2)).*(Q(1)-P(1)))./L;
+            else
+                D = hypot(Pts(Idx,1)-P(1), Pts(Idx,2)-P(2));
+            end
+            [Dmax, K] = max(D);
+            if Dmax > Tol
+                Mid = [splitChain(I, Idx(K)), Idx(K), splitChain(Idx(K), J)];
+            end
+        end
+    end
+end
+
+function Objects = findExtended(ImageBS, BackVar, Args)
+    % Extended objects of an image: connected regions of the smoothed image above a half of their own level
+    % (its 90th percentile), of at least ExtMinArea pixels
+    % Input  : - background-subtracted image
+    %          - background variance
+    %          - the arguments of measureLabPSF
+    % Output : - structure array with .Level, .Area, .X, .Y (center of the region), .Vertices ([X Y] of the polygon
+    %            along its boundary)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Tol    = 1;        % of the polygon along the boundary [pix]
+    Image  = double(ImageBS);
+    Image(~isfinite(Image)) = 0;
+    Smooth = smoothImage(Image);
+    Kern   = exp(-0.5.*(-3:3).^2);
+    Kern   = Kern./sum(Kern);
+    Thresh = Args.ExtSigma.*sqrt(double(BackVar)).*sum(Kern.^2);
+    Objects = struct('Level',{}, 'Area',{}, 'X',{}, 'Y',{}, 'Vertices',{});
+    Regions = labelRegions(Smooth > Thresh);
+    for Ireg = 1:numel(Regions)
+        Pix = Regions{Ireg};
+        if size(Pix,1) >= Args.ExtMinArea
+            Ind    = sub2ind(size(Smooth), Pix(:,1), Pix(:,2));
+            Value  = sort(Smooth(Ind));
+            Pos    = (numel(Value) - 1).*0.9 + 1;
+            Lo     = floor(Pos);
+            Level  = Value(Lo) + (Pos - Lo).*(Value(min(Lo+1, numel(Value))) - Value(Lo));
+            Y0     = min(Pix(:,1)) - 1;
+            X0     = min(Pix(:,2)) - 1;
+            Sub    = false(max(Pix(:,1)) - Y0, max(Pix(:,2)) - X0);
+            Sub(sub2ind(size(Sub), Pix(:,1) - Y0, Pix(:,2) - X0)) = Smooth(Ind) > 0.5.*Level;
+            Parts  = labelRegions(Sub);
+            for Ipart = 1:numel(Parts)
+                Part = Parts{Ipart} + [Y0, X0];
+                if size(Part,1) >= Args.ExtMinArea
+                    Chain = traceContour(Part);
+                    Objects(end+1,1) = struct('Level',Level, 'Area',size(Part,1), 'X',mean(Part(:,2)), 'Y',mean(Part(:,1)), ...
+                                              'Vertices',Chain(simplifyChain(Chain, Tol),:)); %#ok<AGROW>
+                end
+            end
+        end
+    end
+end
+
+function [Model, Jac] = edgeModel(Par, T, D)
+    % A step blurred by a Gaussian: B + A * Phi((D - D0 - K*T) / Sigma), and its derivatives
+    % Input  : - [B A D0 K Sigma]
+    %          - position of the pixels along the edge
+    %          - position of the pixels across the edge
+    % Output : - the model
+    %          - its Jacobian
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Z     = (D - Par(3) - Par(4).*T)./Par(5);
+    Cdf   = 0.5.*(1 + erf(Z./sqrt(2)));
+    Pdf   = exp(-0.5.*Z.^2)./sqrt(2.*pi);
+    Model = Par(1) + Par(2).*Cdf;
+    Jac   = [ones(numel(D),1), Cdf, -Par(2).*Pdf./Par(5), -Par(2).*Pdf.*T./Par(5), -Par(2).*Pdf.*Z./Par(5)];
+end
+
+function [Par, Err, Chi2] = fitEdge(T, D, V, BackVar)
+    % Fit of a blurred step to the pixels next to a straight edge (Levenberg-Marquardt, in two stages:
+    % with a uniform noise, then with the noise of the fitted model)
+    % Input  : - position of the pixels along the edge
+    %          - position of the pixels across the edge (positive inside the object)
+    %          - their values
+    %          - background variance
+    % Output : - [B A D0 K Sigma]
+    %          - their 1-sigma errors
+    %          - chi2 per degree of freedom
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Inner = V(D > 2);
+    Outer = V(D < -2);
+    if isempty(Outer), B0 = min(V); else, B0 = median(Outer); end
+    if isempty(Inner), A0 = max(V) - B0; else, A0 = median(Inner) - B0; end
+    Par = [B0, A0, 0, 0, 1];
+    Var = repmat(BackVar + max(0.5.*A0, 0), numel(V), 1);
+    for Istage = 1:2
+        [Model, Jac] = edgeModel(Par, T, D);
+        Chi2 = sum((Model - V).^2./Var);
+        Lam  = 1e-3;
+        Iter = 0;
+        Go   = true;
+        while Go && Iter < 100
+            Iter = Iter + 1;
+            Jw   = Jac./sqrt(Var);
+            H    = Jw.'*Jw;
+            G    = Jw.'*((Model - V)./sqrt(Var));
+            Mat  = H + Lam.*diag(diag(H));
+            if rcond(Mat) < 1e-15 || ~all(isfinite(Mat(:)))
+                Go = false;
+            else
+                New    = Par - (Mat\G).';
+                New(5) = max(abs(New(5)), 0.05);
+                [Model2, Jac2] = edgeModel(New, T, D);
+                Chi2n  = sum((Model2 - V).^2./Var);
+                if Chi2n < Chi2
+                    Go    = ~(Chi2 - Chi2n < 1e-9.*Chi2);
+                    Par   = New;
+                    Model = Model2;
+                    Jac   = Jac2;
+                    Chi2  = Chi2n;
+                    Lam   = Lam./10;
+                else
+                    Lam = Lam.*10;
+                    Go  = Lam <= 1e8;
+                end
+            end
+        end
+        Var = BackVar + max(Model, 0);     % the noise of the fitted model, for the second stage
+    end
+    Jw   = Jac./sqrt(Var);
+    Chi2 = sum((Model - V).^2./Var)./max(numel(V) - 5, 1);
+    H    = Jw.'*Jw;
+    if rcond(H) < 1e-15 || ~all(isfinite(H(:)))
+        Err = NaN(1, 5);
+    else
+        Err = sqrt(diag(inv(H)).'.*max(Chi2, 1));
+    end
+end
+
+function Pos = crossLevel(Norm, Xs, Level)
+    % Position where a rising profile first reaches a level (linear between the bins)
+    % Input  : - the profile
+    %          - positions of its bins
+    %          - the level
+    % Output : - the position
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    K = find(Norm >= Level, 1);
+    if K==1
+        Pos = Xs(1);
+    else
+        Pos = Xs(K-1) + (Level - Norm(K-1))./(Norm(K) - Norm(K-1)).*(Xs(K) - Xs(K-1));
+    end
+end
+
+function Edges = measureEdges(ImageBS, BackVar, Polygons, Args)
+    % Sharpness of the straight sides of polygons: each side of at least ExtMinEdge pix is fitted with a blurred
+    % step, using the pixels within ExtHalfWidth of it which are nearer to it than to any other side, and not
+    % within ExtMargin of its ends
+    % Input  : - background-subtracted image
+    %          - background variance
+    %          - cell array of [X Y] vertices
+    %          - the arguments of measureLabPSF
+    % Output : - cell array (one per polygon) of structure arrays, one element per measured side (see measureLabPSF)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    [Ny, Nx] = size(ImageBS);
+    BackVar  = double(BackVar);
+    Side = zeros(0, 5);          % [polygon X1 Y1 X2 Y2] of all the sides of all the polygons
+    for Ip = 1:numel(Polygons)
+        Poly = double(Polygons{Ip});
+        Side = [Side; repmat(Ip, size(Poly,1), 1), Poly, circshift(Poly, -1, 1)]; %#ok<AGROW>
+    end
+    Empty = struct('Sigma',{}, 'SigmaErr',{}, 'W1090',{}, 'FWHM',{}, 'W1090bin',{}, 'Contrast',{}, 'ContrastErr',{}, 'Base',{}, ...
+                   'Shift',{}, 'Rotation',{}, 'Angle',{}, 'Tilt',{}, 'Length',{}, 'Npix',{}, 'Chi2',{}, 'XY',{}, 'Profile',{}, 'Aligned',{});
+    Edges = repmat({Empty}, numel(Polygons), 1);
+    Half  = Args.ExtHalfWidth;
+    for Is = 1:size(Side,1)
+        P1 = Side(Is,2:3);
+        P2 = Side(Is,4:5);
+        Length = hypot(P2(1)-P1(1), P2(2)-P1(2));
+        if Length >= Args.ExtMinEdge
+            U    = (P2 - P1)./Length;
+            VecX = max(floor(min(P1(1),P2(1)) - Half), 1):min(ceil(max(P1(1),P2(1)) + Half), Nx);
+            VecY = (max(floor(min(P1(2),P2(2)) - Half), 1):min(ceil(max(P1(2),P2(2)) + Half), Ny)).';
+            XX   = repmat(VecX, numel(VecY), 1);
+            YY   = repmat(VecY, 1, numel(VecX));
+            Cut  = double(ImageBS(VecY, VecX));
+            T    = (XX - P1(1)).*U(1) + (YY - P1(2)).*U(2);
+            D    = -(XX - P1(1)).*U(2) + (YY - P1(2)).*U(1);
+            Keep = T > Args.ExtMargin & T < Length - Args.ExtMargin & abs(D) < Half & isfinite(Cut);
+            % a pixel is used if this side is the nearest one
+            for Io = [1:Is-1, Is+1:size(Side,1)]
+                Q1 = Side(Io,2:3);
+                Lo = hypot(Side(Io,4)-Q1(1), Side(Io,5)-Q1(2));
+                if Lo > 0 && any(Keep(:))
+                    Uo   = (Side(Io,4:5) - Q1)./Lo;
+                    To   = min(max((XX - Q1(1)).*Uo(1) + (YY - Q1(2)).*Uo(2), 0), Lo);
+                    Keep = Keep & abs(D) < hypot(XX - Q1(1) - To.*Uo(1), YY - Q1(2) - To.*Uo(2));
+                end
+            end
+            if sum(Keep(:)) >= 20
+                % in the order of the rows of the image
+                KeepT = Keep.';
+                TT = T.'; DD = D.'; CC = Cut.';
+                T  = TT(KeepT) - 0.5.*Length;
+                D  = DD(KeepT);
+                V  = CC(KeepT);
+                % the inner side of the edge is the brighter one
+                if any(D > 0) && any(D < 0) && median(V(D > 0)) < median(V(D < 0))
+                    D = -D;
+                end
+                [Par, Err, Chi2] = fitEdge(T, D, V, BackVar);
+                % the profile across the edge in bins of 0.25 pix, and its 10-90% distance
+                Bin   = round((D - Par(3) - Par(4).*T)./0.25);
+                Bin   = Bin - min(Bin) + 1;
+                Count = accumarray(Bin, 1);
+                Prof  = accumarray(Bin, V)./Count;
+                Xs    = ((0:numel(Count)-1).' + min(round((D - Par(3) - Par(4).*T)./0.25))).*0.25;
+                Xs    = Xs(Count > 0);
+                Prof  = Prof(Count > 0);
+                Norm  = cummax((Prof - Par(1))./Par(2));
+                Wbin  = NaN;
+                if max(Norm) > 0.9 && min(Norm) < 0.1
+                    Wbin = crossLevel(Norm, Xs, 0.9) - crossLevel(Norm, Xs, 0.1);
+                end
+                Angle = atan2d(U(2), U(1));
+                Tilt  = abs(mod(Angle + 45, 90) - 45);
+                Edges{Side(Is,1)}(end+1,1) = struct('Sigma',Par(5), 'SigmaErr',Err(5), 'W1090',2.5631.*Par(5), 'FWHM',2.3548.*Par(5), ...
+                    'W1090bin',Wbin, 'Contrast',Par(2), 'ContrastErr',Err(2), 'Base',Par(1), 'Shift',Par(3), 'Rotation',atand(Par(4)), ...
+                    'Angle',Angle, 'Tilt',Tilt, 'Length',Length, 'Npix',numel(V), 'Chi2',Chi2, 'XY',[P1; P2], 'Profile',[Xs, Prof], ...
+                    'Aligned',Tilt < Args.ExtMinTilt);
+            end
+        end
+    end
+end
+
+function Near = nearPolygons(X, Y, Polygons, Dist)
+    % Points inside one of the polygons or within a distance of its boundary
+    % Input  : - X of the points
+    %          - Y of the points
+    %          - cell array of [X Y] vertices
+    %          - distance [pix]
+    % Output : - logical vector
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    X    = X(:);
+    Y    = Y(:);
+    Near = false(numel(X), 1);
+    for Ip = 1:numel(Polygons)
+        Poly = double(Polygons{Ip});
+        Near = Near | inpolygon(X, Y, Poly(:,1), Poly(:,2));
+        Next = circshift(Poly, -1, 1);
+        for Is = 1:size(Poly,1)
+            L = hypot(Next(Is,1)-Poly(Is,1), Next(Is,2)-Poly(Is,2));
+            U = [0 0];
+            if L > 0
+                U = (Next(Is,:) - Poly(Is,:))./L;
+            end
+            T    = min(max((X - Poly(Is,1)).*U(1) + (Y - Poly(Is,2)).*U(2), 0), L);
+            Near = Near | hypot(X - Poly(Is,1) - T.*U(1), Y - Poly(Is,2) - T.*U(2)) <= Dist;
+        end
+    end
+end
+
+function [Err, RepRes] = noiseErrors(ImageBS, BackVar, X, Y, Rep, Args)
+    % The uncertainties of R50, R80, FWHM of one source due to the noise
+    % Input  : - background-subtracted image (the sum of the repeated images, if there are any)
+    %          - its background variance
+    %          - X of the source
+    %          - Y of the source
+    %          - the repeated images: structure with .ImageBS (cube) and .BackVar; [] if there are none
+    %          - the arguments of measureLabPSF
+    % Output : - [R50err R80err FWHMerr] (NaN where not found)
+    %          - structure array with the results for each of the repeated images ([] if there are none)
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Err = NaN(1, 3);
+    if isempty(Rep)
+        RepRes = [];
+        if Args.NumRedraw > 0
+            Err = redrawErrors(ImageBS, BackVar, X, Y, Args);
+        end
+    else
+        % each of the repeated images, starting from the position in their sum
+        for Irep = numel(Rep.BackVar):-1:1
+            RepRes(Irep) = rmfield(measureSingle(Rep.ImageBS(:,:,Irep), Rep.BackVar(Irep), X, Y, Args), 'EdgeFrac');
+        end
+        Values = [vertcat(RepRes.R50), vertcat(RepRes.R80), vertcat(RepRes.FWHM)];
+        Ngood  = sum(isfinite(Values), 1);
+        Err    = std(Values, 0, 1, 'omitnan')./sqrt(Ngood);
+        Err(Ngood < 3) = NaN;
+        if any(Ngood < 3) && Args.NumRedraw > 0
+            Err = redrawErrors(ImageBS, BackVar, X, Y, Args);
+        end
+    end
+end
+
+function Label = groupDetections(Image, Det, Radius)
+    % Group the detections which are on the light of the same source: a detection joins the group of the nearest
+    % brighter detection, if the smoothed image between them does not fall below a half of its own value
+    % Input  : - image
+    %          - [X Y Peak] of the detections
+    %          - largest distance between two detections to be compared [pix]
+    % Output : - group number of each detection
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Good   = isfinite(Image);
+    Back   = median(Image(Good));
+    Image(~Good) = Back;
+    Kern   = exp(-0.5.*(-3:3).^2);
+    Kern   = Kern./sum(Kern);
+    Smooth = conv2(Kern, Kern, double(Image) - double(Back), 'same');
+    Ndet   = size(Det, 1);
+    Label  = (1:Ndet).';
+    Peak   = interp2(Smooth, Det(:,1), Det(:,2), 'linear', 0);
+    % from the brightest one down: a detection joins the group of the nearest brighter detection it is connected to
+    [~, Order] = sort(Peak, 'descend');
+    for Iord = 2:Ndet
+        Idet   = Order(Iord);
+        Bright = Order(1:Iord-1);
+        Dist   = hypot(Det(Bright,1) - Det(Idet,1), Det(Bright,2) - Det(Idet,2));
+        [Dist, Near] = sort(Dist);
+        Bright = Bright(Near);
+        Found  = false;
+        Jord   = 0;
+        while ~Found && Jord < numel(Bright) && Dist(Jord+1) <= Radius && Peak(Idet) > 0
+            Jord = Jord + 1;
+            Jdet = Bright(Jord);
+            Step = linspace(0, 1, ceil(2.*Dist(Jord)) + 2);
+            Line = interp2(Smooth, Det(Idet,1) + Step.*(Det(Jdet,1) - Det(Idet,1)), ...
+                                   Det(Idet,2) + Step.*(Det(Jdet,2) - Det(Idet,2)), 'linear', 0);
+            Found = min(Line) >= 0.5.*Peak(Idet);
+        end
+        if Found
+            Label(Idet) = Label(Jdet);
+        end
+    end
+end
+
+function Result = measureSeparate(Single, Image, ImageBS, BackVar, Rep, Det, Label, SrcLabel, HotConf, Hot, Args)
+    % Complete the results of several sources of one image, each measured separately
+    % Input  : - structure array with the results of measureSingle
+    %          - image (the sum of the repeated images, if there are any)
+    %          - the same, background-subtracted
+    %          - its background variance
+    %          - the repeated images: structure with .ImageBS (cube) and .BackVar; [] if there are none
+    %          - [X Y Peak] of the detections of the image
+    %          - group number of each detection (see groupDetections)
+    %          - group number of each source (0 if it was not detected)
+    %          - [X Y counts Nimages] of the confirmed hot pixels (excluded)
+    %          - [X Y counts] of the hot pixels which are not excluded
+    %          - the arguments of measureLabPSF
+    % Output : - structure array with the results (see measureLabPSF), one element per source
+    % Author : A.M. Krassilchtchikov (Dec 2026)
+    Nsrc    = numel(Single);
+    AllX    = [Single.X].';
+    AllY    = [Single.Y].';
+    [BadY, BadX] = find(~isfinite(Image));
+    IsConf  = ismember([BadX, BadY], HotConf(:,1:2), 'rows');     % reported separately
+    BadX    = BadX(~IsConf);
+    BadY    = BadY(~IsConf);
+    Count   = zeros(1, 5);       % sources with: a neighbour, confirmed hot pixels, hot pixels, excluded pixels, light at the edge
+    MinNeighbour = Inf;
+    for Isrc = Nsrc:-1:1
+        Res = rmfield(Single(Isrc), 'EdgeFrac');
+        if ~isempty(Rep)
+            [Err, Res.Single] = noiseErrors(ImageBS, BackVar, Res.X, Res.Y, Rep, Args);
+        else
+            Err = noiseErrors(ImageBS, BackVar, Res.X, Res.Y, [], Args);
+        end
+        Res.R50err  = Err(1);
+        Res.R80err  = Err(2);
+        Res.FWHMerr = Err(3);
+        Res.HotConfirmed = HotConf(hypot(HotConf(:,1) - Res.X, HotConf(:,2) - Res.Y) <= Args.CutRadius, :);
+        Res.HotPix       = Hot(hypot(Hot(:,1) - Res.X, Hot(:,2) - Res.Y) <= Args.CutRadius, :);
+        % the nearest other source: a measured one, or a detection which is not on the light of this source
+        DistSrc = hypot(AllX - Res.X, AllY - Res.Y);
+        DistSrc(Isrc) = Inf;
+        DistDet = hypot(Det(:,1) - Res.X, Det(:,2) - Res.Y);
+        if SrcLabel(Isrc) > 0
+            DistDet(Label == SrcLabel(Isrc)) = Inf;
+        else
+            DistDet(DistDet <= max(2, Res.R50)) = Inf;
+        end
+        Res.Neighbour = min([DistSrc; DistDet; Inf]);
+        NumBad  = sum(hypot(BadX - Res.X, BadY - Res.Y) <= Args.CutRadius);
+        Count   = Count + [Res.Neighbour <= Args.CutRadius, ~isempty(Res.HotConfirmed), ~isempty(Res.HotPix), ...
+                           NumBad > 0, Single(Isrc).EdgeFrac > 0.03];
+        MinNeighbour = min(MinNeighbour, Res.Neighbour);
+        Result(Isrc,1) = Res;
+    end
+    if Count(1) > 0
+        warning('ultrasat:measureLabPSF:neighbourInRadius', ...
+            '%d of the %d sources have another source within %g pix (the nearest at %.1f pix), its light is counted: R50 and R80 are biased, see .Neighbour', ...
+            Count(1), Nsrc, Args.CutRadius, MinNeighbour);
+    end
+    if Count(2) > 0
+        warning('ultrasat:measureLabPSF:hotPixelConfirmed', ...
+            '%d of the %d sources have hot pixel(s) within %g pix which are found in most of the repeated images and are excluded from the measurement, see .HotConfirmed', ...
+            Count(2), Nsrc, Args.CutRadius);
+    end
+    if Count(3) > 0
+        warning('ultrasat:measureLabPSF:hotPixelNearSource', ...
+            '%d of the %d sources have hot pixel(s) within %g pix which are not excluded: R50 and R80 may be biased, see .HotPix and BadMask', ...
+            Count(3), Nsrc, Args.CutRadius);
+    end
+    if Count(4) > 0
+        warning('ultrasat:measureLabPSF:nonFiniteNearSource', ...
+            '%d of the %d sources have non-finite or masked pixel(s) within %g pix, excluded from the measurement: R50 and R80 may be biased', ...
+            Count(4), Nsrc, Args.CutRadius);
+    end
+    if Count(5) > 0
+        warning('ultrasat:measureLabPSF:lightAtEdge', ...
+            '%d of the %d sources have above 3%% of the light at %.1f-%g pix: increase CutRadius or check for neighbours', ...
+            Count(5), Nsrc, 0.85.*Args.CutRadius, Args.CutRadius);
     end
 end
 
