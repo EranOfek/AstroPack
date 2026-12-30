@@ -1,0 +1,14 @@
+{
+  "action": "custom_coadd",
+  "request_id": "161fd6a7-1f04-42ab-84f9-fd392dde84f6",
+  "job_id": "161fd6a7-1f04-42ab-84f9-fd392dde84f6",
+  "ra_deg": 272.1216,
+  "dec_deg": 45.7095,
+  "jd_start": 2461139,
+  "jd_end": 2461173,
+  "params": {
+    "max_nepoch": 100
+  },
+  "output_dir": "/tmp/ondemand_tests/co03_typical_100_visits",
+  "requester": "test"
+}

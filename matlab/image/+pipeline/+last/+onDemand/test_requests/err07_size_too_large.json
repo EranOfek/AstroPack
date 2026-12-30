@@ -1,0 +1,14 @@
+{
+  "action": "custom_coadd",
+  "request_id": "283db182-1565-4490-bc87-798a796e400c",
+  "job_id": "283db182-1565-4490-bc87-798a796e400c",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "jd_end": 2461180,
+  "params": {
+    "size_pix": 5000
+  },
+  "output_dir": "/tmp/ondemand_tests/err07_size_too_large",
+  "requester": "test"
+}

@@ -1,0 +1,10 @@
+{
+  "action": "custom_coadd",
+  "request_id": "427e9e43-2c0f-485e-a106-a713ca2ac960",
+  "job_id": "427e9e43-2c0f-485e-a106-a713ca2ac960",
+  "ra_deg": 272.1216,
+  "dec_deg": 45.7095,
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/co04_slow_1000_visits_all_dates",
+  "requester": "test"
+}

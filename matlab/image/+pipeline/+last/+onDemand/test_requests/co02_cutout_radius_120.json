@@ -1,0 +1,16 @@
+{
+  "action": "custom_coadd",
+  "request_id": "3a4ffde4-2181-4f55-b944-0879c117615b",
+  "job_id": "3a4ffde4-2181-4f55-b944-0879c117615b",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461167,
+  "jd_end": 2461187,
+  "params": {
+    "radius": 120,
+    "size_pix": 512,
+    "max_fwhm": 4
+  },
+  "output_dir": "/tmp/ondemand_tests/co02_cutout_radius_120",
+  "requester": "test"
+}

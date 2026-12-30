@@ -1,0 +1,14 @@
+{
+  "action": "custom_coadd",
+  "request_id": "e0a830a1-6366-4739-98c7-bd298fb31c8c",
+  "job_id": "e0a830a1-6366-4739-98c7-bd298fb31c8c",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "jd_end": 2461180,
+  "params": {
+    "output_format": "fits"
+  },
+  "output_dir": "/tmp/ondemand_tests/err08_bad_output_format",
+  "requester": "test"
+}

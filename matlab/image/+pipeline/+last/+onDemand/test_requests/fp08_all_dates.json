@@ -1,0 +1,10 @@
+{
+  "action": "forced_photometry",
+  "request_id": "2b054187-569f-4018-b5a9-c6f55d13e4c2",
+  "job_id": "2b054187-569f-4018-b5a9-c6f55d13e4c2",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/fp08_all_dates",
+  "requester": "test"
+}

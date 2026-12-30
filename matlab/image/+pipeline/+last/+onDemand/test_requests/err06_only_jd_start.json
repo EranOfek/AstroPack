@@ -1,0 +1,11 @@
+{
+  "action": "forced_photometry",
+  "request_id": "4fcc2b90-1145-4eca-a76a-52ecf4e85591",
+  "job_id": "4fcc2b90-1145-4eca-a76a-52ecf4e85591",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/err06_only_jd_start",
+  "requester": "test"
+}

@@ -1,0 +1,14 @@
+{
+  "action": "forced_photometry",
+  "request_id": "88481939-d826-47bb-afb0-28a05d4f1740",
+  "job_id": "88481939-d826-47bb-afb0-28a05d4f1740",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "jd_end": 2461180,
+  "params": {
+    "max_seeing": 4
+  },
+  "output_dir": "/tmp/ondemand_tests/err04_unknown_param",
+  "requester": "test"
+}

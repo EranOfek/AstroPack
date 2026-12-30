@@ -1,0 +1,15 @@
+{
+  "action": "custom_coadd",
+  "request_id": "3ecdf15e-260e-4cb3-a755-7104504e3801",
+  "job_id": "3ecdf15e-260e-4cb3-a755-7104504e3801",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "jd_end": 2461180,
+  "params": {
+    "radius": 600,
+    "size_pix": 512
+  },
+  "output_dir": "/tmp/ondemand_tests/co09_radius_enlarges_size",
+  "requester": "test"
+}

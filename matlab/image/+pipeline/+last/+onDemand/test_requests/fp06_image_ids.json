@@ -1,0 +1,17 @@
+{
+  "action": "forced_photometry",
+  "request_id": "8d5049a6-e4d9-4a69-bbda-bad3a9fca694",
+  "job_id": "8d5049a6-e4d9-4a69-bbda-bad3a9fca694",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "image_ids": [
+    "2232749894325027434",
+    "2232760522490036842",
+    "2232770215962788458",
+    "2232777938045551210",
+    "2232779114598154858"
+  ],
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/fp06_image_ids",
+  "requester": "test"
+}

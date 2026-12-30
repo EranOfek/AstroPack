@@ -1,0 +1,18 @@
+{
+  "action": "forced_photometry",
+  "request_id": "530f88d1-b2ec-442c-9a52-c0fd4688ef33",
+  "job_id": "530f88d1-b2ec-442c-9a52-c0fd4688ef33",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "image_ids": [
+    "2232964266074882666",
+    "2232973823450858090",
+    "2232983920382100074",
+    "1"
+  ],
+  "params": {
+    "max_airmass": 1.4
+  },
+  "output_dir": "/tmp/ondemand_tests/fp07_image_ids_some_not_found",
+  "requester": "test"
+}

@@ -1,0 +1,12 @@
+{
+  "action": "forced_photometry",
+  "request_id": "79cf0725-2e17-4a7c-9beb-b9ae4b189b9f",
+  "job_id": "79cf0725-2e17-4a7c-9beb-b9ae4b189b9f",
+  "ra_deg": 100.0,
+  "dec_deg": -80.0,
+  "jd_start": 2461100,
+  "jd_end": 2461300,
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/fp09_no_images",
+  "requester": "test"
+}

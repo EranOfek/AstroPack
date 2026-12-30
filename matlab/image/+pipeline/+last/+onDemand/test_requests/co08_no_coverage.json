@@ -1,0 +1,14 @@
+{
+  "action": "custom_coadd",
+  "request_id": "19901ffe-ef48-42c7-a156-1d76cdd49a4e",
+  "job_id": "19901ffe-ef48-42c7-a156-1d76cdd49a4e",
+  "ra_deg": 100.0,
+  "dec_deg": -80.0,
+  "jd_start": 2461100,
+  "jd_end": 2461300,
+  "params": {
+    "size_pix": 512
+  },
+  "output_dir": "/tmp/ondemand_tests/co08_no_coverage",
+  "requester": "test"
+}

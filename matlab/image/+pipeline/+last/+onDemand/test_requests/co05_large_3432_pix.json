@@ -1,0 +1,15 @@
+{
+  "action": "custom_coadd",
+  "request_id": "33745a2b-d639-4a52-b821-0945102049f8",
+  "job_id": "33745a2b-d639-4a52-b821-0945102049f8",
+  "ra_deg": 272.1216,
+  "dec_deg": 45.7095,
+  "jd_start": 2461209,
+  "jd_end": 2461215,
+  "params": {
+    "size_pix": 3432,
+    "max_nepoch": 50
+  },
+  "output_dir": "/tmp/ondemand_tests/co05_large_3432_pix",
+  "requester": "test"
+}

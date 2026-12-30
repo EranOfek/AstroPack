@@ -1,0 +1,18 @@
+{
+  "action": "custom_coadd",
+  "request_id": "89b91135-9336-44ea-b481-b12003b4cb68",
+  "job_id": "89b91135-9336-44ea-b481-b12003b4cb68",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461170,
+  "jd_end": 2461180,
+  "params": {
+    "products": [
+      "image",
+      "diff"
+    ],
+    "size_pix": 512
+  },
+  "output_dir": "/tmp/ondemand_tests/co07_diff_requested",
+  "requester": "test"
+}

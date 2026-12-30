@@ -1,0 +1,12 @@
+{
+  "action": "forced_photometry",
+  "request_id": "ff879248-68ff-4514-a4f5-815671408766",
+  "job_id": "ff879248-68ff-4514-a4f5-815671408766",
+  "ra_deg": 272.1216,
+  "dec_deg": 45.7095,
+  "jd_start": 2461200,
+  "jd_end": 2461240,
+  "params": {},
+  "output_dir": "/tmp/ondemand_tests/fp04_very_slow_8833_images",
+  "requester": "test"
+}

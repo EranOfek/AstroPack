@@ -1,0 +1,21 @@
+{
+  "action": "custom_coadd",
+  "request_id": "b3beac8c-04e8-4592-9cfc-d1411395c5fb",
+  "job_id": "b3beac8c-04e8-4592-9cfc-d1411395c5fb",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461100,
+  "jd_end": 2461300,
+  "params": {
+    "products": [
+      "catalog"
+    ],
+    "output_format": "csv",
+    "max_fwhm": 4,
+    "min_limmag": 20,
+    "max_nepoch": 100,
+    "size_pix": 512
+  },
+  "output_dir": "/tmp/ondemand_tests/co06_catalog_only_csv",
+  "requester": "test"
+}

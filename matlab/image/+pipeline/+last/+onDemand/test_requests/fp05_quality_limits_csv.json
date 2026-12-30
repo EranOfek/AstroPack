@@ -1,0 +1,18 @@
+{
+  "action": "forced_photometry",
+  "request_id": "c157a5bb-3903-42b1-9273-71d18376e9c7",
+  "job_id": "c157a5bb-3903-42b1-9273-71d18376e9c7",
+  "ra_deg": 260.5709627,
+  "dec_deg": 58.8638455,
+  "jd_start": 2461100,
+  "jd_end": 2461300,
+  "params": {
+    "max_fwhm": 4,
+    "min_limmag": 20,
+    "max_airmass": 1.5,
+    "output_format": "csv",
+    "fixed_pos": false
+  },
+  "output_dir": "/tmp/ondemand_tests/fp05_quality_limits_csv",
+  "requester": "test"
+}
