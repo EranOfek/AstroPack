@@ -3,6 +3,7 @@ function plotTracklets(A,Args)
 arguments
     A AstroTracklet
     Args.LabelStreaks logical = true;
+    Args.PlotExtremes logical = false;
 end
 
 tt=vertcat(A.JD);
@@ -23,6 +24,9 @@ for i=1:numel(A)
         Dec=A(i).Dec(acc);
         cc=1+(ncolors-1)*(mean(A(i).JD)-tt1)/(tt2-tt1);
         c3=linecolors(round(cc),:);
+        if Args.PlotExtremes
+            plot(A(i).RAExtremes,A(i).DecExtremes,'k','LineWidth',1)
+        end
         plot(RA,Dec,'color',c3,'LineWidth',2)
         if Args.LabelStreaks
             text(mean(RA),mean(Dec),sprintf('%d',i),'color',c3)
