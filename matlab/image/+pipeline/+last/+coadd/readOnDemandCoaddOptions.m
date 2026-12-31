@@ -13,7 +13,8 @@ function Par = readOnDemandCoaddOptions(Par, Opt, Args)
     %            max_nepoch - Maximum number of visits, a positive
     %                   integer. Default is 1000.
     %            products - List of products: any of 'image', 'catalog',
-    %                   'diff'. Default is all three.
+    %                   'diff'. Default is 'image' and 'catalog' (the
+    %                   difference image is not made yet).
     %          * ...,key,val,...
     %            'PixScale' - Pixel scale [arcsec]. Default is 1.25.
     %            'MaxSize' - Largest image [pix]. Default is 3432 (2 x 1716).
@@ -78,8 +79,8 @@ function Par = readOnDemandCoaddOptions(Par, Opt, Args)
         Par.MaxNepoch = double(Val);
     end
 
-    % products
-    Par.Products = ["image","catalog","diff"];
+    % products: image and catalog unless asked (the difference image is not made yet)
+    Par.Products = ["image","catalog"];
     if isfield(Opt, 'products')
         Val = Opt.products;
         if ~(iscellstr(Val) || isstring(Val) || ischar(Val)) || ~all(ismember(string(Val), ["image","catalog","diff"]))

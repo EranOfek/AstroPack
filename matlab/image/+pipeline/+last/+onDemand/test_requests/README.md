@@ -64,7 +64,7 @@ Outputs go to `fullfile(tempdir,'ondemand_tests')` (option `OutputRoot`). Runnin
 - Each finished job writes `<job_id>_Image.fits`, `_Mask.fits`, `_PSF.fits`, `_Cat.parquet` (or `.csv`), and `<job_id>.json`.
 - `co06` writes only the catalog, `co07` only the image files, and `co08` only the summary.
 - Every calibrated coadd has `zp_source` = `calib` and zero point 25.00–25.03.
-- Any request that includes `diff` gets the warning "The difference image is not made yet". `products` includes `diff` by default.
+- The default `products` are `image` and `catalog`. A request that includes `diff` (here only `co07`) gets the warning "The difference image is not made yet".
 - Memory is estimated from the benchmark: 3 GB + 0.17 GB per visit at 1716 px, and 0.63 GB per visit at 3432 px.
 
 ## Malformed requests

@@ -103,13 +103,18 @@ function testFilesAndSummary(testCase)
     testCase.verifyEqual(J.nepoch, 2, 'The summary must give the number of visits.');
     testCase.verifyEqual(J.grid_cell, 101, 'The summary must give the grid cell.');
     testCase.verifyEqual(J.covered_fraction, 1, 'The synthetic coadd covers the whole image.');
-    testCase.verifyTrue(any(contains(string(J.warnings), "difference image")), 'The difference image is not made yet.');
+    testCase.verifyFalse(any(contains(string(J.warnings), "difference image")), 'No diff warning with the default products.');
 
     Req = S.Req;
     Req.params = struct('products',{{'image'}}, 'output_format','csv');
     R = run(S, Req, 25.1);
     testCase.verifyEqual(numel(R.Files), 4, 'Only the image files and the summary.');
     testCase.verifyFalse(any(contains(string(R.Warnings), "difference image")), 'No diff warning without the diff product.');
+
+    Req.params = struct('products',{{'image','diff'}});
+    R = run(S, Req, 25.1);
+    testCase.verifyEqual(numel(R.Files), 4, 'The diff product writes no file yet.');
+    testCase.verifyTrue(any(contains(string(R.Warnings), "difference image")), 'Asking for diff must warn that it is not made yet.');
 end
 
 function testImageIds(testCase)
