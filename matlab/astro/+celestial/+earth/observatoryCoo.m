@@ -46,9 +46,20 @@ function [Result]=observatoryCoo(Args)
     Obs(I).TimeZone = 2;
     Obs(I).ObsCode  = '097';
 
+
     I = I + 1;
     Obs(I).FullName     = 'Large Array Survey Telescope (Node 1; Combined)';
     Obs(I).Name     = 'LAST.01';
+    Obs(I).TelDiam  = 11.*2.54.*sqrt(48);  % cm
+    Obs(I).Height   = 415.4;   % m
+    Obs(I).Lon      = 35.0407331;
+    Obs(I).Lat      = 30.0529838;
+    Obs(I).TimeZone = 2;
+    Obs(I).ObsCode  = [];
+
+    I = I + 1;
+    Obs(I).FullName     = 'Large Array Survey Telescope (Node 1; Combined)';
+    Obs(I).Name     = 'LAST.01_OLD';
     Obs(I).TelDiam  = 11.*2.54.*sqrt(48);  % cm
     Obs(I).Height   = 415.4;   % m
     Obs(I).Lon      = 35.0407331;
